@@ -81,6 +81,17 @@ interface RemoteActor {
   auraKey: string;
 }
 
+/** Module auto-save dùng chung với mapgame (mapgame/save-core.js). */
+interface SaveCoreModule {
+  initSaveCore(d: Record<string, unknown>): void;
+  installAutosave(): void;
+  pullSave(): Promise<unknown>;
+  syncSave(note?: string, important?: boolean): Promise<unknown>;
+  saveSoon(note?: string): void;
+  enqueueOfflineTx(tx: Record<string, unknown>): void;
+  autosaveState(): Record<string, unknown>;
+}
+
 class Game {
   engine!: WebGLEngine;
   camera!: Camera;
@@ -139,6 +150,28 @@ class Game {
   auraPreviewUntil = 0;
   auraPreviewTitleId = "";
   bubbleAnchors = new Map<HTMLElement, () => { x: number; y: number; z: number }>();
+  saveCorePromise: Promise<SaveCoreModule> | null = null;
+  lastPosSavedAt = 0;
+
+  /** Nạp module auto-save, gắn store/online thật của trang chính. */
+  saveCore(): Promise<SaveCoreModule> {
+    if (!this.saveCorePromise) {
+      const spec = "../mapgame/save-core.js";
+      this.saveCorePromise = (import(/* @vite-ignore */ spec) as Promise<SaveCoreModule>)
+        .then((m) => {
+          m.initSaveCore({
+            store, online, fmt,
+            toast: (t: string, ms?: number) => ui?.toast(t, ms),
+            refresh: () => { this.refreshHud(); this.refreshPlayerTitle(true); },
+          });
+          return m;
+        });
+    }
+    return this.saveCorePromise;
+  }
+  saveSoon(note = ""): void {
+    void this.saveCore().then((m) => m.saveSoon(note)).catch(() => { /* offline local vẫn lưu */ });
+  }
 
   goalRevenue(): number {
     return Math.round((250000 + (store.s.day - 1) * 120000) * store.district().customerMul);
@@ -234,17 +267,24 @@ class Game {
   registerPwa(): void {
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
       navigator.serviceWorker.register("sw.js").then((reg) => {
-        // Bản mới sẵn sàng: báo người chơi tải lại để không kẹt client cũ
-        // (client cũ có thể không thấy người chơi/client mới).
+        // Bản mới sẵn sàng: tự lưu tiến trình rồi tự cập nhật SW + tải lại
+        // (không cần người chơi bấm, không mất tiến trình).
+        const activate = async (sw: ServiceWorker | null) => {
+          if (!sw || !navigator.serviceWorker.controller) return;
+          ui?.toast("🔄 Có bản game mới — đang lưu rồi tự cập nhật…", 6000);
+          await this.saveCore().then((m) => m.syncSave("before-sw-update", true)).catch(() => null);
+          sessionStorage.setItem("hangrong.swUpdating", "1");
+          sw.postMessage({ type: "SKIP_WAITING" });
+        };
+        if (reg.waiting) void activate(reg.waiting);
         reg.addEventListener("updatefound", () => {
           const sw = reg.installing;
           sw?.addEventListener("statechange", () => {
-            if (sw.state === "installed" && navigator.serviceWorker.controller) {
-              ui?.toast("🔄 Có bản cập nhật mới! Tải lại trang để chơi bản mới nhất.", 9000);
-            }
+            if (sw.state === "installed") void activate(reg.waiting ?? sw);
           });
         });
         void reg.update().catch(() => { /* offline */ });
+        window.setInterval(() => { void reg.update().catch(() => {}); }, 5 * 60 * 1000);
       }).catch(() => { /* SW lỗi không chặn game */ });
     }
   }
@@ -986,7 +1026,12 @@ class Game {
     // có server Go -> vào thẳng offline chơi đơn, không kẹt reconnect.
     const isStaticPages = location.hostname.endsWith(".github.io");
     const sameOrigin = location.protocol === "https:" && !isStaticPages ? `wss://${location.host}/ws` : null;
-    const url = params.get("ws") ?? (isLocal ? BALANCE.defaultWs : sameOrigin);
+    // Local: WS cùng origin (server Go chung cổng tĩnh+WS); cổng 8090 là
+    // static-serve dev không có WS nên mới trỏ mặc định 8084.
+    const localWs = location.port === "8090" ? BALANCE.defaultWs : `ws://${location.host}/ws`;
+    const url = params.get("ws") ?? (isLocal ? localWs : sameOrigin);
+    // Auto-save bật ngay cả offline (xếp hàng chờ đồng bộ).
+    void this.saveCore().then((m) => m.installAutosave()).catch(() => {});
     if (!url) {
       this.setOnlineStatus(false, "Offline — chơi đơn");
       return;
@@ -1046,6 +1091,15 @@ class Game {
         this.guildWelfare = Number(res?.welfarePct ?? 0);
       });
       void ui.refreshSocial();
+      // Auto-load bản save mới nhất từ server + bật auto-save realtime
+      // (tab/máy khác thay đổi tự cập nhật qua push, không reload).
+      void this.saveCore().then(async (m) => {
+        m.installAutosave();
+        await m.pullSave();
+        this.refreshHud();
+        this.refreshPlayerTitle(true);
+        this.buildCart();
+      }).catch(() => { /* save local vẫn chơi được */ });
     };
     online.onChat = (name, text, meta) => {
       if (name) {
@@ -1153,7 +1207,7 @@ class Game {
    * offline áp local. Trả true nếu thành công.
    */
   async transact(kind: string, label: string, amount: number, itemId = "", qtyDelta = 0): Promise<boolean> {
-    if (online.connected) {
+    if (online.connected && navigator.onLine) {
       const serverKind = kind === "buy" || kind === "sell" || kind === "gift" ? kind
         : amount < 0 ? "spend" : "earn";
       const qty = Math.abs(qtyDelta) || 1;
@@ -1178,11 +1232,20 @@ class Game {
       if (store.s.history.length > 200) store.s.history.length = 200;
       store.save();
       this.refreshHud();
+      this.saveSoon("tx:" + kind); // auto-save ngay, không nút lưu
       this.notifyLevelUp(prevLevel);
       return true;
     }
     const ok = store.applyTx(kind, label, amount, itemId || undefined, qtyDelta);
-    if (ok) this.refreshHud();
+    if (ok) {
+      this.refreshHud();
+      const serverKind = kind === "buy" || kind === "sell" || kind === "gift" ? kind
+        : amount < 0 ? "spend" : "earn";
+      void this.saveCore().then((m) => {
+        m.enqueueOfflineTx({ kind, serverKind, label, amount, itemId, qtyDelta });
+        m.saveSoon("tx-offline:" + kind);
+      }).catch(() => {});
+    }
     return ok;
   }
 
@@ -1840,6 +1903,17 @@ class Game {
 
     // Online: gửi vị trí
     if (online.connected) online.sendMove(this.playerPos.x, this.playerPos.z, this.playerYaw, store.s.spread);
+    // Vị trí cuối vào save (auto-save debounce, tối đa 1 lần/3s khi di chuyển)
+    if (this.started && performance.now() - this.lastPosSavedAt > 3000) {
+      const lp = store.s.lastPos;
+      if (!lp || Math.hypot(lp.x - this.playerPos.x, lp.z - this.playerPos.z) > 0.6 ||
+          lp.area !== this.area || lp.districtId !== store.s.districtId) {
+        this.lastPosSavedAt = performance.now();
+        store.s.lastPos = { x: this.playerPos.x, z: this.playerPos.z,
+          area: this.area, districtId: store.s.districtId };
+        this.saveSoon("position");
+      }
+    }
 
     // HUD đồng hồ cập nhật mỗi ~0.5s
     if (Math.floor(this.time * 2) !== Math.floor((this.time - dt) * 2)) this.refreshHud();
@@ -2720,6 +2794,8 @@ class Game {
         renderedRemotes: game.remotes.size, dayT: game.dayT, hour: game.hour(),
         serverClock: online.serverClock ? { dayT: online.gameDayTNow(), hour: online.serverClock.hour } : null,
         pingMs: online.pingMs,
+        schemaVersion: store.s.schemaVersion ?? 3, saveRev: store.s.saveRev ?? 0,
+        gameVersion: online.gameVersion,
         policeX: game.policeX, spread: store.s.spread,
         today: { ...store.s.today }, reputation: store.s.reputation,
         moveTarget: game.moveTarget ? { ...game.moveTarget } : null,

@@ -161,6 +161,8 @@ type welcomeMsg struct {
 	ServerNowMs int64              `json:"serverNowMs"`
 	GameDayT    float64            `json:"gameDayT"`
 	GameHour    float64            `json:"gameHour"`
+	GameVersion string             `json:"gameVersion"`   // client cũ tự cập nhật
+	SchemaVersion int              `json:"schemaVersion"` // schema save hiện tại
 }
 
 type snapshotMsg struct {
@@ -255,6 +257,7 @@ type clientMsg struct {
 	XP            int    `json:"xp"`
 	SelectedTitle string `json:"selectedTitle"`
 	Source        string `json:"source"`
+	Payload       json.RawMessage `json:"payload"` // save/xe/nhà (save_pro.go)
 }
 
 // ---------- Tài khoản + snapshot bền ----------
@@ -292,6 +295,17 @@ type account struct {
 	BattleWins      int            `json:"battleWins"`
 	BattleKOs       int            `json:"battleKOs"`
 	RpsWins         int            `json:"rpsWins"`
+	SaveRev       int64          `json:"saveRev"`
+	SaveOpIDs     []string       `json:"saveOpIds,omitempty"` // idempotency auto-save
+	LastAutoBackupAt int64       `json:"lastAutoBackupAt,omitempty"`
+	LastSaveLogAt int64          `json:"lastSaveLogAt,omitempty"`
+	ActiveSlot    string         `json:"activeSlot"`
+	Slots         []saveSlot     `json:"slots"`
+	SaveBlob      json.RawMessage `json:"saveBlob,omitempty"`
+	Vehicles      []vehicleState `json:"vehicles"`
+	ActiveVehicle string         `json:"activeVehicle"`
+	House         *houseState    `json:"house,omitempty"`
+	SaveLog       []saveLogEntry `json:"saveLog"`
 	Reports         int            `json:"reports"`
 	RatingsReceived []rating       `json:"ratingsReceived"`
 	Mail            []mailItem     `json:"mail"`
@@ -344,7 +358,10 @@ func tokenKey(token string) (key string, ephemeral bool) {
 }
 
 type diskSnapshot struct {
+	SchemaVersion int                 `json:"schemaVersion"`
+	SavedAt       int64               `json:"savedAt"`
 	Accounts      map[string]*account `json:"accounts"`
+	VehListings   []*vehListing       `json:"vehListings"`
 	Guilds        map[string]*guild   `json:"guilds"`
 	Listings      []*listing          `json:"listings"`
 	CommunitySold int64               `json:"communitySold"`
@@ -458,6 +475,8 @@ type hub struct {
 	arenaRooms    map[string]*arenaRoom
 	arenaByPlayer map[string]*arenaRoom
 	arenaSaved    map[string]arenaSavedScore
+	vehListings   []*vehListing
+	signKey       []byte
 }
 
 func newHub(dataFile string) *hub {
@@ -483,40 +502,56 @@ func newHub(dataFile string) *hub {
 	return h
 }
 
-// load nạp snapshot từ file nếu có. File hỏng/thiếu: log rồi bắt đầu
-// trống (không crash server vì dữ liệu).
+// load nạp snapshot từ file nếu có. File chính hỏng: khôi phục sao lưu
+// xoay vòng gần nhất (.bak1..bak3) và báo rõ trong log; hỏng hết mới trống.
 func (h *hub) load() {
-	data, err := os.ReadFile(h.dataFile)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			log.Printf("đọc %s lỗi: %v (bắt đầu trống)", h.dataFile, err)
+	for _, candidate := range []string{h.dataFile, h.dataFile + ".bak1", h.dataFile + ".bak2", h.dataFile + ".bak3"} {
+		data, err := os.ReadFile(candidate)
+		if err != nil {
+			if candidate == h.dataFile && !os.IsNotExist(err) {
+				log.Printf("đọc %s lỗi: %v", candidate, err)
+			}
+			continue
+		}
+		var snap diskSnapshot
+		if err := json.Unmarshal(data, &snap); err != nil {
+			log.Printf("parse %s lỗi: %v — thử sao lưu kế tiếp", candidate, err)
+			continue
+		}
+		for key, acc := range snap.Accounts {
+			if acc.Inventory == nil {
+				acc.Inventory = make(map[string]int)
+			}
+			normalizeLevelXP(acc)
+			if acc.Friendliness == nil {
+				acc.Friendliness = make(map[string]int)
+			}
+			if acc.NameSeq > h.nextNameSeq {
+				h.nextNameSeq = acc.NameSeq
+			}
+			acc.ensureSlotsLocked()
+			if snap.SchemaVersion < saveSchemaVersion {
+				// Migration save cũ lên schema hiện tại: giữ nguyên mọi
+				// trường, chỉ bổ sung mặc định còn thiếu + ghi nhật ký.
+				acc.logSave("migration", fmt.Sprintf("schema v%d -> v%d",
+					snap.SchemaVersion, saveSchemaVersion))
+			}
+			h.accounts[key] = acc
+		}
+		for name, g := range snap.Guilds {
+			h.guilds[name] = g
+		}
+		h.listings = snap.Listings
+		h.vehListings = snap.VehListings
+		h.communitySold = snap.CommunitySold
+		if candidate != h.dataFile {
+			log.Printf("⚠️ File save chính hỏng/thiếu — ĐÃ KHÔI PHỤC từ sao lưu %s (%d tài khoản)", candidate, len(h.accounts))
+		} else {
+			log.Printf("đã nạp %d tài khoản từ %s (schema v%d)", len(h.accounts), h.dataFile, snap.SchemaVersion)
 		}
 		return
 	}
-	var snap diskSnapshot
-	if err := json.Unmarshal(data, &snap); err != nil {
-		log.Printf("parse %s lỗi: %v (bắt đầu trống)", h.dataFile, err)
-		return
-	}
-	for key, acc := range snap.Accounts {
-		if acc.Inventory == nil {
-			acc.Inventory = make(map[string]int)
-		}
-		normalizeLevelXP(acc)
-		if acc.Friendliness == nil {
-			acc.Friendliness = make(map[string]int)
-		}
-		if acc.NameSeq > h.nextNameSeq {
-			h.nextNameSeq = acc.NameSeq
-		}
-		h.accounts[key] = acc
-	}
-	for name, g := range snap.Guilds {
-		h.guilds[name] = g
-	}
-	h.listings = snap.Listings
-	h.communitySold = snap.CommunitySold
-	log.Printf("đã nạp %d tài khoản từ %s", len(h.accounts), h.dataFile)
+	log.Printf("không có file save hợp lệ ở %s (bắt đầu trống)", h.dataFile)
 }
 
 // markDirtyLocked lên lịch ghi file sau saveDebounce (gộp nhiều thay
@@ -533,11 +568,21 @@ func (h *hub) markDirtyLocked() {
 	})
 }
 
+// stashAllLocked: ghi nhân vật đang chơi vào ô lưu của nó trước khi snapshot.
+func (h *hub) stashAllLocked() {
+	for _, acc := range h.accounts {
+		if !acc.ephemeral { acc.stashActiveLocked() }
+	}
+}
+
 // saveNow ghi snapshot nguyên tử (file tạm + rename). Account
 // ephemeral không được ghi.
 func (h *hub) saveNow() {
 	h.mu.Lock()
+	h.stashAllLocked()
 	snap := diskSnapshot{
+		SchemaVersion: saveSchemaVersion,
+		SavedAt:       time.Now().UnixMilli(),
 		Accounts:      make(map[string]*account, len(h.accounts)),
 		Guilds:        make(map[string]*guild, len(h.guilds)),
 		CommunitySold: h.communitySold,
@@ -552,6 +597,9 @@ func (h *hub) saveNow() {
 			cp.Inventory[k] = v
 		}
 		cp.TxIDs = append([]string(nil), acc.TxIDs...)
+		cp.SaveOpIDs = append([]string(nil), acc.SaveOpIDs...)
+		cp.Slots = append([]saveSlot(nil), acc.Slots...)
+		cp.SaveLog = append([]saveLogEntry(nil), acc.SaveLog...)
 		cp.Friends = append([]string(nil), acc.Friends...)
 		cp.Blocked = append([]string(nil), acc.Blocked...)
 		cp.FriendRequests = append([]string(nil), acc.FriendRequests...)
@@ -578,6 +626,10 @@ func (h *hub) saveNow() {
 		cp.Members = append([]string(nil), g.Members...)
 		snap.Guilds[name] = &cp
 	}
+	for _, l := range h.vehListings {
+		cp := *l
+		snap.VehListings = append(snap.VehListings, &cp)
+	}
 	for _, l := range h.listings {
 		cp := *l
 		snap.Listings = append(snap.Listings, &cp)
@@ -590,12 +642,30 @@ func (h *hub) saveNow() {
 		return
 	}
 	tmp := h.dataFile + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		log.Printf("ghi %s lỗi: %v", tmp, err)
 		return
 	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		log.Printf("ghi %s lỗi: %v", tmp, err)
+		return
+	}
+	if err := f.Sync(); err != nil {
+		log.Printf("fsync %s lỗi: %v", tmp, err)
+	}
+	if err := f.Close(); err != nil {
+		log.Printf("đóng %s lỗi: %v", tmp, err)
+		return
+	}
+	// Sao lưu xoay vòng: bak3 <- bak2 <- bak1 <- file chính hiện tại.
+	_ = os.Rename(h.dataFile+".bak2", h.dataFile+".bak3")
+	_ = os.Rename(h.dataFile+".bak1", h.dataFile+".bak2")
+	_ = os.Rename(h.dataFile, h.dataFile+".bak1")
 	if err := os.Rename(tmp, h.dataFile); err != nil {
-		log.Printf("rename snapshot lỗi: %v", err)
+		log.Printf("rename snapshot lỗi: %v — khôi phục bak1", err)
+		_ = os.Rename(h.dataFile+".bak1", h.dataFile)
 	}
 }
 
@@ -989,10 +1059,22 @@ func (h *hub) handleTx(p *player, msg clientMsg) {
 		Cash: acc.Cash, Inventory: acc.json().Inventory, Revenue: acc.Revenue,
 		Level: acc.Level, XP: acc.XP,
 	}
+	// Tiền/kho/cấp vừa đổi: đẩy saveUpdated cho tab/máy khác cùng tài
+	// khoản tự cập nhật hiển thị ngay, không reload (txId chống trùng
+	// đã chặn nhân đôi giao dịch khi retry).
+	var pushes []outMsg
+	if ok && (msg.Amount != 0 || msg.Qty != 0) {
+		pushes = h.savePushLocked(p, "tx:"+msg.Kind)
+	}
 	h.mu.Unlock()
 
 	if payload, err := json.Marshal(result); err == nil {
 		_ = p.conn.WriteText(payload) // chỉ client gửi
+	}
+	for _, push := range pushes {
+		for _, to := range push.to {
+			if to.conn != nil { _ = to.conn.WriteText(push.payload) }
+		}
 	}
 }
 
@@ -1191,9 +1273,9 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 		}
 	}
 	if near != nil {
-		p.x, p.z = clampToWorld(near.x+1.7, near.z)
+		p.x, p.z = clampToWorld(near.x+2.4, near.z+0.9)
 		if math.Abs(p.x-near.x) < 0.8 {
-			p.x, p.z = clampToWorld(near.x-1.7, near.z)
+			p.x, p.z = clampToWorld(near.x-2.4, near.z+0.9)
 		}
 	} else {
 		p.x = float64(sameAccount) * 1.7
@@ -1218,6 +1300,7 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 		ChatHistory: history,
 		Account:     acc.json(),
 		ServerNowMs: time.Now().UnixMilli(), GameDayT: dayT, GameHour: gameHour,
+		GameVersion: gameVersion, SchemaVersion: saveSchemaVersion,
 	}
 	// playersLocked/leaderboardLocked chỉ gồm người đã hello; người mới
 	// chưa hello nên players tự thêm ở trên, leaderboard snapshot

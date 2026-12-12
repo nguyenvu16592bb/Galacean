@@ -341,6 +341,8 @@ var readOnlyActions = map[string]bool{
 	"socNotifyList": true, "socEventList": true, "socFeedList": true,
 	"nbMap": true, "nbNeighbors": true, "nbNotifyList": true,
 	"nbEventList": true, "nbRankings": true, "nbBoardList": true,
+	"saveList": true, "savePull": true, "vehState": true,
+	"houState": true, "houShowcase": true,
 	"shpMyShop": true, "shpMarketSearch": true, "shpHistory": true,
 	"shpNotifyList": true,
 }
@@ -365,6 +367,12 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 		reply, pushes = h.socialProLocked(p, msg, now)
 	case strings.HasPrefix(msg.Action, "nb"):
 		reply, pushes = h.neighborLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "save"):
+		reply, pushes = h.saveProLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "veh"):
+		reply, pushes = h.vehicleLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "hou"):
+		reply, pushes = h.houseLocked(p, msg, now)
 	case strings.HasPrefix(msg.Action, "shp"):
 		reply, pushes = h.shopProLocked(p, msg, now)
 	default:
@@ -372,8 +380,36 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 	}
 	if ok, _ := reply["ok"].(bool); ok && !readOnlyActions[msg.Action] {
 		h.markDirtyLocked()
+		// Auto-save realtime: thay đổi quan trọng (save/xe/nhà/cấp/danh
+		// hiệu/bạn bè/hội/cặp đôi/chợ) đẩy saveUpdated cho tab/máy khác
+		// cùng tài khoản tự cập nhật hiển thị, không reload. saveSync đã
+		// tự push trong saveProLocked nên không push trùng.
+		if msg.Action != "saveSync" && savePushActions(msg.Action) {
+			pushes = append(pushes, h.savePushLocked(p, msg.Action)...)
+		}
+		// Trả rev hiện tại để tab vừa thay đổi không bị conflict oan ở
+		// lần auto-save kế tiếp (xe/nhà tăng rev phía server).
+		if _, has := reply["rev"]; !has {
+			reply["rev"] = p.account.SaveRev
+		}
+		reply["schemaVersion"] = saveSchemaVersion
+		reply["gameVersion"] = gameVersion
 	}
 	return reply, pushes
+}
+
+// savePushActions: action ghi làm đổi dữ liệu nhân vật bền vững.
+func savePushActions(action string) bool {
+	for _, prefix := range []string{"save", "veh", "hou", "shp", "nb"} {
+		if strings.HasPrefix(action, prefix) { return true }
+	}
+	switch action {
+	case "xpGain", "titleSelect", "titleClaim", "friendRespond", "friendRemove",
+		"block", "guildCreate", "guildJoin", "guildLeave", "guildDonate",
+		"coupleRespond", "coupleBreak", "coupleGift", "marketBuy", "marketSell":
+		return true
+	}
+	return false
 }
 
 // socialLegacyLocked: dispatch action xã hội gốc (không đổi logic).

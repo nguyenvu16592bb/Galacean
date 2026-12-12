@@ -39,6 +39,12 @@
 <div id="stage">
   <h1 style="margin:6px 0">⚔️ PvP Combat Pro</h1>
   <div class="muted" id="status">Đang nối server…</div>
+  <div class="row">
+    <a class="mg-btn primary" id="link-pvp-battle" href="pvp-battle.html"
+      style="display:inline-block;text-decoration:none">🥊 Vào sân PvP 3D</a>
+    <span class="muted">Trang này là sảnh Pro / ranked / hồ sơ + xem nhanh 2D;
+      đánh thật với nhân vật 3D rõ nét ở sân PvP 3D (thách đấu 1v1, phòng duel/FFA/đội/sinh tồn).</span>
+  </div>
   <canvas id="arena" width="960" height="460"></canvas>
   <div id="touch">
     <div id="joy"><div id="joy-knob"></div></div>
@@ -123,7 +129,8 @@ import { makeFighter, applyAttack, applyGuard, tickFighter } from "./pvp-core.js
 import { ComboTracker, comboRankOf } from "./combo-engine.js";
 const comboTracker = new ComboTracker();
 
-renderNav("battle");
+renderNav("pvp");
+$("link-pvp-battle").href = pageHref("pvp-battle.html");
 let skills = loadSkills();
 const skillById = (id) => skills.find((s) => s.id === id);
 const canvas = $("arena");

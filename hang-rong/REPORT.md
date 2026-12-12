@@ -355,3 +355,22 @@ phòng. Probe-img-fallback chặn toàn bộ webp/png/glb: **7 PASS / 0 FAIL**,
   sau sửa auto-join (logic có Go test); chưa kiểm 16 người/phòng bằng
   browser (mới 4 client + load Go); chưa kiểm điện thoại thật; schema
   PostgreSQL vẫn là file .sql, server chạy snapshot JSON chung 1 server.
+
+### Đợt đẩy 2026-12-12 tối — battle pages riêng + auto-save + xe/nhà + presence
+- Màn hình riêng `mapgame/boss-battle.html` + `mapgame/pvp-battle.html`
+  (sinh bởi `tools/gen-battle-pages.py` từ battle.html, nhân vật hiện rõ
+  như battle.html); boss.html/pvp.html/home.html/common.js nối link mới.
+- Lưu/load nhân vật auto-update (`mapgame/save.html` + `save-core.js`,
+  server `save_pro.go`): bỏ nút lưu thủ công, trạng thái
+  Đang lưu…/Đã lưu lúc…/Chờ đồng bộ, tự tải bản mới nhất qua tab/máy,
+  xếp hàng khi mất mạng, sao lưu tự động (autosave test).
+- Xe theo cấp (xe máy cũ→phân khối lớn→ô tô, `vehicles.html`) + nhà cửa
+  (`house.html`), lưu bền, server kiểm tiền/sở hữu.
+- Presence/spawn: main spawn lệch 2,4m tránh chồng nhân vật, arena duel
+  spawn sửa; battle.html sửa result hiện ngay + arenaLeave luôn báo server.
+- Kiểm trước đẩy: go vet sạch, go test toàn bộ PASS, tsc 0 lỗi (dist build
+  lại khớp src). Đẩy GitHub main rồi Railway tự redeploy; kết quả kiểm
+  Railway/Pages/presence 2 context báo ở tin giao việc của vòng.
+- Giới hạn còn lại: arena 4 client chưa chạy trọn; districts/mapgame còn
+  1 FAIL nhịp đo; chưa kiểm điện thoại thật; lái xe chưa gắn vào phố
+  index.html.

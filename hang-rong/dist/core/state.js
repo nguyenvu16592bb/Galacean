@@ -36,31 +36,77 @@ export function defaultState() {
         totals: { served: 0, revenue: 0, battleWins: 0, gifts: 0, visits: 0 },
         friendliness: {}, visitHistory: [], questsClaimed: [], achievementsClaimed: [],
         history: [], soundOn: true, musicOn: false, token: randomToken(),
+        schemaVersion: 3, saveRev: 0, savedAt: 0, slotId: "slot-1",
+        settings: { controls: "joystick", effects: 2, quality: "auto", joystickSize: 118 },
     };
 }
 export class Store {
     constructor() {
+        /** true nếu save chính hỏng và đã khôi phục từ sao lưu local. */
+        this.recoveredFromBackup = false;
         this.s = this.load() ?? defaultState();
         if (Object.keys(this.s.marketMul).length === 0)
             this.rollMarket();
     }
+    /** Migration save cũ (v1/v2) lên schema v3, giữ nguyên mọi trường cũ. */
+    static migrate(parsed) {
+        const merged = { ...defaultState(), ...parsed };
+        merged.version = 1; // version cũ giữ để tương thích; schemaVersion là chuẩn mới
+        merged.schemaVersion = 3;
+        merged.saveRev = merged.saveRev ?? 0;
+        merged.slotId = merged.slotId ?? "slot-1";
+        merged.settings = merged.settings ?? { controls: "joystick", effects: 2, quality: "auto", joystickSize: 118 };
+        return merged;
+    }
     load() {
-        try {
-            const raw = localStorage.getItem(SAVE_KEY);
-            if (!raw)
-                return null;
-            const parsed = JSON.parse(raw);
-            if (parsed.version !== 1)
-                return null;
-            return { ...defaultState(), ...parsed };
+        // Save chính hỏng -> khôi phục sao lưu xoay vòng gần nhất + báo rõ.
+        for (const key of [SAVE_KEY, `${SAVE_KEY}.bak1`, `${SAVE_KEY}.bak2`]) {
+            try {
+                const raw = localStorage.getItem(key);
+                if (!raw)
+                    continue;
+                const parsed = JSON.parse(raw);
+                if (parsed.version !== 1 && ![1, 2, 3].includes(parsed.schemaVersion ?? 0))
+                    continue;
+                if (key !== SAVE_KEY) {
+                    this.recoveredFromBackup = true;
+                    console.warn(`[save] Save chính hỏng — đã khôi phục từ ${key}`);
+                    try {
+                        localStorage.setItem(SAVE_KEY, raw);
+                    }
+                    catch { /* bỏ qua */ }
+                }
+                return Store.migrate(parsed);
+            }
+            catch { /* thử bản sao lưu kế tiếp */ }
         }
-        catch {
-            return null;
-        }
+        return null;
     }
     save() {
         try {
-            localStorage.setItem(SAVE_KEY, JSON.stringify(this.s));
+            const prev = localStorage.getItem(SAVE_KEY);
+            // Tab/trang khác đã ghi save của tài khoản khác (token khác) vào
+            // localStorage sau khi trang này load: không ghi đè bằng state cũ
+            // trong bộ nhớ (autosave beforeunload từng xóa mất save mới).
+            if (prev) {
+                try {
+                    const prevToken = JSON.parse(prev).token;
+                    if (prevToken && this.s.token && prevToken !== this.s.token)
+                        return;
+                }
+                catch { /* save cũ hỏng: ghi đè bình thường */ }
+            }
+            this.s.savedAt = Date.now();
+            this.s.schemaVersion = 3;
+            const next = JSON.stringify(this.s);
+            if (prev && prev !== next) {
+                // Xoay vòng sao lưu: bak2 <- bak1 <- bản trước.
+                const bak1 = localStorage.getItem(`${SAVE_KEY}.bak1`);
+                if (bak1)
+                    localStorage.setItem(`${SAVE_KEY}.bak2`, bak1);
+                localStorage.setItem(`${SAVE_KEY}.bak1`, prev);
+            }
+            localStorage.setItem(SAVE_KEY, next);
         }
         catch { /* đầy bộ nhớ: bỏ qua */ }
     }

@@ -78,6 +78,16 @@ export interface GameState {
   history: TxRecord[];
   soundOn: boolean;
   musicOn?: boolean;
+  // Schema v3 (2026-12-12): auto-save realtime — xem mapgame/save-core.js.
+  schemaVersion?: number;
+  saveRev?: number;          // phiên bản save server (khóa 2 tab)
+  savedAt?: number;          // lần lưu gần nhất (ms)
+  slotId?: string;           // ô lưu/nhân vật đang chơi
+  settings?: { controls?: string; effects?: number; quality?: string; joystickSize?: number };
+  lastPos?: { x: number; z: number; area: string; districtId: string };
+  districtProgress?: unknown; // tiến trình 10 khu (mapgame/district-data.js)
+  vehicleMirror?: unknown;    // gương xe từ server (offline xem được)
+  houseMirror?: unknown;      // gương nhà từ server
   token: string;
 }
 
@@ -111,28 +121,73 @@ export function defaultState(): GameState {
     totals: { served: 0, revenue: 0, battleWins: 0, gifts: 0, visits: 0 },
     friendliness: {}, visitHistory: [], questsClaimed: [], achievementsClaimed: [],
     history: [], soundOn: true, musicOn: false, token: randomToken(),
+    schemaVersion: 3, saveRev: 0, savedAt: 0, slotId: "slot-1",
+    settings: { controls: "joystick", effects: 2, quality: "auto", joystickSize: 118 },
   };
 }
 
 export class Store {
   s: GameState;
+  /** true nếu save chính hỏng và đã khôi phục từ sao lưu local. */
+  recoveredFromBackup = false;
   constructor() {
     this.s = this.load() ?? defaultState();
     if (Object.keys(this.s.marketMul).length === 0) this.rollMarket();
   }
 
+  /** Migration save cũ (v1/v2) lên schema v3, giữ nguyên mọi trường cũ. */
+  static migrate(parsed: GameState): GameState {
+    const merged = { ...defaultState(), ...parsed };
+    merged.version = 1; // version cũ giữ để tương thích; schemaVersion là chuẩn mới
+    merged.schemaVersion = 3;
+    merged.saveRev = merged.saveRev ?? 0;
+    merged.slotId = merged.slotId ?? "slot-1";
+    merged.settings = merged.settings ?? { controls: "joystick", effects: 2, quality: "auto", joystickSize: 118 };
+    return merged;
+  }
+
   load(): GameState | null {
-    try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as GameState;
-      if (parsed.version !== 1) return null;
-      return { ...defaultState(), ...parsed };
-    } catch { return null; }
+    // Save chính hỏng -> khôi phục sao lưu xoay vòng gần nhất + báo rõ.
+    for (const key of [SAVE_KEY, `${SAVE_KEY}.bak1`, `${SAVE_KEY}.bak2`]) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw) as GameState;
+        if (parsed.version !== 1 && ![1, 2, 3].includes(parsed.schemaVersion ?? 0)) continue;
+        if (key !== SAVE_KEY) {
+          this.recoveredFromBackup = true;
+          console.warn(`[save] Save chính hỏng — đã khôi phục từ ${key}`);
+          try { localStorage.setItem(SAVE_KEY, raw); } catch { /* bỏ qua */ }
+        }
+        return Store.migrate(parsed);
+      } catch { /* thử bản sao lưu kế tiếp */ }
+    }
+    return null;
   }
 
   save(): void {
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.s)); } catch { /* đầy bộ nhớ: bỏ qua */ }
+    try {
+      const prev = localStorage.getItem(SAVE_KEY);
+      // Tab/trang khác đã ghi save của tài khoản khác (token khác) vào
+      // localStorage sau khi trang này load: không ghi đè bằng state cũ
+      // trong bộ nhớ (autosave beforeunload từng xóa mất save mới).
+      if (prev) {
+        try {
+          const prevToken = (JSON.parse(prev) as GameState).token;
+          if (prevToken && this.s.token && prevToken !== this.s.token) return;
+        } catch { /* save cũ hỏng: ghi đè bình thường */ }
+      }
+      this.s.savedAt = Date.now();
+      this.s.schemaVersion = 3;
+      const next = JSON.stringify(this.s);
+      if (prev && prev !== next) {
+        // Xoay vòng sao lưu: bak2 <- bak1 <- bản trước.
+        const bak1 = localStorage.getItem(`${SAVE_KEY}.bak1`);
+        if (bak1) localStorage.setItem(`${SAVE_KEY}.bak2`, bak1);
+        localStorage.setItem(`${SAVE_KEY}.bak1`, prev);
+      }
+      localStorage.setItem(SAVE_KEY, next);
+    } catch { /* đầy bộ nhớ: bỏ qua */ }
   }
 
   reset(): void {

@@ -1,0 +1,2692 @@
+<!DOCTYPE html>
+<!-- FILE SINH TỰ ĐỘNG bởi tools/gen-battle-pages.py từ battle.html —
+     đừng sửa tay; sửa battle.html hoặc generator rồi chạy lại script. -->
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<link rel="icon" href="../assets/img/icon-192.png" />
+<meta name="theme-color" content="#7048e8" />
+<title>🥊 Sân PvP 3D — Ông Chủ Chợ Lớn</title>
+<meta name="description" content="PvP trong sân 3D Galacean: thách đấu 1v1 người online, phòng duel/FFA/đội/sinh tồn server validate, bảng điểm/kill feed; offline đấu NPC luyện tập." />
+<link rel="stylesheet" href="common.css" />
+<style>
+  html, body { height: 100%; overflow: hidden; position: fixed; inset: 0; }
+  body { display: flex; flex-direction: column; }
+  #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #87bfe8; }
+  #battle-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #hud { position: absolute; top: 8px; left: 8px; right: 8px; z-index: 20; pointer-events: none;
+    display: flex; gap: 8px; align-items: flex-start; }
+  .hp-box { flex: 1; min-width: 0; background: rgba(28,20,12,.68); border-radius: 14px;
+    padding: 7px 10px; color: #fff; box-shadow: 0 3px 12px rgba(0,0,0,.35); }
+  .hp-box .name { font-weight: 900; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar { height: 13px; background: rgba(255,255,255,.28); border-radius: 7px; overflow: hidden; margin-top: 4px; }
+  .bar i { display: block; height: 100%; transition: width .18s; }
+  .hp-fill { background: linear-gradient(90deg, #51cf66, #94d82d); }
+  .hp-fill.low { background: linear-gradient(90deg, #e03131, #fd7e14); }
+  .st-bar { height: 7px; margin-top: 3px; }
+  .st-fill { background: linear-gradient(90deg, #4dabf7, #9775fa); }
+  #hud-mid { flex: 0 0 auto; text-align: center; color: #fff; font-weight: 900;
+    text-shadow: 0 2px 6px rgba(0,0,0,.8); padding-top: 2px; }
+  #hud-mid .vs { font-size: 20px; }
+  #combo { color: #ffe066; font-size: 15px; min-height: 19px; }
+  #status-line { position: absolute; top: 76px; left: 50%; transform: translateX(-50%); z-index: 20;
+    pointer-events: none; }
+  #panel { position: absolute; top: 112px; right: 8px; z-index: 25; width: min(262px, calc(100vw - 16px));
+    max-height: calc(100% - 250px); overflow-y: auto; background: rgba(255,248,238,.96);
+    border: 2px solid #f0dcc0; border-radius: 16px; padding: 11px; box-shadow: 0 10px 28px rgba(0,0,0,.4); }
+  #panel h3 { color: var(--accent); font-size: 15px; margin: 6px 0 7px; }
+  #panel h3:first-child { margin-top: 0; }
+  .opp-btn { display: flex; width: 100%; align-items: center; gap: 7px; text-align: left;
+    background: #fff; border: 2px solid #f0dcc0; border-radius: 12px; padding: 8px 10px;
+    font-weight: 800; font-size: 13px; margin: 5px 0; color: var(--ink); }
+  .opp-btn:active { background: #ffe8cc; }
+  .opp-btn .grow { flex: 1; min-width: 0; }
+  #btn-panel { position: absolute; top: 112px; right: 8px; z-index: 26; }
+  #challenge-banner { position: absolute; top: 112px; left: 8px; z-index: 27;
+    width: min(280px, calc(100vw - 16px)); background: #fff3bf; border: 2.5px solid #f08c00;
+    border-radius: 16px; padding: 12px; box-shadow: 0 10px 28px rgba(0,0,0,.45); font-weight: 700; }
+  #result { position: absolute; inset: 0; z-index: 30; display: none; align-items: center;
+    justify-content: center; background: rgba(30,18,8,.45); padding: 16px; }
+  #result-card { background: var(--panel); border-radius: 20px; padding: 20px; text-align: center;
+    width: min(400px, 94vw); box-shadow: 0 16px 44px rgba(0,0,0,.5); }
+  #result-card h2 { font-size: 26px; color: var(--accent); margin-bottom: 8px; }
+  #joystick { position: absolute; left: 16px; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 20;
+    width: 118px; height: 118px; border-radius: 50%; background: rgba(255,255,255,.22);
+    border: 2px solid rgba(255,255,255,.55); touch-action: none; }
+  #joy-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; border-radius: 50%;
+    background: rgba(255,248,238,.95); box-shadow: 0 4px 12px rgba(0,0,0,.35); transform: translate(-50%,-50%); }
+  #actions { position: absolute; right: 10px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 20;
+    display: grid; grid-template-columns: repeat(3, 62px); gap: 8px; }
+  .act-btn { width: 62px; height: 62px; border-radius: 50%; color: #fff; font-weight: 900; font-size: 12px;
+    box-shadow: 0 5px 14px rgba(0,0,0,.4); display: flex; flex-direction: column; align-items: center;
+    justify-content: center; touch-action: none; }
+  .act-btn .emo { font-size: 20px; line-height: 1.1; }
+  .act-btn:active { transform: scale(.93); }
+  .act-btn.cd { filter: grayscale(.75) brightness(.75); }
+  #btn-punch { background: radial-gradient(circle at 35% 30%, #ffb347, #e8572a); }
+  #btn-kick { background: radial-gradient(circle at 35% 30%, #ff8787, #c92a2a); }
+  #btn-special { background: radial-gradient(circle at 35% 30%, #b197fc, #7048e8); }
+  #btn-guard { background: radial-gradient(circle at 35% 30%, #4cc9b8, #15917f); }
+  #btn-dodge { background: radial-gradient(circle at 35% 30%, #ffd43b, #f08c00); color: #5a3a05; }
+  #btn-leave { background: radial-gradient(circle at 35% 30%, #adb5bd, #495057); }
+  .name-tag { position: absolute; transform: translate(-50%, -100%); color: #fff; font-size: 12px;
+    font-weight: 800; text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 7px rgba(0,0,0,.6);
+    white-space: nowrap; pointer-events: none; z-index: 15; }
+  .dmg-float { position: absolute; transform: translate(-50%,-50%); font-weight: 900; font-size: 21px;
+    color: #ffe066; text-shadow: 0 2px 4px rgba(0,0,0,.8); pointer-events: none; z-index: 16;
+    animation: dmgUp 1.1s ease-out forwards; white-space: nowrap; }
+  .dmg-float.hurt { color: #ff8787; }
+  .dmg-float.note { color: #a5d8ff; font-size: 15px; }
+  @keyframes dmgUp { from { opacity: 1; margin-top: 0; } to { opacity: 0; margin-top: -64px; } }
+  #keys-hint { position: absolute; left: 50%; transform: translateX(-50%);
+    bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 19; pointer-events: none;
+    color: #fff; font-size: 11.5px; font-weight: 700; text-shadow: 0 1px 4px rgba(0,0,0,.85);
+    white-space: nowrap; }
+  #arena-board { position: absolute; top: 112px; left: 8px; z-index: 21; width: min(228px, 56vw);
+    max-height: 42%; overflow-y: auto; background: rgba(28,20,12,.72); color: #fff;
+    border-radius: 14px; padding: 8px 10px; font-size: 12px; font-weight: 700; }
+  #arena-board table { width: 100%; border-collapse: collapse; }
+  #arena-board td, #arena-board th { padding: 2px 3px; text-align: right; white-space: nowrap; }
+  #arena-board td:first-child, #arena-board th:first-child { text-align: left; max-width: 104px;
+    overflow: hidden; text-overflow: ellipsis; }
+  #combo-hud { position: absolute; right: 10px; top: 104px; z-index: 22; text-align: right;
+    pointer-events: none; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.65); }
+  #combo-hud .hits { font-size: 34px; font-weight: 1000; line-height: 1; }
+  #combo-hud .rank { font-size: 26px; font-weight: 1000; color: #ffd43b; }
+  #combo-hud .hint { font-size: 12px; font-weight: 800; background: rgba(28,20,12,.55);
+    border-radius: 9px; padding: 3px 8px; display: inline-block; margin-top: 3px; }
+  #combo-hud .rage { width: 110px; height: 8px; background: rgba(0,0,0,.45); border-radius: 5px;
+    overflow: hidden; margin: 4px 0 0 auto; }
+  #combo-hud .rage i { display: block; height: 100%; background: linear-gradient(90deg,#ff922b,#e03131); }
+  #killfeed { position: absolute; left: 8px; bottom: calc(238px + env(safe-area-inset-bottom)); z-index: 21;
+    width: min(300px, 72vw); color: #fff; font-size: 12px; font-weight: 800;
+    text-shadow: 0 1px 4px rgba(0,0,0,.9); pointer-events: none; }
+  #killfeed div { background: rgba(28,20,12,.55); border-radius: 9px; padding: 3px 8px; margin-top: 3px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #minimap { position: absolute; left: 10px; bottom: calc(148px + env(safe-area-inset-bottom)); z-index: 21;
+    width: 132px; height: 72px; background: rgba(28,20,12,.62); border: 2px solid rgba(255,255,255,.5);
+    border-radius: 12px; }
+  #load-wrap { position: absolute; top: 112px; left: 50%; transform: translateX(-50%); z-index: 40;
+    width: min(340px, 88vw); background: rgba(28,20,12,.85); color: #fff; border-radius: 14px;
+    padding: 10px 14px; font-weight: 800; font-size: 13px; text-align: center; }
+  #load-bar { height: 10px; background: rgba(255,255,255,.25); border-radius: 6px; overflow: hidden; margin-top: 6px; }
+  #load-bar i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg,#ffb347,#e8572a); }
+  .arena-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+  .arena-row select, .arena-row input { flex: 1; min-width: 0; padding: 9px; border-radius: 11px;
+    border: 2px solid #f0dcc0; font: inherit; font-weight: 700; background: #fff; }
+  .room-btn { display: flex; width: 100%; align-items: center; gap: 7px; text-align: left;
+    background: #fff; border: 2px solid #f0dcc0; border-radius: 12px; padding: 8px 10px;
+    font-weight: 800; font-size: 12.5px; margin: 4px 0; color: var(--ink); }
+  .room-btn .grow { flex: 1; min-width: 0; }
+  #arena-chat-log { max-height: 110px; overflow-y: auto; font-size: 12.5px; background: #fff;
+    border: 2px solid #f0dcc0; border-radius: 11px; padding: 7px; margin: 6px 0; }
+  .emote-btn { font-size: 19px; background: #fff; border: 2px solid #f0dcc0; border-radius: 12px;
+    padding: 5px 10px; }
+  .name-tag .hpbar { width: 58px; height: 6px; background: rgba(255,255,255,.35);
+    border-radius: 3px; margin: 2px auto 0; overflow: hidden; }
+  .name-tag .hpbar i { display: block; height: 100%; background: #51cf66; }
+  @media (max-width: 560px) { #keys-hint { display: none; } #panel { max-height: calc(100% - 300px); }
+    #arena-board { width: min(196px, 52vw); font-size: 11px; }
+    #minimap { width: 108px; height: 60px; } }
+  /* Màn thấp (điện thoại ngang): board/feed/minimap không chồng nhau. */
+  @media (max-height: 540px) {
+    #arena-board { top: 104px; max-height: 34%; width: min(200px, 46vw); font-size: 11px; }
+    #combo-hud { position: absolute; right: 10px; top: 104px; z-index: 22; text-align: right;
+    pointer-events: none; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.65); }
+  #combo-hud .hits { font-size: 34px; font-weight: 1000; line-height: 1; }
+  #combo-hud .rank { font-size: 26px; font-weight: 1000; color: #ffd43b; }
+  #combo-hud .hint { font-size: 12px; font-weight: 800; background: rgba(28,20,12,.55);
+    border-radius: 9px; padding: 3px 8px; display: inline-block; margin-top: 3px; }
+  #combo-hud .rage { width: 110px; height: 8px; background: rgba(0,0,0,.45); border-radius: 5px;
+    overflow: hidden; margin: 4px 0 0 auto; }
+  #combo-hud .rage i { display: block; height: 100%; background: linear-gradient(90deg,#ff922b,#e03131); }
+  #killfeed { bottom: auto; top: 104px; left: auto; right: 8px; width: min(240px, 42vw); }
+    #minimap { width: 96px; height: 52px; bottom: calc(146px + env(safe-area-inset-bottom)); }
+    #status-line { top: 70px; font-size: 11px; max-width: 92vw; white-space: nowrap;
+      overflow: hidden; text-overflow: ellipsis; }
+  }
+
+  /* --- Trang battle riêng (boss-battle / pvp-battle) --- */
+  .page-links { display: flex; gap: 6px; flex-wrap: wrap; margin: 7px 0; }
+  .page-links a { text-decoration: none; }
+  #panel .page-note { background: #fff3bf; border: 1.5px solid #f0dcc0;
+    border-radius: 11px; padding: 7px 9px; margin: 6px 0; }
+
+  #panel { width: min(296px, calc(100vw - 16px)); }
+  #btn-pvp-quick, #btn-pvp-duel { flex: 1; padding: 11px 8px; font-size: 13.5px; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "@galacean/engine": "../vendor/@galacean/engine/module.js",
+    "@galacean/engine-core": "../vendor/@galacean/engine-core/module.js",
+    "@galacean/engine-loader": "../vendor/@galacean/engine-loader/module.js",
+    "@galacean/engine-math": "../vendor/@galacean/engine-math/module.js",
+    "@galacean/engine-rhi-webgl": "../vendor/@galacean/engine-rhi-webgl/module.js",
+    "@galacean/editor-decorators": "../vendor/@galacean/editor-decorators/es/index.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="stage">
+  <canvas id="battle-canvas"></canvas>
+  <div id="labels"></div>
+  <div id="hud">
+    <div class="hp-box">
+      <div class="name" id="me-name">Bạn</div>
+      <div class="bar"><i class="hp-fill" id="me-hp" style="width:100%"></i></div>
+      <div class="bar st-bar"><i class="st-fill" id="me-st" style="width:100%"></i></div>
+      <div class="mg-muted" style="color:#ffe9d2" id="me-hp-text">HP —</div>
+    </div>
+    <div id="hud-mid"><div class="vs">🥊 VS</div><div id="combo"></div></div>
+    <div class="hp-box">
+      <div class="name" id="foe-name" style="text-align:right">Chưa có đối thủ</div>
+      <div class="bar"><i class="hp-fill" id="foe-hp" style="width:100%"></i></div>
+      <div class="bar st-bar"><i class="st-fill" id="foe-st" style="width:100%"></i></div>
+      <div class="mg-muted" style="color:#ffe9d2;text-align:right" id="foe-hp-text">Chọn đối thủ ở bảng 👥</div>
+    </div>
+  </div>
+  <div id="status-line"><span class="mg-pill" id="status-pill">🟡 Đang nối…</span></div>
+
+  <div id="arena-board" class="hidden"></div>
+  <div id="killfeed"></div>
+  <div id="combo-hud" class="hidden"></div>
+  <canvas id="minimap" width="264" height="144" class="hidden"></canvas>
+  <div id="load-wrap" class="hidden"><div id="load-text">Đang tải…</div>
+    <div id="load-bar"><i id="load-fill"></i></div></div>
+
+  <button class="mg-btn small primary" id="btn-panel">🥊 Sảnh PvP</button>
+  <div id="panel">
+    <h3>🥊 Sân PvP 3D — sảnh thách đấu</h3>
+    <p class="mg-muted">Thách người online đánh 1v1 ngay trong sân 3D này, hoặc
+      vào phòng duel/FFA/đội/sinh tồn. Server giữ HP, tầm đánh, hồi chiêu,
+      bảng điểm, kill feed và thưởng.</p>
+    <div class="page-note mg-muted" id="pvp-offline-note">🌐 PvP cần online
+      (server Go chung cổng 8084). Khi offline vẫn đấu NPC luyện tập +
+      tập combo được ở dưới — nút phòng/thách đấu sẽ báo rõ, không nút giả.</div>
+    <h3>👥 Người online — bấm để thách đấu 1v1</h3>
+    <div id="online-list" class="mg-muted">Đang nối server…</div>
+    <div class="page-links">
+      <a class="mg-btn small ghost" id="link-pvp-pro" href="pvp.html">🏆 Sảnh PvP Pro / Rank / Hồ sơ</a>
+      <a class="mg-btn small ghost" id="link-battle" href="battle.html">🥊 Sân đường phố</a>
+      <a class="mg-btn small ghost" id="link-boss-battle" href="boss-battle.html">👑 Sân Boss 3D</a>
+      <a class="mg-btn small ghost" id="link-home" href="home.html">🏮 Về sảnh</a>
+    </div>
+
+    <h3>🏟️ Phòng PvP (server validate, bảng điểm/kill feed)</h3>
+    <div id="arena-info" class="mg-muted">Chưa vào phòng. Vào nhanh, tạo phòng,
+      hoặc nhập mã/link mời ?room=MÃ bạn bè gửi.</div>
+    <div class="arena-row">
+      <select id="arena-mode">
+        <option value="duel">🥊 1v1 tỉ thí trong phòng</option>
+        <option value="ffa">⚔️ FFA đấu trường tự do (đủ 3 KO thắng)</option>
+        <option value="team2">🔴🔵 Đội 2v2 (đội đủ 5 KO)</option>
+        <option value="team3">🔴🔵 Đội 3v3 (đội đủ 5 KO)</option>
+        <option value="survival">⭕ Sinh tồn vòng bo thu hẹp</option>
+      </select>
+    </div>
+    <div class="arena-row">
+      <select id="arena-team">
+        <option value="-1">Đội: tự cân bằng</option>
+        <option value="0">🔴 Đội Đỏ</option>
+        <option value="1">🔵 Đội Xanh</option>
+      </select>
+      <select id="arena-wave" style="display:none">
+        <option value="1">PvE từ sóng 1</option>
+      </select>
+    </div>
+    <div class="arena-row">
+      <button class="mg-btn small primary" id="btn-pvp-quick">⚡ Vào nhanh</button>
+      <button class="mg-btn small primary" id="btn-pvp-duel">🥊 Tạo phòng 1v1</button>
+    </div>
+    <div class="arena-row">
+      <button class="mg-btn small" id="btn-arena-quick">⚡ Vào nhanh (chế độ đã chọn)</button>
+      <button class="mg-btn small" id="btn-arena-create">➕ Tạo phòng công khai</button>
+    </div>
+    <div class="arena-row">
+      <input id="arena-password" maxlength="32" placeholder="Mật khẩu phòng riêng…" />
+      <button class="mg-btn small ghost" id="btn-arena-private">🔒 Tạo phòng riêng</button>
+    </div>
+    <div class="arena-row">
+      <input id="arena-code" maxlength="6" placeholder="Mã phòng (6 ký tự)" style="text-transform:uppercase" />
+      <button class="mg-btn small" id="btn-arena-join">🚪 Vào bằng mã</button>
+    </div>
+    <div class="arena-row">
+      <button class="mg-btn small ghost" id="btn-arena-invite">🔗 Copy link mời</button>
+      <button class="mg-btn small ghost" id="btn-arena-leave">🏳️ Rời phòng</button>
+      <button class="mg-btn small ghost" id="btn-night">🌙 Đèn chợ đêm</button>
+      <button class="mg-btn small ghost" id="btn-sound">🔊 Âm thanh: BẬT</button>
+    </div>
+    <h3>🌐 Phòng công khai đang mở</h3>
+    <div id="room-list" class="mg-muted">Đang tải danh sách phòng…</div>
+
+    <h3>😏 Emote khiêu khích + chat trận</h3>
+    <div class="arena-row" id="emote-row">
+      <button class="emote-btn" data-emote="wave">👋</button>
+      <button class="emote-btn" data-emote="taunt">😏</button>
+      <button class="emote-btn" data-emote="laugh">😂</button>
+      <button class="emote-btn" data-emote="heart">❤️</button>
+      <button class="emote-btn" data-emote="fire">🔥</button>
+      <button class="emote-btn" data-emote="clap">👏</button>
+    </div>
+    <div id="arena-chat-log">Chat trận hiện ở đây khi vào phòng.</div>
+    <div class="arena-row">
+      <input id="arena-chat-input" maxlength="200" placeholder="Chat trong trận…" />
+      <button class="mg-btn small primary" id="btn-arena-chat">Gửi</button>
+    </div>
+
+    <h3>🏘️ Đấu NPC luyện tập (offline được)</h3>
+    <div id="npc-list"></div>
+
+    <h3>🥋 Phòng tập combo</h3>
+    <div id="combo-list" class="mg-muted"></div>
+    <div class="arena-row">
+      <button class="mg-btn small primary" id="btn-combo-training">🎯 Tập combo lên bao cát</button>
+    </div>
+    <h3>🌊 PvE sóng NPC (offline vẫn chơi được)</h3>
+    <div class="arena-row">
+      <button class="mg-btn small primary" id="btn-pve-offline">🌊 Đánh sóng NPC + boss (local)</button>
+    </div>
+
+    <p class="mg-muted" style="margin-top:8px">Thách đấu 1v1: thắng +30.000đ,
+      +3 danh tiếng (server cộng). Phòng duel/FFA/đội/sinh tồn: thưởng theo
+      kết quả trận, MVP hiện ở bảng điểm.</p>
+  </div>
+
+  <div id="challenge-banner" class="hidden">
+    <div id="challenge-text">Có người thách đấu!</div>
+    <div class="mg-row" style="margin-top:10px">
+      <button class="mg-btn primary" id="btn-accept">🥊 Chấp nhận</button>
+      <button class="mg-btn ghost" id="btn-decline">Từ chối</button>
+    </div>
+  </div>
+
+  <div id="result">
+    <div id="result-card">
+      <h2 id="result-title">🏆 Thắng!</h2>
+      <p id="result-text" style="line-height:1.55"></p>
+      <div class="mg-row" style="margin-top:16px;justify-content:center">
+        <button class="mg-btn primary" id="btn-rematch">🔁 Đánh lại</button>
+        <button class="mg-btn ghost" id="btn-result-home">🏮 Về sảnh</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="joystick"><div id="joy-knob"></div></div>
+  <div id="actions">
+    <button class="act-btn" id="btn-guard"><span class="emo">🛡️</span>Đỡ</button>
+    <button class="act-btn" id="btn-dodge"><span class="emo">💨</span>Né</button>
+    <button class="act-btn" id="btn-leave"><span class="emo">🏳️</span>Rời</button>
+    <button class="act-btn" id="btn-punch"><span class="emo">👊</span>Đấm</button>
+    <button class="act-btn" id="btn-kick"><span class="emo">🦵</span>Đá</button>
+    <button class="act-btn" id="btn-special"><span class="emo">🌪️</span>Chiêu</button>
+  </div>
+  <div id="keys-hint">WASD di chuyển · J Đấm · K Đá · L Đỡ · Shift Né · U Chiêu · click đất để chạy tới</div>
+</div>
+
+<script type="module">
+import { Animator, Camera, Color, MeshRenderer, Ray, Script, ShadowResolution, Vector2, Vector3, WebGLEngine } from "@galacean/engine";
+import { store, online, fmt, esc, toast, renderNav, pageHref, connectOnline,
+  transact, myStats, profileState, $, myTitle, titleLabelHtml, titleById,
+  titleForLevel, titleTier, gainXp } from "./common.js";
+import { buildAura } from "../dist/world/aura.js";
+import { NEIGHBORS } from "../dist/data/config.js";
+import { buildChibi, applyFashion, setAnim, updateAnim, box, ball, cone, cyl, mat }
+  from "../dist/world/character.js";
+import { buildArea, setupSkyAndLight, updateEnvironment } from "../dist/world/scene.js";
+import { buildColliders, moveWithCollision, nearestFreePoint, steerTarget, ACTOR_RADIUS }
+  from "../dist/world/collision.js";
+import { ComboTracker, COMBO_LIST, comboRankOf, nextMoveHint } from "./combo-engine.js";
+
+renderNav("pvp-battle");
+const SLOT_XS = [-20, -12, -4, 4, 12, 20];
+const MOVES = {
+  punch:   { label: "Đấm",  mul: 1.0,  range: 1.9, cd: 0.45, stamina: 6 },
+  kick:    { label: "Đá",   mul: 1.45, range: 2.2, cd: 0.8,  stamina: 12 },
+  special: { label: "Chiêu", mul: 2.3, range: 2.6, cd: 3.5,  stamina: 30 },
+};
+const GUARDS = {
+  guard: { label: "Đỡ", window: 1.0,  cd: 0.9, stamina: 8 },
+  dodge: { label: "Né", window: 0.45, cd: 1.4, stamina: 14 },
+};
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const dist2d = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+let engine, camera, cameraEntity, world, colliders = [];
+let time = 0, camX = 0, camDist = 13.5;
+let mode = "idle"; // idle | npc | pvp-wait | pvp | finished
+let result = null;
+let incomingChallenge = null;   // {fromId, from}
+let pendingChallengeTo = "";
+let lastNpcId = NEIGHBORS[NEIGHBORS.length - 1].id;
+let rewardedMatchId = "";
+let lastStateKey = "";
+let pendingPvpEvents = []; // event PvP đến trước khi scene boot xong
+// ---- Đấu trường nhiều người ----
+let arena = null;            // arenaState mới nhất từ server
+let arenaPrevDead = false;
+let arenaResultShownFor = "";
+let autoJoinRoomTried = false;
+const arenaActors = new Map(); // player id -> actor (trừ mình)
+const npcActors = new Map();   // npc id -> actor (PvE online + offline)
+const itemMeshes = new Map();
+const barrelMeshes = new Map();
+let zoneRing = null;
+let spectators = [];
+let baseColliders = [];
+let glbResource = null;
+let glbFailed = false;
+let glbLoaded = false;
+let nightMode = false;
+let arenaLights = null;
+let soundOn = true;
+let comboTracker = new ComboTracker();
+let comboTraining = false;
+let slowMoUntil = 0, shakeUntil = 0;
+const MOVE_LABEL = { punch: "👊 Đấm", kick: "🦵 Đá", special: "🌪️ Chiêu", guard: "🛡️ Đỡ" };
+function renderComboHud(hits, score, rage, moves) {
+  const box = $("combo-hud");
+  if (!box) return;
+  if (!hits || hits < 2) { box.classList.add("hidden"); return; }
+  const rank = comboRankOf(score);
+  const hint = nextMoveHint({ hits, moves: moves ?? {} });
+  box.classList.remove("hidden");
+  box.innerHTML = `<div class="hits">${hits} HIT</div>` +
+    (rank ? `<div class="rank">${rank}${rank.length >= 2 ? "!" : ""}</div>` : "") +
+    `<div class="hint">Tiếp: ${MOVE_LABEL[hint] ?? hint} · ${score}đ</div>` +
+    `<div class="rage"><i style="width:${Math.min(100, rage ?? 0)}%"></i></div>` +
+    ((rage ?? 0) >= 100 ? `<div class="hint">🔥 NỘ ĐẦY — Chiêu = TỐI THƯỢNG!</div>` : "");
+}
+let audioCtx = null;
+let pickupAt = 0;
+let offlinePve = null; // {wave, npcs:[], state, betweenAt, waveDmg}
+const ARENA_OBSTACLES = [
+  [-6, 2.6, 1.8, 1.3], [6, 2.6, 1.8, 1.3], [-14, 0.6, 1.8, 1.3], [14, 0.6, 1.8, 1.3],
+  [-20, 3.6, 2.2, 1.2], [20, 3.6, 2.2, 1.2], [-10, -2.7, 3.2, 0.7], [10, -2.7, 3.2, 0.7],
+  [0, -2.7, 2.6, 0.7],
+];
+const ITEM_SPOTS = [
+  ["heal", -18, 1.2], ["speed", -3, 4.4], ["shield", 3, -1.6], ["weapon", 18, 1.2],
+  ["heal", 0, 1.2], ["weapon", -12, 4.6], ["shield", 12, 4.6], ["speed", 22, -1.8],
+];
+const BARREL_SPOTS = [[-9, 3.8], [9, 3.8], [-17, -1.4], [17, -1.4], [-2.5, -1.2], [2.5, 4.9]];
+const ITEM_META = {
+  heal: { emoji: "❤️", label: "hồi máu", color: [0.92, 0.3, 0.4] },
+  speed: { emoji: "💨", label: "tăng tốc", color: [0.3, 0.75, 0.95] },
+  shield: { emoji: "🛡️", label: "khiên", color: [0.35, 0.85, 0.6] },
+  weapon: { emoji: "🪑", label: "ghế nhựa combo", color: [0.95, 0.75, 0.25] },
+  broom: { emoji: "🧹", label: "chổi quét chợ combo", color: [0.85, 0.65, 0.3] },
+  pan: { emoji: "🍳", label: "chảo gang combo", color: [0.35, 0.35, 0.4] },
+  ganh: { emoji: "🎋", label: "đòn gánh combo", color: [0.55, 0.8, 0.4] },
+};
+
+function mkActor(parts, pos, name) {
+  return { parts, pos: { ...pos }, yaw: 0, speed: 0, name,
+    hp: 100, maxHp: 100, stamina: 100, combo: 0, comboAt: 0,
+    guardUntil: 0, dodgeUntil: 0, cdAt: {}, flashUntil: 0,
+    knock: { x: 0, z: 0 }, dead: false, label: null,
+    target: null, animator: null, glbRoot: null, glbState: "", attackUntil: 0,
+    labelKey: "" };
+}
+let me = null;
+let foe = null;           // {kind:'npc'|'pvp', id, name, actor, stats?, rewardCash?}
+const remotes = new Map(); // session id -> actor (+target)
+const keys = new Set();
+const joy = { active: false, x: 0, y: 0 };
+let moveTarget = null;
+let destMarker = null;
+
+function makeLabel(text, cls = "") {
+  const el = document.createElement("div");
+  el.className = `name-tag ${cls}`;
+  el.innerHTML = text;
+  $("labels").appendChild(el);
+  return el;
+}
+
+function npcStats(n) {
+  return { damage: 6 + n.level * 1.2, defense: 3 + n.level,
+    health: 45 + n.level * 8, beauty: 10, intelligence: 10 };
+}
+function npcAppearance(n) {
+  const female = ["co-ba", "chi-nam", "ba-bay"].includes(n.id);
+  return { gender: female ? "nu" : "nam", face: 0, hairStyle: female ? 0 : 2,
+    hairColor: n.hair, skin: n.skin, shirt: n.shirt, pants: [0.35, 0.4, 0.55] };
+}
+function remoteAppearance(id, char) {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const shirts = [[0.95,0.45,0.35],[0.3,0.6,0.95],[0.4,0.8,0.45],[0.95,0.75,0.25],[0.85,0.45,0.75]];
+  return { gender: char === 0 ? "nu" : "nam", face: h % 3, hairStyle: h % 3,
+    hairColor: [0.2, 0.15, 0.1], skin: [0.98, 0.8, 0.65],
+    shirt: shirts[h % shirts.length], pants: [0.3, 0.45, 0.8] };
+}
+
+async function boot() {
+  engine = await WebGLEngine.create({ canvas: "battle-canvas" });
+  engine.canvas.resizeByClientSize();
+  window.addEventListener("resize", () => engine.canvas.resizeByClientSize());
+  const scene = engine.sceneManager.activeScene;
+  const lights = setupSkyAndLight(engine, scene);
+  scene.shadowResolution = ShadowResolution.Low; // đấu trường đông người: ưu tiên FPS mobile
+  cameraEntity = scene.createRootEntity("MainCamera");
+  camera = cameraEntity.addComponent(Camera);
+  camera.fieldOfView = 40;
+  camera.nearClipPlane = 0.1;
+  camera.farClipPlane = 160;
+  world = buildArea(engine, scene, "buidoi", store.district(), SLOT_XS, store.s.stallTier, -1);
+  world.sun = lights.sun; world.sunEntity = lights.sunEntity; world.skyMat = lights.skyMat;
+  arenaLights = lights;
+  baseColliders = buildColliders("buidoi", SLOT_XS, store.s.stallTier, -1);
+  colliders = baseColliders.concat(arenaObstacleColliders());
+  buildArenaProps(scene);
+
+  // Spawn lệch theo session để 2 tab cùng máy không chồng khít.
+  let h = 0;
+  for (const c of online.sessionId) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const spawnX = -1.6 + (h % 3) * 1.7;
+  const playerParts = buildChibi(engine, scene.createRootEntity("PlayerRoot"), store.s.appearance);
+  applyFashion(engine, playerParts, store.s.fashionEquipped, store.s.appearance.shirt);
+  me = mkActor(playerParts, { x: spawnX, z: 0.4 }, store.s.name);
+  me.maxHp = me.hp = store.healthMax;
+  me.label = makeLabel(titleLabelHtml(store.s.name, store.s.level, myTitle().id));
+  if (store.s.auraOn !== false) me.aura = buildAura(engine, me.parts.root, titleTier(myTitle().level), 1);
+  me.parts.root.transform.setPosition(me.pos.x, 0, me.pos.z);
+
+  buildNpcFoe(lastNpcId, false);
+  if (pendingPvpEvents.length) {
+    const queued = pendingPvpEvents;
+    pendingPvpEvents = [];
+    queued.forEach((m) => onSocialEvent(m));
+  }
+  wireInput();
+  wireArenaPanel();
+  renderNpcList();
+  renderHud();
+  void loadGlbCharacter();
+  void refreshRoomList();
+  const loop = scene.createRootEntity("BattleLoop");
+  class Loop extends Script { onUpdate(dt) { update(dt); } }
+  loop.addComponent(Loop);
+  engine.run();
+}
+
+function buildNpcFoe(id, fight) {
+  const n = NEIGHBORS.find((x) => x.id === id) ?? NEIGHBORS[0];
+  lastNpcId = n.id;
+  if (foe?.kind === "npc") { foe.actor.parts.root.destroy(); foe.actor.label?.remove(); }
+  const scene = engine.sceneManager.activeScene;
+  const parts = buildChibi(engine, scene.createRootEntity("NpcRoot"), npcAppearance(n));
+  const actor = mkActor(parts, { x: me.pos.x + 2.4, z: 0.4 }, n.name);
+  const stats = npcStats(n);
+  actor.maxHp = actor.hp = stats.health;
+  actor.label = makeLabel(titleLabelHtml(n.name, n.level));
+  actor.aura = buildAura(engine, actor.parts.root, titleTier(titleForLevel(n.level).level), 1);
+  actor.parts.root.transform.setPosition(actor.pos.x, 0, actor.pos.z);
+  actor.yaw = -Math.PI / 2;
+  foe = { kind: "npc", id: n.id, name: n.name, actor, stats, def: n,
+    rewardCash: 20000 + n.level * 5000, ai: { thinkAt: 0, move: { x: 0, z: 0 }, strafe: 1 } };
+  if (fight) startNpcFight();
+  renderHud();
+}
+
+function resetFighter(a, maxHp) {
+  a.maxHp = maxHp; a.hp = maxHp; a.stamina = 100; a.combo = 0;
+  a.guardUntil = 0; a.dodgeUntil = 0; a.cdAt = {}; a.dead = false;
+  a.knock = { x: 0, z: 0 };
+  setAnim(a.parts, "Idle", time);
+}
+
+function startNpcFight() {
+  if (mode === "pvp" || mode === "pvp-wait") { toast("Đang đấu PvP — rời trận trước đã."); return false; }
+  if (arena) { toast("Đang trong phòng đấu trường — rời phòng trước đã."); return false; }
+  if (offlinePve) stopOfflinePve(false);
+  if (!foe || foe.kind !== "npc") buildNpcFoe(lastNpcId, false);
+  resetFighter(me, store.healthMax);
+  resetFighter(foe.actor, foe.stats.health);
+  foe.actor.pos = { x: me.pos.x + 2.4, z: 0.4 };
+  foe.ai.thinkAt = 0;
+  mode = "npc";
+  result = null;
+  hideResult();
+  toast(`🥊 ${foe.name}: "${foe.def.tease[0]}" — đánh giao hữu, không máu me!`);
+  renderHud();
+  return true;
+}
+
+// ---------------- HUD / hiệu ứng ----------------
+function renderHud() {
+  if (!me) return;
+  $("me-name").textContent = `⭐ ${store.s.name} (Lv${store.s.level})`;
+  const setBar = (fillId, textId, a, emptyText) => {
+    const fill = $(fillId);
+    if (!a) { fill.style.width = "100%"; $(textId).textContent = emptyText; return; }
+    const pct = clamp((a.hp / a.maxHp) * 100, 0, 100);
+    fill.style.width = `${pct}%`;
+    fill.classList.toggle("low", pct <= 30);
+    $(textId).textContent = `HP ${Math.max(0, Math.ceil(a.hp))}/${a.maxHp}`;
+  };
+  setBar("me-hp", "me-hp-text", me, "");
+  $("me-st").style.width = `${clamp(me.stamina, 0, 100)}%`;
+  if (foe) {
+    $("foe-name").textContent = foe.kind === "pvp" ? `🌐 ${foe.name}` : `🏘️ ${foe.name}`;
+    setBar("foe-hp", "foe-hp-text", foe.actor, "");
+    $("foe-st").style.width = `${clamp(foe.actor.stamina, 0, 100)}%`;
+  } else if (offlinePve?.bossDef) {
+    const b = offlinePve.npcs.find((n) => n.boss);
+    $("foe-name").textContent =
+      `👑 ${offlinePve.bossDef.name} Lv${offlinePve.bossDef.level} · Pha ${offlinePve.bossPhase}`;
+    if (b) {
+      $("foe-hp").style.width = `${clamp((b.hp / b.maxHp) * 100, 0, 100)}%`;
+      $("foe-hp-text").textContent = `HP ${Math.ceil(Math.max(0, b.hp))}/${b.maxHp}`;
+    }
+    $("foe-st").style.width = "100%";
+  } else if (arena || offlinePve) {
+    // HUD đối thủ do applyArenaState/updateOfflinePve chốt theo địch gần
+    // nhất — renderHud chạy mỗi frame không được ghi đè thành "chưa có".
+  } else {
+    $("foe-name").textContent = "Chưa có đối thủ";
+    setBar("foe-hp", "foe-hp-text", null, "Chọn đối thủ ở sảnh 🥊");
+    $("foe-st").style.width = "100%";
+  }
+  $("combo").textContent = me.combo >= 2 ? `🔥 Combo ×${me.combo}` : "";
+  for (const [move, btn] of [["punch", "btn-punch"], ["kick", "btn-kick"], ["special", "btn-special"],
+      ["guard", "btn-guard"], ["dodge", "btn-dodge"]]) {
+    const def = MOVES[move] ?? GUARDS[move];
+    const cdLeft = (me.cdAt[move] ?? -9) + def.cd - time;
+    $(btn).classList.toggle("cd", cdLeft > 0 || me.stamina < def.stamina);
+  }
+}
+
+function screenOf(x, y, z) {
+  const canvas = $("battle-canvas");
+  const out = new Vector3();
+  camera.worldToScreenPoint(new Vector3(x, y, z), out);
+  const scale = canvas.width > 0 && canvas.clientWidth > 0 ? canvas.width / canvas.clientWidth : 1;
+  return { x: out.x / scale, y: out.y / scale };
+}
+
+function floater(actor, text, cls = "") {
+  if (!actor) return;
+  const p = screenOf(actor.pos.x, 1.95, actor.pos.z);
+  const el = document.createElement("div");
+  el.className = `dmg-float ${cls}`;
+  el.textContent = text;
+  el.style.left = `${p.x}px`;
+  el.style.top = `${p.y}px`;
+  $("labels").appendChild(el);
+  window.setTimeout(() => el.remove(), 1150);
+}
+
+function projectLabels() {
+  const place = (a, y = 1.78) => {
+    if (!a?.label) return;
+    const p = screenOf(a.pos.x, y, a.pos.z);
+    a.label.style.left = `${p.x}px`;
+    a.label.style.top = `${p.y}px`;
+  };
+  place(me);
+  if (foe) place(foe.actor);
+  for (const r of remotes.values()) if (!foe || foe.actor !== r) place(r);
+  for (const a of arenaActors.values()) place(a, a.labelY ?? 1.78);
+  for (const a of npcActors.values()) if (!a.dead) place(a, a.labelY ?? (a.boss ? 2.5 : 1.95));
+}
+
+function showResult(win, title, text) {
+  result = { win, title, text };
+  $("result-title").textContent = title;
+  $("result-text").innerHTML = text;
+  $("result").style.display = "flex";
+}
+function hideResult() { $("result").style.display = "none"; }
+
+// ---------------- Đòn đánh (NPC local / PvP server) ----------------
+function applyHitVisual(attacker, defender, move, dmg, note) {
+  setAnim(attacker.parts, "Fighting", time, 0.45);
+  if (note === "miss") { floater(defender, "💨 hụt!", "note"); return; }
+  if (note === "dodged") { floater(defender, "💨 né đẹp!", "note"); return; }
+  defender.flashUntil = time + 0.22;
+  const dx = defender.pos.x - attacker.pos.x;
+  const dz = defender.pos.z - attacker.pos.z;
+  const len = Math.hypot(dx, dz) || 1;
+  const power = move === "special" ? 3.4 : move === "kick" ? 2.4 : 1.6;
+  defender.knock.x += (dx / len) * power;
+  defender.knock.z += (dz / len) * power;
+  floater(defender, note === "blocked" ? `🛡️ −${Math.ceil(dmg)}` : `💥 −${Math.ceil(dmg)}`,
+    defender === me ? "hurt" : "");
+}
+
+function localDamage(atkStats, defStats, move) {
+  const dmg = Math.max(1, Math.min(60, atkStats.damage * MOVES[move].mul - defStats.defense * 0.55));
+  return Math.round(dmg * 10) / 10;
+}
+
+async function attack(move) {
+  if (!me || me.dead) return false;
+  if (mode === "arena" && arena) {
+    const defA = MOVES[move];
+    if (!defA) return false;
+    if (arena.phase !== "fighting") { toast("⏳ Phòng đang chờ đủ người để bắt đầu."); return false; }
+    if (time < (me.cdAt[move] ?? -9) + defA.cd) return false;
+    if (me.stamina < defA.stamina) { toast("😮‍💨 Hết thể lực — chờ hồi một chút!"); return false; }
+    // Quay mặt về địch gần nhất rồi gửi move (server xét góc/tầm/vật cản).
+    const you = arena.you;
+    const foes = [...(arena.players ?? []).filter((pl) => pl.id !== online.myId && !pl.dead &&
+        !(arena.mode === "pve" || ((arena.mode === "team2" || arena.mode === "team3") &&
+          you && pl.team === you.team))),
+      ...(arena.npcs ?? []).filter((n) => !n.dead)];
+    const nearest = foes.sort((a, b) =>
+      Math.hypot(me.pos.x - a.x, me.pos.z - a.z) - Math.hypot(me.pos.x - b.x, me.pos.z - b.z))[0];
+    if (nearest) {
+      me.yaw = Math.atan2(nearest.x - me.pos.x, nearest.z - me.pos.z);
+      me.parts.root.transform.setRotation(0, (me.yaw * 180) / Math.PI, 0);
+      online.sendMove(me.pos.x, me.pos.z, me.yaw, false, true);
+    }
+    me.cdAt[move] = time;
+    me.attackUntil = time + 0.45;
+    setAnim(me.parts, "Fighting", time, 0.45);
+    playSound(move);
+    const res = await online.social("arenaHit", { move });
+    if (res?.state) applyArenaState(res.state);
+    else if (res && res.ok === false && res.reason === "no_room") {
+      toast("Phòng đã đóng.");
+      arena = null;
+      clearArenaActors();
+      mode = "idle";
+      buildNpcFoe(lastNpcId, false);
+    }
+    return Boolean(res?.ok);
+  }
+  if (mode === "pve-offline" && offlinePve) {
+    const defO = MOVES[move];
+    if (!defO) return false;
+    if (time < (me.cdAt[move] ?? -9) + defO.cd) return false;
+    if (me.stamina < defO.stamina) { toast("😮‍💨 Hết thể lực!"); return false; }
+    me.cdAt[move] = time;
+    me.stamina -= defO.stamina;
+    me.attackUntil = time + 0.45;
+    setAnim(me.parts, "Fighting", time, 0.45);
+    const nearest = offlinePve.npcs.filter((n) => !n.dead)
+      .sort((a, b) => Math.hypot(me.pos.x - a.x, me.pos.z - a.z) -
+        Math.hypot(me.pos.x - b.x, me.pos.z - b.z))[0];
+    if (nearest) faceToward(me, nearest.x, nearest.z, 1, 100);
+    return offlineAttack(move);
+  }
+  if (mode === "idle" || mode === "finished") {
+    if (!startNpcFight()) return false;
+  }
+  if (mode === "pvp-wait") { toast("Đang chờ đối thủ chấp nhận thách đấu…"); return false; }
+  const def = MOVES[move];
+  if (!def || !foe) return false;
+  if (time < (me.cdAt[move] ?? -9) + def.cd) return false;
+  if (me.stamina < def.stamina) { toast("😮‍💨 Hết thể lực — chờ hồi một chút!"); return false; }
+
+  if (mode === "pvp") {
+    // HP do server quyết: chỉ gửi ý định, hiển thị theo streetState trả về.
+    me.cdAt[move] = time;
+    setAnim(me.parts, "Fighting", time, 0.45);
+    const res = await online.social("streetHit", { move });
+    if (res && res.ok === false) {
+      if (res.reason === "cooldown" || res.reason === "stamina") me.cdAt[move] = time;
+      if (res.reason === "no_match") toast("Trận đã kết thúc.");
+      return false;
+    }
+    if (res?.state) applyStreetState(res.state);
+    return true;
+  }
+
+  // NPC: giải quyết local cùng công thức server.
+  me.cdAt[move] = time;
+  me.stamina -= def.stamina;
+  const target = foe.actor;
+  const d = dist2d(me.pos, target.pos);
+  if (d > def.range) {
+    me.combo = 0;
+    applyHitVisual(me, target, move, 0, "miss");
+    moveTarget = { x: target.pos.x - 1.2, z: target.pos.z };
+    renderHud();
+    return true;
+  }
+  if (time < target.dodgeUntil) {
+    me.combo = 0;
+    applyHitVisual(me, target, move, 0, "dodged");
+    renderHud();
+    return true;
+  }
+  let dmg = localDamage(myStats(), foe.stats, move);
+  if (comboTraining) {
+    const cr = comboTracker.register(move, {
+      hpFrac: target.hp / target.maxHp, launched: time < (target.launchedUntil ?? 0), now: time * 1000 });
+    dmg *= cr.dmgMul;
+    if (cr.launch) target.launchedUntil = time + 0.9;
+    renderComboHud(comboTracker.hits, comboTracker.score, comboTracker.rage, comboTracker.moves);
+    if (["S", "SS", "SSS"].includes(cr.rank)) slowMoUntil = performance.now() + 650;
+    if (cr.finisher) floater(target, "💀 FINISHER!", "hurt");
+    if (cr.ultimate) { floater(target, "🌋 TỐI THƯỢNG!", "hurt"); shakeUntil = performance.now() + 450; }
+  }
+  let note = "";
+  if (time < target.guardUntil) { dmg = Math.max(1, Math.round(dmg * 0.3 * 10) / 10); note = "blocked"; }
+  target.hp -= dmg;
+  me.combo++;
+  me.comboAt = time;
+  applyHitVisual(me, target, move, dmg, note);
+  if (target.hp <= 0) { target.hp = 0; void finishNpc(true); }
+  renderHud();
+  return true;
+}
+
+async function guard(move) {
+  if (!me || me.dead) return false;
+  if (mode === "idle" || mode === "finished") return false;
+  const def = GUARDS[move];
+  if (!def) return false;
+  if (time < (me.cdAt[move] ?? -9) + def.cd) return false;
+  if (me.stamina < def.stamina) { toast("😮‍💨 Hết thể lực!"); return false; }
+  me.cdAt[move] = time;
+  me.stamina -= def.stamina;
+  if (move === "guard") {
+    me.guardUntil = time + def.window;
+    setAnim(me.parts, "Interact", time, 0.5);
+    floater(me, "🛡️ đỡ!", "note");
+  } else {
+    me.dodgeUntil = time + def.window;
+    setAnim(me.parts, "Happy", time, 0.4);
+    floater(me, "💨 né!", "note");
+    if (foe || arena || offlinePve) {
+      const foePos = foe?.actor?.pos ?? { x: me.pos.x + Math.sin(me.yaw), z: me.pos.z + Math.cos(me.yaw) };
+      const dx = me.pos.x - foePos.x;
+      const dz = me.pos.z - foePos.z;
+      const len = Math.hypot(dx, dz) || 1;
+      me.knock.x += (dx / len) * 4.2;
+      me.knock.z += (dz / len) * 4.2;
+    }
+  }
+  if (mode === "pvp") {
+    const res = await online.social("streetGuard", { move });
+    if (res?.state) applyStreetState(res.state);
+  } else if (mode === "arena" && arena) {
+    const res = await online.social("arenaGuard", { move });
+    if (res?.state) applyArenaState(res.state);
+  }
+  renderHud();
+  return true;
+}
+
+async function finishNpc(win) {
+  mode = "finished";
+  const foeName = foe.name;
+  if (win) {
+    foe.actor.dead = true;
+    setAnim(foe.actor.parts, "Defeat", time);
+    setAnim(me.parts, "Victory", time, 2.2);
+    floater(foe.actor, "😵 KO!", "hurt");
+    const reward = foe.rewardCash;
+    await transact("earn", `Thắng đánh nhau đường phố với ${foeName}`, reward);
+    store.s.reputation += 2;
+    store.s.totals.battleWins++;
+    const leveled = await gainXp(20, "battleNpc");
+    store.save();
+    showResult(true, "🏆 KO! Bạn thắng!",
+      `${esc(foeName)} ngồi bệt xuống vỉa hè cười trừ. Thưởng <b>${fmt(reward)}</b>, ` +
+      `+2 danh tiếng, +20 XP${leveled ? ` · Lên cấp ${store.s.level}!` : ""}.<br>` +
+      `Tiền hiện có: <b>${fmt(store.s.cash)}</b>`);
+  } else {
+    me.dead = true;
+    setAnim(me.parts, "Defeat", time);
+    setAnim(foe.actor.parts, "Victory", time, 2.2);
+    floater(me, "😵 KO!", "hurt");
+    void gainXp(6, "battleNpc");
+    showResult(false, "😵 Bạn bị KO!",
+      `${esc(foeName)} đỡ bạn dậy: "Đánh giao hữu thôi mà!" +6 XP kinh nghiệm.<br>` +
+      `Hồi sức rồi đánh lại nhé — tiền/kho không mất gì.`);
+  }
+  renderHud();
+}
+
+// ---------------- PvP qua server ----------------
+function adoptFreshSaveStats() {
+  try {
+    const raw = localStorage.getItem("hangrong.save.v1");
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.reputation === "number") {
+      store.s.reputation = Math.max(store.s.reputation, parsed.reputation);
+    }
+    if (typeof parsed.totals?.battleWins === "number") {
+      store.s.totals.battleWins = Math.max(store.s.totals.battleWins, parsed.totals.battleWins);
+    }
+  } catch { /* save hỏng: bỏ qua */ }
+}
+
+function applyStreetState(st) {
+  if (!st || !me) return;
+  const last = st.last ?? {};
+  const key = [st.matchId, st.phase, st.you?.hp, st.foe?.hp, st.you?.stamina,
+    last.by, last.move, last.dmg, last.miss, last.dodged, last.blocked].join("|");
+  const fresh = key !== lastStateKey;
+  lastStateKey = key;
+  if (st.you) {
+    me.hp = st.you.hp; me.maxHp = st.you.maxHp;
+    me.stamina = st.you.stamina; me.combo = st.you.combo ?? me.combo;
+  }
+  if (foe?.kind === "pvp" && st.foe) {
+    foe.actor.hp = st.foe.hp; foe.actor.maxHp = st.foe.maxHp;
+    foe.actor.stamina = st.foe.stamina;
+  }
+  if (fresh && last.by) {
+    const attacker = last.by === online.myId ? me : foe?.actor;
+    const defender = last.by === online.myId ? foe?.actor : me;
+    if (attacker && defender && MOVES[last.move]) {
+      const note = last.miss ? "miss" : last.dodged ? "dodged" : last.blocked ? "blocked" : "";
+      if (last.by !== online.myId || note) applyHitVisual(attacker, defender, last.move, last.dmg ?? 0, note);
+      else applyHitVisual(attacker, defender, last.move, last.dmg ?? 0, note);
+      if (defender === me && (last.dmg ?? 0) > 0) me.combo = 0;
+    } else if (attacker && GUARDS[last.move]) {
+      floater(attacker, last.move === "guard" ? "🛡️ đỡ!" : "💨 né!", "note");
+    }
+  }
+  if (st.phase === "finished" && mode !== "finished") {
+    mode = "finished";
+    pendingChallengeTo = "";
+    const iWin = st.winnerId === online.myId;
+    const foeName = foe?.name ?? "Đối thủ";
+    if (typeof st.cash === "number") store.s.cash = st.cash;
+    adoptFreshSaveStats();
+    if (iWin && rewardedMatchId !== st.matchId) {
+      rewardedMatchId = st.matchId;
+      store.s.reputation += 3;
+      store.s.totals.battleWins++;
+      // EXP street PvP server tự cộng (thắng 20/thua 6), không cộng local trùng.
+      me.dead = false;
+      setAnim(me.parts, "Victory", time, 2.4);
+      if (foe) { foe.actor.dead = true; setAnim(foe.actor.parts, "Defeat", time); }
+    } else if (!iWin) {
+      me.dead = true;
+      setAnim(me.parts, "Defeat", time);
+    }
+    store.save();
+    const reasonText = st.reason === "disconnect" ? "Đối thủ ngắt kết nối giữa trận."
+      : st.reason === "leave" ? "Đối thủ rời trận." : "KO quyết định!";
+    showResult(iWin, iWin ? "🏆 KO! Bạn thắng PvP!" : "😵 Bạn thua PvP",
+      `${reasonText} ${iWin
+        ? `Thắng ${esc(foeName)}: thưởng <b>${fmt(st.reward || 30000)}</b> (server đã cộng), +3 danh tiếng.`
+        : `${esc(foeName)} thắng trận này. Hồi sức đánh lại nhé!`}<br>` +
+      `Tiền hiện có: <b>${fmt(store.s.cash)}</b>`);
+  }
+  renderHud();
+}
+
+function startPvpFoe(opponentId, opponentName) {
+  const remote = remotes.get(opponentId);
+  if (foe?.kind === "npc") { foe.actor.parts.root.destroy(); foe.actor.label?.remove(); }
+  foe = { kind: "pvp", id: opponentId, name: opponentName || remote?.name || "Người chơi",
+    actor: remote ?? me };
+  mode = "pvp";
+  result = null;
+  hideResult();
+  $("panel").classList.add("hidden");
+  incomingChallenge = null;
+  $("challenge-banner").classList.add("hidden");
+  pendingChallengeTo = "";
+  me.dead = false;
+  if (remote) {
+    remote.dead = false;
+    const d = dist2d(me.pos, remote.pos);
+    if (d > 3.2 || d < 0.7) {
+      moveTarget = nearestFreePoint(
+        { x: remote.pos.x + (me.pos.x < remote.pos.x ? -1.4 : 1.4), z: remote.pos.z },
+        ACTOR_RADIUS, colliders);
+    }
+  }
+  toast(`🥊 Vào trận với ${foe.name}! Đấm J · Đá K · Đỡ L · Né Shift · Chiêu U`);
+  renderHud();
+}
+
+async function challenge(targetId) {
+  if (!online.connected) { toast("Chưa online — thách đấu cần nối server."); return false; }
+  if (mode === "pvp" || mode === "pvp-wait") { toast("Đang có trận/thách đấu chờ."); return false; }
+  if (arena) { toast("Đang trong phòng đấu trường — rời phòng trước khi thách 1v1."); return false; }
+  pendingChallengeTo = targetId;
+  mode = "pvp-wait";
+  renderOnlineList();
+  // Reply chờ/vào trận mang action streetWaiting/streetStarted nên không
+  // khớp pending của OnlineClient.social — kết quả thật đến qua event
+  // streetStarted/streetState; chỉ lỗi mới trả action streetChallenge.
+  const res = await online.social("streetChallenge",
+    { targetSession: targetId, stats: myStats() });
+  if (res && res.ok === false && mode === "pvp-wait" && pendingChallengeTo === targetId) {
+    mode = "idle";
+    pendingChallengeTo = "";
+    toast(`Không thách được (${res.reason}).`);
+    renderOnlineList();
+    return false;
+  }
+  return true;
+}
+
+async function acceptChallenge() {
+  if (!incomingChallenge) return false;
+  const fromId = incomingChallenge.fromId;
+  mode = "pvp-wait";
+  pendingChallengeTo = fromId;
+  $("challenge-banner").classList.add("hidden");
+  const res = await online.social("streetChallenge",
+    { targetSession: fromId, accept: true, stats: myStats() });
+  if (res && res.ok === false && mode === "pvp-wait") {
+    mode = "idle";
+    pendingChallengeTo = "";
+    incomingChallenge = null;
+    toast(`Không vào trận được (${res.reason}).`);
+    return false;
+  }
+  return true;
+}
+
+async function leaveFight() {
+  if (arena) return arenaLeave();
+  if (offlinePve) {
+    stopOfflinePve(true);
+    mode = "idle";
+    me.dead = false;
+    resetFighter(me, store.healthMax);
+    buildNpcFoe(lastNpcId, false);
+    renderHud();
+    return true;
+  }
+  if (mode === "pvp" || mode === "pvp-wait") {
+    await online.social("streetLeave", {});
+    if (mode === "pvp-wait") { mode = "idle"; pendingChallengeTo = ""; }
+    // Đang đấu: server phân xử đối thủ thắng qua streetState finished.
+    renderOnlineList();
+    return true;
+  }
+  if (mode === "npc") {
+    mode = "idle";
+    resetFighter(me, store.healthMax);
+    if (foe) resetFighter(foe.actor, foe.stats.health);
+    toast("🏳️ Rời trận giao hữu, hồi sức đầy.");
+    renderHud();
+    return true;
+  }
+  return false;
+}
+
+function onSocialEvent(msg) {
+  const event = String(msg.event ?? "");
+  if (event === "arenaState") {
+    if (!me) { pendingPvpEvents.push(msg); return; }
+    applyArenaState(msg);
+    return;
+  }
+  if (event === "arenaChat") {
+    appendArenaChat(String(msg.from ?? "Người chơi"), String(msg.text ?? ""));
+    const sender = arenaActorById(String(msg.fromId ?? ""));
+    if (sender && sender !== me) floater(sender, String(msg.text ?? "").slice(0, 40), "note");
+    return;
+  }
+  if (event === "arenaEmote") {
+    const sender = arenaActorById(String(msg.fromId ?? ""));
+    if (sender) {
+      floater(sender, String(msg.emoji ?? "😄"), "note");
+      setAnim(sender.parts, "Happy", time, 0.8);
+    }
+    appendArenaChat(String(msg.from ?? "Người chơi"), String(msg.emoji ?? ""));
+    return;
+  }
+  if (!me && (event === "streetStarted" || event === "streetState" || event === "arenaState")) {
+    pendingPvpEvents.push(msg);
+    return;
+  }
+  if (event === "streetChallenge") {
+    incomingChallenge = { fromId: String(msg.fromId ?? ""), from: String(msg.from ?? "Người chơi") };
+    $("challenge-text").innerHTML =
+      `🥊 <b>${esc(incomingChallenge.from)}</b> thách bạn đánh nhau đường phố!`;
+    $("challenge-banner").classList.remove("hidden");
+    toast(`🥊 ${incomingChallenge.from} thách đấu! Bấm Chấp nhận để vào trận.`, 6000);
+  } else if (event === "streetStarted") {
+    startPvpFoe(String(msg.opponentId ?? ""), String(msg.opponentName ?? ""));
+    applyStreetState(msg);
+  } else if (event === "streetState") {
+    if (mode !== "pvp" && mode !== "finished" && foe?.kind !== "pvp") {
+      // Nhận state khi chưa kịp started (thứ tự gói): dựng foe từ state.
+      if (msg.foe?.id) startPvpFoe(String(msg.foe.id), String(msg.foe.name ?? ""));
+    }
+    applyStreetState(msg);
+  }
+}
+
+// ---------------- Đấu trường nhiều người (arena) ----------------
+function showLoading(text, pct) {
+  const wrap = $("load-wrap");
+  wrap.classList.remove("hidden");
+  $("load-text").textContent = text;
+  $("load-fill").style.width = `${clamp(pct, 0, 100)}%`;
+}
+function hideLoading() { $("load-wrap").classList.add("hidden"); }
+
+function playSound(kind) {
+  if (!soundOn) return;
+  try {
+    audioCtx = audioCtx ?? new (window.AudioContext || window.webkitAudioContext)();
+    void audioCtx.resume();
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const conf = {
+      punch: [220, 70, 0.12, "triangle"], kick: [160, 55, 0.18, "triangle"],
+      special: [500, 1100, 0.3, "sawtooth"], ko: [700, 180, 0.5, "square"],
+      pickup: [880, 1320, 0.16, "sine"], hurt: [300, 140, 0.14, "square"],
+      explosion: [120, 40, 0.45, "sawtooth"],
+    }[kind] ?? [440, 440, 0.1, "sine"];
+    osc.type = conf[3];
+    osc.frequency.setValueAtTime(conf[0], t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(30, conf[1]), t + conf[2]);
+    gain.gain.setValueAtTime(0.12, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + conf[2]);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + conf[2] + 0.02);
+  } catch { /* WebAudio không sẵn: bỏ qua */ }
+}
+
+function arenaObstacleColliders() {
+  return ARENA_OBSTACLES.map(([x, z, w, d]) => ({
+    kind: "aabb", minX: x - w / 2, maxX: x + w / 2,
+    minZ: z - d / 2, maxZ: z + d / 2, label: "arena-obstacle",
+  }));
+}
+function rebuildColliders() {
+  const barrels = [];
+  if (arena) {
+    for (const b of arena.barrels ?? []) {
+      if (b.active) barrels.push({ kind: "circle", x: b.x, z: b.z, r: 0.42, label: "barrel" });
+    }
+  } else if (offlinePve) {
+    for (const b of offlinePve.barrels) {
+      if (b.active) barrels.push({ kind: "circle", x: b.x, z: b.z, r: 0.42, label: "barrel" });
+    }
+  }
+  colliders = baseColliders.concat(arenaObstacleColliders(), barrels);
+}
+
+function buildArenaProps(scene) {
+  const root = scene.createRootEntity("ArenaProps");
+  // Sạp/thùng hàng lớn che đòn (khớp ARENA_OBSTACLES + server).
+  for (const [x, z, w, d] of ARENA_OBSTACLES) {
+    box(root, engine, "crateStack", w, 0.85, d, x, 0.43, z, [0.82, 0.62, 0.38]);
+    box(root, engine, "crateTop", w * 0.72, 0.55, d * 0.8, x, 1.12, z, [0.9, 0.7, 0.45]);
+    ball(root, engine, "crateGoods", 0.3, x - w / 4, 1.55, z, [0.98, 0.65, 0.25], 0.75);
+    ball(root, engine, "crateGoods", 0.26, x + w / 4, 1.5, z, [0.45, 0.85, 0.45], 0.75);
+  }
+  // Mái che chợ + bãi xe máy + hẻm.
+  for (const x of [-16, 0, 16]) {
+    for (const dx of [-3.4, 3.4]) cyl(root, engine, "canopyPost", 0.06, 0.08, 3.1, x + dx, 1.55, 5.2, [0.5, 0.42, 0.32], 8);
+    const canopy = box(root, engine, "canopy", 7.6, 0.1, 2.2, x, 3.18, 5.2,
+      x === 0 ? [0.92, 0.42, 0.25] : [0.3, 0.65, 0.85]);
+    canopy.transform.setRotation(-6, 0, 0);
+  }
+  box(root, engine, "parking", 9, 0.04, 2.6, 21, 0.02, 4.7, [0.42, 0.43, 0.48], 0.95);
+  for (let i = 0; i < 5; i++) {
+    const bx = 17.8 + i * 1.7;
+    box(root, engine, "bikeBody", 0.42, 0.5, 1.15, bx, 0.5, 4.7,
+      [[0.9, 0.3, 0.28], [0.25, 0.55, 0.92], [0.98, 0.8, 0.25], [0.4, 0.85, 0.5], [0.9, 0.55, 0.8]][i], 0.45);
+    ball(root, engine, "bikeHelmet", 0.17, bx, 0.95, 4.45, [0.95, 0.85, 0.3], 0.8);
+  }
+  box(root, engine, "alleyWallL", 0.5, 2.6, 3.4, -26.8, 1.3, -1.8, [0.88, 0.72, 0.52]);
+  box(root, engine, "alleyWallR", 0.5, 2.6, 3.4, 26.8, 1.3, -1.8, [0.8, 0.68, 0.55]);
+  // Thùng nổ phá được.
+  BARREL_SPOTS.forEach(([x, z], i) => {
+    const g = root.createChild(`Barrel-${i}`);
+    g.transform.setPosition(x, 0, z);
+    cyl(g, engine, "barrel", 0.4, 0.4, 0.95, 0, 0.48, 0, [0.85, 0.3, 0.22], 14);
+    cyl(g, engine, "barrelBand", 0.42, 0.42, 0.14, 0, 0.72, 0, [0.98, 0.8, 0.25], 14);
+    ball(g, engine, "barrelStar", 0.16, 0, 1.08, 0, [0.98, 0.85, 0.3]);
+    barrelMeshes.set(`barrel-${i}`, g);
+  });
+  // Vật phẩm nhặt trong trận (bay lơ lửng, bob trong update).
+  ITEM_SPOTS.forEach(([kind, x, z], i) => {
+    const g = root.createChild(`Item-${i}`);
+    g.transform.setPosition(x, 0, z);
+    const meta = ITEM_META[kind];
+    ball(g, engine, "itemBall", 0.3, 0, 0.85, 0, meta.color, 0.9);
+    cyl(g, engine, "itemRing", 0.48, 0.48, 0.07, 0, 0.08, 0, meta.color, 18);
+    if (["weapon","broom","pan","ganh"].includes(kind)) box(g, engine, "chair", 0.42, 0.5, 0.42, 0, 0.95, 0, [0.25, 0.55, 0.95], 0.6);
+    if (kind === "shield") cone(g, engine, "shieldCone", 0.34, 0.55, 0, 1.0, 0, meta.color, 12);
+    itemMeshes.set(`item-${i}`, g);
+  });
+  // Vòng bo sinh tồn (hiện khi mode survival).
+  zoneRing = cyl(root, engine, "zoneRing", 1, 1, 0.16, 0, 0.08, 1, [0.95, 0.3, 0.65], 40);
+  const zm = mat(engine, [0.95, 0.3, 0.65], 0.4);
+  zm.emissiveColor = new Color(0.7, 0.12, 0.4, 1);
+  zoneRing.getComponent(MeshRenderer)?.setMaterial(zm);
+  zoneRing.isActive = false;
+  // Khán giả NPC cổ vũ hai bên sân.
+  for (let i = 0; i < 10; i++) {
+    const x = -22.5 + i * 5;
+    const parts = buildChibi(engine, scene.createRootEntity("SpectatorRoot"),
+      remoteAppearance(`spec-${i}`, i % 2));
+    const actor = mkActor(parts, { x, z: i % 2 ? 5.55 : -3.05 }, "Khán giả");
+    actor.parts.root.transform.setPosition(x, 0, actor.pos.z);
+    actor.yaw = i % 2 ? Math.PI : 0;
+    actor.parts.root.transform.setRotation(0, (actor.yaw * 180) / Math.PI, 0);
+    spectators.push(actor);
+  }
+}
+
+// ---- Nhân vật GLB (fallback chibi procedural nếu lỗi/thiếu binary) ----
+function findAnimator(entity) {
+  const found = entity.getComponent?.(Animator);
+  if (found) return found;
+  for (const child of entity.children ?? []) {
+    const nested = findAnimator(child);
+    if (nested) return nested;
+  }
+  return null;
+}
+function attachGlb(actor) {
+  if (!glbResource || actor.glbRoot) return false;
+  try {
+    const root = glbResource.instantiateSceneRoot();
+    root.name = "GlbCharacter";
+    root.transform.setScale(0.75, 0.75, 0.75);
+    actor.parts.root.addChild(root);
+    actor.glbRoot = root;
+    actor.animator = findAnimator(root);
+    actor.parts.body.isActive = false;
+    actor.glbState = "";
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function loadGlbCharacter() {
+  const started = Date.now();
+  try {
+    showLoading("Đang tải nhân vật 3D (GLB 831KB)… 0%", 0);
+    const res = await fetch("../assets/models/hangrongnhanvatchinhnam_anim.glb");
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+    const total = Number(res.headers.get("content-length") ?? 831508);
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) { chunks.push(value); received += value.length; }
+      const pct = total > 0 ? Math.round((received / total) * 85) : 50;
+      showLoading(`Đang tải nhân vật 3D… ${pct}% (${Math.round(received / 1024)}KB)`, pct);
+    }
+    showLoading("Dựng nhân vật 3D… 92%", 92);
+    const blob = new Blob(chunks, { type: "model/gltf-binary" });
+    const url = URL.createObjectURL(blob);
+    try {
+      glbResource = await engine.resourceManager.load({ url, type: "GLTF", timeout: 20000 });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    glbLoaded = true;
+    if (me) attachGlb(me);
+    for (const actor of arenaActors.values()) attachGlb(actor);
+    showLoading("Nhân vật 3D sẵn sàng! 100%", 100);
+    window.setTimeout(hideLoading, 700);
+  } catch (e) {
+    glbFailed = true;
+    hideLoading();
+    // Pages chưa có binary GLB: fallback chibi procedural vẫn chơi đầy đủ.
+    console.warn("GLB nhân vật không nạp được, dùng chibi procedural:", e);
+    toast("Nhân vật GLB chưa có trên host này — dùng nhân vật chibi dự phòng.", 4500);
+  }
+  void started;
+}
+function updateGlbAnim(actor, speed) {
+  if (!actor?.animator) return;
+  let clip = "Idle";
+  if (actor.dead) clip = "Dead";
+  else if (time < actor.attackUntil) clip = "AttackCombo";
+  else if (speed > 3.2) clip = "Run";
+  else if (speed > 0.25) clip = "Walk";
+  if (clip !== actor.glbState) {
+    actor.glbState = clip;
+    try { actor.animator.play(clip); } catch { /* clip thiếu: giữ pose */ }
+  }
+}
+
+// ---- Đồng bộ actor đấu trường từ arenaState ----
+function arenaLabelHtml(name, hp, maxHp, team, extra = "", level = 0, titleId = "") {
+  const pct = clamp((hp / Math.max(1, maxHp)) * 100, 0, 100);
+  const dot = team === 0 ? "🔴 " : team === 1 ? "🔵 " : "";
+  const head = level > 0 ? titleLabelHtml(name, level, titleId) : `${esc(name)}`;
+  return `${dot}${head}${extra}<div class="hpbar"><i style="width:${pct}%;` +
+    `${pct <= 30 ? "background:#e03131" : ""}"></i></div>`;
+}
+function syncArenaActors(st) {
+  const scene = engine.sceneManager.activeScene;
+  const seen = new Set();
+  for (const p of st.players ?? []) {
+    if (p.id === online.myId) continue;
+    seen.add(p.id);
+    let actor = arenaActors.get(p.id);
+    if (!actor) {
+      const parts = buildChibi(engine, scene.createRootEntity("ArenaRemoteRoot"),
+        remoteAppearance(p.id, p.char));
+      actor = mkActor(parts, { x: p.x, z: p.z }, p.name);
+      actor.target = { x: p.x, z: p.z };
+      actor.label = makeLabel("");
+      actor.parts.root.transform.setPosition(p.x, 0, p.z);
+      arenaActors.set(p.id, actor);
+      attachGlb(actor);
+    }
+    actor.name = p.name;
+    actor.team = p.team;
+    actor.hp = p.hp;
+    actor.maxHp = p.maxHp;
+    actor.dead = p.dead || p.eliminated;
+    actor.target = { x: p.x, z: p.z };
+    actor.targetYaw = p.yaw;
+    const key = `${p.name}|${Math.ceil(p.hp)}|${p.team}|${actor.dead}`;
+    if (actor.labelKey !== key) {
+      actor.labelKey = key;
+      actor.label.innerHTML = arenaLabelHtml(p.name, p.hp, p.maxHp, p.team,
+        actor.dead ? " 😵" : p.streak >= 2 ? ` 🔥${p.streak}` : "", p.level ?? 1, p.titleId ?? "");
+      const auraKey = `${p.titleId ?? ""}|${store.s.auraOthers ?? 2}`;
+      if (actor.auraKey !== auraKey) {
+        actor.auraKey = auraKey;
+        actor.aura?.destroy(); actor.aura = null;
+        if ((store.s.auraOthers ?? 2) > 0) {
+          const rt = titleById(p.titleId) ?? titleForLevel(p.level ?? 1);
+          actor.aura = buildAura(engine, actor.parts.root, titleTier(rt.level), 1);
+        }
+      }
+    }
+  }
+  for (const [id, actor] of [...arenaActors.entries()]) {
+    if (!seen.has(id)) {
+      actor.parts.root.destroy();
+      actor.label?.remove();
+      arenaActors.delete(id);
+    }
+  }
+  // NPC PvE online.
+  const seenNpc = new Set();
+  for (const n of st.npcs ?? []) {
+    seenNpc.add(n.id);
+    let actor = npcActors.get(n.id);
+    if (!actor) {
+      const scale = n.boss ? 1.5 : 1.08;
+      const parts = buildChibi(engine, scene.createRootEntity("ArenaNpcRoot"),
+        { gender: "nam", face: 1, hairStyle: 2, hairColor: [0.1, 0.1, 0.1],
+          skin: [0.95, 0.75, 0.58], shirt: n.boss ? [0.2, 0.2, 0.28] : [0.85, 0.35, 0.25],
+          pants: [0.25, 0.25, 0.3] }, scale);
+      actor = mkActor(parts, { x: n.x, z: n.z }, n.name);
+      actor.target = { x: n.x, z: n.z };
+      actor.label = makeLabel("");
+      actor.parts.root.transform.setPosition(n.x, 0, n.z);
+      npcActors.set(n.id, actor);
+    }
+    actor.name = n.name;
+    actor.hp = n.hp;
+    actor.maxHp = n.maxHp;
+    actor.boss = n.boss;
+    actor.dead = n.dead;
+    actor.target = { x: n.x, z: n.z };
+    actor.targetYaw = n.yaw;
+    actor.parts.root.isActive = !n.dead;
+    if (actor.label) actor.label.style.display = n.dead ? "none" : "";
+    const key = `${n.name}|${Math.ceil(n.hp)}|${n.dead}`;
+    if (actor.labelKey !== key) {
+      actor.labelKey = key;
+      actor.label.innerHTML = arenaLabelHtml(n.name, n.hp, n.maxHp, -1);
+    }
+  }
+  for (const [id, actor] of [...npcActors.entries()]) {
+    if (!seenNpc.has(id) && !offlinePve) {
+      actor.parts.root.destroy();
+      actor.label?.remove();
+      npcActors.delete(id);
+    }
+  }
+  for (const it of st.items ?? []) {
+    const mesh = itemMeshes.get(it.id);
+    if (mesh) mesh.isActive = it.active;
+  }
+  for (const b of st.barrels ?? []) {
+    const mesh = barrelMeshes.get(b.id);
+    if (mesh) mesh.isActive = b.active;
+  }
+  rebuildColliders();
+}
+
+let boardAt = 0;
+function renderArenaBoard(st) {
+  const board = $("arena-board");
+  board.classList.remove("hidden");
+  $("minimap").classList.remove("hidden");
+  const sorted = [...(st.players ?? [])].sort((a, b) => b.score - a.score || b.ko - a.ko);
+  const phaseText = st.phase === "waiting" ? "⏳ Chờ đủ người…"
+    : st.phase === "finished" ? "🏁 Kết thúc" : "🥊 Đang đấu";
+  const extra = st.mode === "pve"
+    ? ` · 🌊 Sóng ${st.wave}${st.waveState === "between" ? " (nghỉ 5s)" : ""}`
+    : st.mode === "survival" ? ` · ⭕ Bo ${st.zone?.r ?? "-"}m`
+    : (st.mode === "team2" || st.mode === "team3")
+      ? ` · 🔴 ${st.teamScores?.[0] ?? 0} — ${st.teamScores?.[1] ?? 0} 🔵 (đủ ${st.targetKO} KO)`
+      : st.mode === "ffa" ? ` · đủ ${st.targetKO} KO thắng` : "";
+  board.innerHTML =
+    `<div>🏟️ Phòng <b>${esc(st.room)}</b> · ${esc(st.modeLabel)}<br>${phaseText}${extra}` +
+    `<br>📶 Ping ${online.pingMs >= 0 ? `${online.pingMs}ms` : "…"} · ${(st.players ?? []).length}/${st.maxPlayers} người</div>` +
+    `<table><tr><th>Người chơi</th><th>KO</th><th>Chết</th><th>Điểm</th></tr>` +
+    sorted.map((p) => `<tr${p.id === online.myId ? ' style="color:#ffe066"' : ""}>` +
+      `<td>${p.id === st.mvpId ? "🌟" : ""}${p.team === 0 ? "🔴" : p.team === 1 ? "🔵" : ""}` +
+      `${esc(p.name)}${p.dead ? " 😵" : ""}${p.streak >= 2 ? ` 🔥${p.streak}` : ""}</td>` +
+      `<td>${p.ko}</td><td>${p.deaths}</td><td>${p.score}</td></tr>`).join("") +
+    `</table>`;
+  const feed = $("killfeed");
+  feed.innerHTML = (st.feed ?? []).slice(-5).map((f) => `<div>${esc(f)}</div>`).join("");
+  drawMinimap(st);
+}
+
+function drawMinimap(st) {
+  const canvas = $("minimap");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "rgba(90,140,70,0.85)";
+  ctx.fillRect(0, 0, W, H);
+  const px = (x) => ((x + 28) / 56) * W;
+  const pz = (z) => ((z + 3.4) / 9.6) * H;
+  ctx.fillStyle = "rgba(120,90,60,0.9)";
+  for (const [x, z, w, d] of ARENA_OBSTACLES) {
+    ctx.fillRect(px(x - w / 2), pz(z - d / 2), (w / 56) * W, (d / 9.6) * H);
+  }
+  if (st.mode === "survival" && st.zone) {
+    ctx.strokeStyle = "#ff4da6";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(px(st.zone.x), pz(st.zone.z), (st.zone.r / 56) * W, (st.zone.r / 9.6) * H, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  for (const it of st.items ?? []) {
+    if (!it.active) continue;
+    ctx.fillStyle = "#ffe066";
+    ctx.beginPath();
+    ctx.arc(px(it.x), pz(it.z), 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const n of st.npcs ?? []) {
+    if (n.dead) continue;
+    ctx.fillStyle = n.boss ? "#b197fc" : "#e03131";
+    ctx.beginPath();
+    ctx.arc(px(n.x), pz(n.z), n.boss ? 7 : 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const p of st.players ?? []) {
+    if (p.dead) continue;
+    ctx.fillStyle = p.id === online.myId ? "#ffffff"
+      : p.team === 0 ? "#ff6b6b" : p.team === 1 ? "#4dabf7" : "#ffd43b";
+    ctx.beginPath();
+    ctx.arc(px(p.x), pz(p.z), p.id === online.myId ? 6 : 5, 0, Math.PI * 2);
+    ctx.fill();
+    if (p.id === online.myId) {
+      ctx.strokeStyle = "#e8572a";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
+}
+
+function arenaActorById(id) {
+  if (id === online.myId) return me;
+  return arenaActors.get(id) ?? npcActors.get(id) ?? null;
+}
+
+function applyArenaState(st) {
+  if (!st || !me) return;
+  arena = st;
+  mode = "arena";
+  if (foe?.kind === "npc") {
+    foe.actor.parts.root.destroy();
+    foe.actor.label?.remove();
+    foe = null;
+  }
+  const you = st.you;
+  if (you) {
+    me.hp = you.hp;
+    me.maxHp = you.maxHp;
+    me.stamina = you.stamina;
+    me.combo = you.combo ?? 0;
+    const wasDead = arenaPrevDead;
+    me.dead = you.dead || you.eliminated;
+    arenaPrevDead = me.dead;
+    // Hồi sinh / vào phòng: snap về điểm spawn server chốt.
+    if ((wasDead && !me.dead) || dist2d(me.pos, you) > 7) {
+      me.pos = { x: you.x, z: you.z };
+      me.parts.root.transform.setPosition(me.pos.x, 0, me.pos.z);
+      moveTarget = null;
+      if (wasDead && !me.dead) floater(me, "✨ Hồi sinh!");
+    }
+    me.label.innerHTML = arenaLabelHtml(store.s.name, you.hp, you.maxHp, you.team,
+      me.dead ? ` 😵 ${you.respawnIn > 0 ? `${you.respawnIn}s` : ""}` : "", you.level ?? store.s.level, you.titleId ?? myTitle().id);
+  }
+  if (typeof st.cash === "number") store.s.cash = st.cash;
+  if (typeof st.battleWins === "number") {
+    store.s.totals.battleWins = Math.max(store.s.totals.battleWins, st.battleWins);
+  }
+  store.save();
+  syncArenaActors(st);
+  // Hiệu ứng đòn từ last.hits (sao nổ chibi, không máu me).
+  const last = st.last;
+  if (last?.by) {
+    const attacker = arenaActorById(last.by);
+    if (attacker && ["punch", "kick", "special"].includes(last.move)) {
+      attacker.attackUntil = time + 0.45;
+      setAnim(attacker.parts, "Fighting", time, 0.45);
+      if (last.by !== online.myId) playSound(last.move);
+    }
+    if (last.move === "guard" || last.move === "dodge") {
+      if (attacker) floater(attacker, last.move === "guard" ? "🛡️ đỡ!" : "💨 né!", "note");
+    }
+    if (last.move === "pickup" && attacker) {
+      floater(attacker, last.label ?? "🎁 nhặt vật phẩm", "note");
+      if (last.by === online.myId) playSound("pickup");
+    }
+    for (const hit of last.hits ?? []) {
+      const target = arenaActorById(hit.targetId);
+      if (!target) continue;
+      target.flashUntil = time + 0.22;
+      if (hit.note === "dodged") floater(target, "💨 né đẹp!", "note");
+      else if (hit.note === "parried") floater(target, "⚡ PARRY!", "hurt");
+      if ((hit.comboNotes ?? []).includes("finisher")) floater(target, "💀 FINISHER!", "hurt");
+      if ((hit.comboNotes ?? []).includes("ultimate")) { floater(target, "🌋 TỐI THƯỢNG!", "hurt"); shakeUntil = performance.now() + 450; }
+      if ((hit.comboNotes ?? []).includes("air")) floater(target, "🪽 combo trên không!", "note");
+      if ((hit.comboNotes ?? []).includes("wall-bounce")) floater(target, "🧱 hất tường nảy!", "hurt");
+      if ((hit.comboNotes ?? []).includes("team-combo")) floater(target, "🤝 combo đồng đội!", "note");
+      if (last.by === online.myId && ["S", "SS", "SSS"].includes(hit.comboRank)) {
+        slowMoUntil = performance.now() + 650; // slow-mo hạng S+
+      }
+      else if (hit.note === "explosion") {
+        floater(target, "🧨 BÙM! ⭐", "hurt");
+        playSound("explosion");
+      } else if (hit.dmg > 0) {
+        floater(target, hit.ko ? `⭐💥 KO! −${Math.ceil(hit.dmg)}`
+          : hit.note === "blocked" ? `🛡️ −${Math.ceil(hit.dmg)}`
+          : hit.note === "shielded" ? `🛡️ khiên −${Math.ceil(hit.dmg)}`
+          : `⭐ −${Math.ceil(hit.dmg)}`, target === me ? "hurt" : "");
+        if (target === me) playSound("hurt");
+        if (hit.ko) playSound("ko");
+      }
+    }
+    if (last.miss && last.by === online.myId) {
+      floater(me, last.blockedByObstacle ? "🧱 Vật cản che đòn!" : "💨 hụt!", "note");
+    }
+  }
+  // HUD đối thủ: địch gần nhất / boss.
+  const enemies = (st.players ?? []).filter((p) => p.id !== online.myId && !p.dead &&
+    !(st.mode === "pve" || ((st.mode === "team2" || st.mode === "team3") && you && p.team === you.team)));
+  const npcsAlive = (st.npcs ?? []).filter((n) => !n.dead);
+  const focus = npcsAlive.find((n) => n.boss) ??
+    [...enemies, ...npcsAlive].sort((a, b) =>
+      Math.hypot(me.pos.x - a.x, me.pos.z - a.z) - Math.hypot(me.pos.x - b.x, me.pos.z - b.z))[0];
+  renderHud();
+  if (you) renderComboHud(you.combo ?? 0, you.comboScore ?? 0, you.rage ?? 0, {});
+  if (focus) {
+    $("foe-name").textContent = focus.boss ? `👑 ${focus.name}` : `⚔️ ${focus.name}`;
+    $("foe-hp").style.width = `${clamp((focus.hp / focus.maxHp) * 100, 0, 100)}%`;
+    $("foe-hp-text").textContent = `HP ${Math.ceil(focus.hp)}/${focus.maxHp}`;
+  } else {
+    $("foe-name").textContent = `🏟️ Phòng ${st.room}`;
+    $("foe-hp-text").textContent = st.phase === "waiting" ? "Chờ người vào phòng…"
+      : st.mode === "pve" ? `Sóng ${st.wave} — chuẩn bị!` : "Chưa có địch gần";
+  }
+  $("arena-info").innerHTML =
+    `🏟️ Phòng <b>${esc(st.room)}</b> · ${esc(st.modeLabel)} · ` +
+    `${(st.players ?? []).length}/${st.maxPlayers} người · ` +
+    `${st.phase === "waiting" ? "chờ đủ người" : st.phase === "finished" ? "đã kết thúc" : "đang đấu"}` +
+    `<br>Link mời: <b>?room=${esc(st.room)}</b> · Ping ${online.pingMs >= 0 ? `${online.pingMs}ms` : "…"}`;
+  if (time - boardAt > 0.2) {
+    boardAt = time;
+    renderArenaBoard(st);
+  }
+  if (zoneRing) {
+    zoneRing.isActive = st.mode === "survival" && st.phase === "fighting";
+    if (zoneRing.isActive && st.zone) {
+      zoneRing.transform.setPosition(st.zone.x, 0.08, st.zone.z);
+      zoneRing.transform.setScale(st.zone.r, 1, st.zone.r);
+    }
+  }
+  if (st.phase === "finished") {
+    const key = `${st.room}|${st.winnerId}|${st.winnerTeam}`;
+    if (arenaResultShownFor !== key) {
+      arenaResultShownFor = key;
+      const iWin = st.winnerId === online.myId ||
+        (st.winnerTeam >= 0 && you && you.team === st.winnerTeam);
+      const mvp = (st.players ?? []).find((p) => p.id === st.mvpId);
+      showResult(iWin, iWin ? "🏆 Thắng đấu trường!" : "🏁 Trận kết thúc",
+        `${esc(st.modeLabel)} · Phòng ${esc(st.room)}<br>` +
+        (mvp ? `🌟 MVP: <b>${esc(mvp.name)}</b> (${mvp.score} điểm, ${mvp.ko} KO)<br>` : "") +
+        (you ? `Bạn: ${you.ko} KO · ${you.deaths} chết · ${you.assists} hỗ trợ · ${you.score} điểm<br>` : "") +
+        `Tiền hiện có: <b>${fmt(store.s.cash)}</b> (thưởng server đã cộng đúng 1 lần)`);
+      if (iWin) setAnim(me.parts, "Victory", time, 2.4);
+    }
+  }
+  renderStatus(online.connected, "");
+}
+
+function clearArenaActors() {
+  for (const actor of arenaActors.values()) {
+    actor.parts.root.destroy();
+    actor.label?.remove();
+  }
+  arenaActors.clear();
+  if (!offlinePve) {
+    for (const actor of npcActors.values()) {
+      actor.parts.root.destroy();
+      actor.label?.remove();
+    }
+    npcActors.clear();
+  }
+  $("arena-board").classList.add("hidden");
+  $("minimap").classList.add("hidden");
+  $("killfeed").innerHTML = "";
+  if (zoneRing) zoneRing.isActive = false;
+  for (const mesh of itemMeshes.values()) mesh.isActive = true;
+  for (const mesh of barrelMeshes.values()) mesh.isActive = true;
+}
+
+async function arenaOp(action, payload = {}, opts = {}) {
+  if (!online.connected) {
+    toast("🌐 PvP cần online (server Go) — hiện đang offline. Đấu NPC luyện tập vẫn được.", 6500);
+    return null;
+  }
+  if (mode === "pvp" || mode === "pvp-wait") {
+    toast("Đang đấu 1v1 đường phố — rời trận trước đã.");
+    return null;
+  }
+  stopOfflinePve(false);
+  const started = Date.now();
+  showLoading("Đang vào đấu trường… 0s", 30);
+  const timer = window.setInterval(() => {
+    const sec = Math.round((Date.now() - started) / 1000);
+    showLoading(`Đang vào đấu trường… ${sec}s`, Math.min(92, 30 + sec * 18));
+  }, 500);
+  try {
+    const res = await online.social(action, {
+      stats: opts.stats ?? pageStats(),
+      team: opts.team ?? Number($("arena-team")?.value ?? -1),
+      startWave: opts.startWave ?? Number($("arena-wave")?.value ?? 1),
+      ...payload,
+    });
+    if (!res || res.ok === false) {
+      const reasons = {
+        room_full: "Phòng đã đầy (tối đa theo chế độ).",
+        wrong_password: "Sai mật khẩu phòng riêng.",
+        not_found: "Không thấy phòng với mã này (phòng có thể đã đóng).",
+        already_in_room: "Bạn đang ở một phòng rồi — rời phòng trước.",
+        finished: "Phòng này đã kết thúc — tạo phòng mới.",
+        team_full: "Đội đã đầy.",
+        busy_street: "Đang đấu 1v1 đường phố.",
+      };
+      toast(`🚫 ${reasons[res?.reason] ?? `Không vào được phòng (${res?.reason ?? "timeout"})`}`, 6000);
+      return res;
+    }
+    if (res.state) applyArenaState(res.state);
+    toast(`🏟️ Vào phòng ${res.room} (${res.mode})! Gửi link ?room=${res.room} cho bạn bè.`, 6000);
+    $("panel").classList.add("hidden");
+    return res;
+  } finally {
+    window.clearInterval(timer);
+    hideLoading();
+  }
+}
+const arenaCreate = (opts = {}) => arenaOp("arenaCreate",
+  { mode: opts.mode ?? $("arena-mode").value, private: Boolean(opts.private),
+    password: opts.password ?? "" }, opts);
+const arenaJoin = (code, password = "", opts = {}) => arenaOp("arenaJoin",
+  { room: String(code ?? "").toUpperCase(), password }, opts);
+const arenaQuick = (modeValue, opts = {}) => arenaOp("arenaQuick",
+  { mode: modeValue ?? $("arena-mode").value }, opts);
+
+async function arenaLeave() {
+  if (!arena) return false;
+  if (online.connected) await online.social("arenaLeave", {});
+  arena = null;
+  arenaPrevDead = false;
+  clearArenaActors();
+  mode = "idle";
+  me.dead = false;
+  resetFighter(me, store.healthMax);
+  buildNpcFoe(lastNpcId, false);
+  $("arena-info").textContent = "Đã rời phòng. Tạo phòng / vào nhanh / nhập mã để đấu tiếp.";
+  toast("🏳️ Đã rời đấu trường, hồi sức đầy.");
+  renderHud();
+  void refreshRoomList();
+  return true;
+}
+
+async function refreshRoomList() {
+  const box = $("room-list");
+  if (!box) return [];
+  if (!online.connected) {
+    box.textContent = "Offline — danh sách phòng cần server. PvE một mình + đấu NPC vẫn chơi được.";
+    return [];
+  }
+  let res = await online.social("arenaList", {});
+  if (!res) res = await online.social("arenaList", {}); // timeout mạng chậm: thử lại 1 lần
+  const rooms = res?.rooms ?? [];
+  if (!rooms.length) {
+    box.innerHTML = "Chưa có phòng công khai nào — bấm <b>Tạo phòng</b> hoặc <b>Vào nhanh</b> để mở phòng đầu tiên.";
+    return rooms;
+  }
+  box.innerHTML = rooms.map((r) =>
+    `<button class="room-btn" data-room="${esc(r.code)}">
+      <span>🏟️</span><span class="grow"><b>${esc(r.code)}</b> · ${esc(r.modeLabel)}<br>
+      <span class="mg-muted">chủ phòng ${esc(r.host || "?")} · ${r.phase === "waiting" ? "chờ người" : "đang đấu"}${r.wave ? ` · sóng ${r.wave}` : ""}</span></span>
+      <span>${r.players}/${r.maxPlayers} 👥</span></button>`).join("");
+  for (const b of box.querySelectorAll("[data-room]")) {
+    b.onclick = () => void arenaJoin(b.dataset.room, $("arena-password").value);
+  }
+  return rooms;
+}
+
+async function arenaChatSend(text) {
+  const value = String(text ?? $("arena-chat-input").value).trim();
+  if (!value) return false;
+  if (!arena) { toast("Vào phòng đấu trường trước rồi chat trận."); return false; }
+  const res = await online.social("arenaChat", { text: value });
+  if (res?.ok) $("arena-chat-input").value = "";
+  else toast(`Không gửi được chat (${res?.reason ?? "offline"}).`);
+  return Boolean(res?.ok);
+}
+async function arenaEmote(emoteName) {
+  if (!arena) {
+    const emojis = { wave: "👋", taunt: "😏", laugh: "😂", heart: "❤️", fire: "🔥", clap: "👏" };
+    floater(me, emojis[emoteName] ?? "😄", "note");
+    setAnim(me.parts, "Happy", time, 0.8);
+    return true;
+  }
+  const res = await online.social("arenaEmote", { emote: emoteName });
+  return Boolean(res?.ok);
+}
+function appendArenaChat(name, text) {
+  const log = $("arena-chat-log");
+  if (log.textContent.includes("Chat trận hiện")) log.innerHTML = "";
+  const row = document.createElement("div");
+  row.innerHTML = `<b>${esc(name)}:</b> ${esc(text)}`;
+  log.appendChild(row);
+  while (log.children.length > 40) log.firstChild.remove();
+  log.scrollTop = log.scrollHeight;
+}
+
+function wireArenaPanel() {
+  $("btn-arena-quick").onclick = () => void arenaQuick();
+  $("btn-arena-create").onclick = () => void arenaCreate();
+  $("btn-arena-private").onclick = () => {
+    const pw = $("arena-password").value.trim();
+    if (!pw) { toast("Nhập mật khẩu trước khi tạo phòng riêng."); return; }
+    void arenaCreate({ private: true, password: pw });
+  };
+  $("btn-arena-join").onclick = () => {
+    const code = $("arena-code").value.trim().toUpperCase();
+    if (code.length !== 6) { toast("Mã phòng gồm 6 ký tự."); return; }
+    void arenaJoin(code, $("arena-password").value);
+  };
+  $("btn-arena-leave").onclick = () => void arenaLeave();
+  $("btn-arena-invite").onclick = async () => {
+    if (!arena) { toast("Vào phòng trước rồi copy link mời."); return; }
+    const ws = new URLSearchParams(location.search).get("ws");
+    const link = `${location.origin}${location.pathname}?room=${arena.room}` +
+      (ws ? `&ws=${encodeURIComponent(ws)}` : "");
+    try {
+      await navigator.clipboard.writeText(link);
+      toast(`🔗 Đã copy link mời: ${link}`, 7000);
+    } catch {
+      toast(`🔗 Link mời: ${link}`, 9000);
+    }
+  };
+  $("btn-night").onclick = () => {
+    nightMode = !nightMode;
+    if (arenaLights) {
+      arenaLights.skyMat.skyTint = nightMode
+        ? new Color(0.1, 0.14, 0.36, 1) : new Color(0.45, 0.68, 0.96, 1);
+      arenaLights.sun.intensity = nightMode ? 0.45 : 1;
+      arenaLights.sun.color = nightMode
+        ? new Color(0.65, 0.7, 1.05, 1) : new Color(1.25, 1.18, 1.05, 1);
+    }
+    $("btn-night").textContent = nightMode ? "☀️ Trời sáng" : "🌙 Đèn chợ đêm";
+    toast(nightMode ? "🌙 Đèn chợ đêm bật — sân chợ lung linh!" : "☀️ Trời sáng lại rồi.");
+  };
+  $("btn-sound").onclick = () => {
+    soundOn = !soundOn;
+    $("btn-sound").textContent = soundOn ? "🔊 Âm thanh: BẬT" : "🔇 Âm thanh: TẮT";
+    if (soundOn) playSound("pickup");
+  };
+  $("btn-arena-chat").onclick = () => void arenaChatSend();
+  $("arena-chat-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") void arenaChatSend();
+  });
+  for (const b of document.querySelectorAll("[data-emote]")) {
+    b.onclick = () => void arenaEmote(b.dataset.emote);
+  }
+  $("btn-pve-offline").onclick = () => startOfflinePve(Number($("arena-wave").value ?? 1));
+  $("combo-list").innerHTML = COMBO_LIST.map((c) => {
+    const locked = (store.s.level ?? 1) < c.level;
+    return `<div>${locked ? "🔒" : "✅"} <b>${c.name}</b> (Lv${c.level}): ` +
+      c.seq.map((m) => MOVE_LABEL[m] ?? m).join(" → ") +
+      (c.note ? `<br><span>${c.note}</span>` : "") + `</div>`;
+  }).join("");
+  $("btn-combo-training").onclick = () => startComboTraining();
+  window.setInterval(() => {
+    if (online.connected && !$("panel").classList.contains("hidden")) void refreshRoomList();
+    if (online.connected) online.sendPing();
+  }, 4000);
+  if (online.connected) online.sendPing();
+}
+
+// ---- PvE một mình offline (sóng NPC + boss local) ----
+function startOfflinePve(startWave = 1) {
+  if (mode === "pvp" || mode === "pvp-wait") { toast("Đang đấu PvP — rời trận trước."); return false; }
+  if (arena) { toast("Đang trong phòng online — rời phòng trước khi đánh PvE local."); return false; }
+  stopOfflinePve(false);
+  if (foe?.kind === "npc") {
+    foe.actor.parts.root.destroy();
+    foe.actor.label?.remove();
+    foe = null;
+  }
+  resetFighter(me, store.healthMax);
+  me.dead = false;
+  offlinePve = {
+    wave: 0, npcs: [], state: "between", betweenAt: time + 0.5,
+    startWave: clamp(startWave, 1, 10), ko: 0, score: 0, speedUntil: 0, weaponUntil: 0,
+    shield: 0,
+    barrels: BARREL_SPOTS.map(([x, z], i) => ({ id: `barrel-${i}`, x, z, hp: 30, active: true, respawnAt: 0 })),
+    items: ITEM_SPOTS.map(([kind, x, z], i) => ({ id: `item-${i}`, kind, x, z, active: true, respawnAt: 0 })),
+  };
+  mode = "pve-offline";
+  result = null;
+  hideResult();
+  $("panel").classList.add("hidden");
+  $("arena-board").classList.remove("hidden");
+  $("minimap").classList.remove("hidden");
+  rebuildColliders();
+  toast("👑 PvE một mình: đánh sóng NPC hàng xóm/anh chị, sóng 3 có BOSS Ông Trùm Chợ Cá!", 6000);
+  return true;
+}
+function stopOfflinePve(announce = true) {
+  if (!offlinePve) return false;
+  offlinePve = null;
+  for (const actor of npcActors.values()) {
+    actor.parts.root.destroy();
+    actor.label?.remove();
+  }
+  npcActors.clear();
+  if (mode === "pve-offline") mode = "idle";
+  $("arena-board").classList.add("hidden");
+  $("minimap").classList.add("hidden");
+  $("killfeed").innerHTML = "";
+  for (const mesh of itemMeshes.values()) mesh.isActive = true;
+  for (const mesh of barrelMeshes.values()) mesh.isActive = true;
+  rebuildColliders();
+  if (announce) toast("🏳️ Rời PvE một mình.");
+  return true;
+}
+function spawnOfflineWave(wave) {
+  const scene = engine.sceneManager.activeScene;
+  offlinePve.wave = wave;
+  offlinePve.state = "fighting";
+  offlinePve.npcs = [];
+  const bossWave = wave % 3 === 0;
+  const names = ["Tý Chuột", "Béo Xẹo", "Chị Đại Loan", "Hải Lúa", "Sáu Dép", "Năm Quần Áo"];
+  const mk = (name, x, z, hp, dmg, def, boss) => {
+    const id = `local-npc-${wave}-${offlinePve.npcs.length}`;
+    const parts = buildChibi(engine, scene.createRootEntity("OfflineNpcRoot"),
+      { gender: "nam", face: 1, hairStyle: 2, hairColor: [0.1, 0.1, 0.1],
+        skin: [0.95, 0.75, 0.58], shirt: boss ? [0.2, 0.2, 0.28] : [0.85, 0.35, 0.25],
+        pants: [0.25, 0.25, 0.3] }, boss ? 1.5 : 1.08);
+    const actor = mkActor(parts, { x, z }, name);
+    actor.label = makeLabel(arenaLabelHtml(name, hp, hp, -1));
+    actor.parts.root.transform.setPosition(x, 0, z);
+    npcActors.set(id, actor);
+    const npc = { id, name, x, z, hp, maxHp: hp, dmg, def, boss, dead: false,
+      lastAtk: 0, slamAt: time + 5, actor };
+    actor.npcRef = npc;
+    offlinePve.npcs.push(npc);
+  };
+  if (bossWave) {
+    mk("👑 Ông Trùm Chợ Cá", 14, 1.2, 260 + wave * 20, 16 + wave, 8 + wave, true);
+    toast(`👑 Sóng ${wave}: BOSS Ông Trùm Chợ Cá xuất hiện!`, 5500);
+  }
+  const count = bossWave ? 2 : Math.min(8, 2 + wave);
+  for (let i = 0; i < count; i++) {
+    const spot = [[-18, 1], [-8, 4.4], [8, -2.2], [18, 4.4], [-14, -2], [14, 1], [0, 4.8], [22, 1]][i % 8];
+    mk(names[(wave + i) % names.length], spot[0], spot[1],
+      35 + wave * 12, 6 + wave * 1.5, 2 + wave, false);
+  }
+  if (!bossWave) toast(`🌊 Sóng ${wave}: ${count} anh chị chợ kéo tới!`);
+}
+async function offlineWaveCleared() {
+  const wave = offlinePve.wave;
+  const pool = wave % 3 === 0 ? 60000 + wave * 5000 : 15000 * wave;
+  offlinePve.state = "between";
+  offlinePve.betweenAt = time + 5;
+  await transact("earn", `Qua sóng PvE ${wave} một mình`, pool);
+  store.s.reputation += 1;
+  store.addXp(8);
+  store.save();
+  toast(`🎉 Qua sóng ${wave}! Thưởng ${fmt(pool)} (một mình nhận trọn). Sóng ${wave + 1} sau 5 giây…`, 6000);
+  floater(me, `💰 +${fmt(pool)}`);
+}
+function offlineAttack(move) {
+  const def = MOVES[move];
+  const weaponMul = time < offlinePve.weaponUntil ? 1.5 : 1;
+  const maxTargets = { punch: 2, kick: 3, special: 5 }[move];
+  const targets = offlinePve.npcs
+    .filter((n) => !n.dead && Math.hypot(me.pos.x - n.x, me.pos.z - n.z) <= def.range + 0.3)
+    .sort((a, b) => Math.hypot(me.pos.x - a.x, me.pos.z - a.z) -
+      Math.hypot(me.pos.x - b.x, me.pos.z - b.z))
+    .slice(0, maxTargets);
+  let hitAny = false;
+  for (const n of targets) {
+    const cr = comboTracker.register(move, {
+      hpFrac: n.maxHp ? n.hp / n.maxHp : 1, boss: Boolean(n.boss),
+      launched: time < (n.launchedUntil ?? 0), now: time * 1000 });
+    if (cr.launch) n.launchedUntil = time + 0.9;
+    const dmg = localDamage(
+      { damage: myStats().damage * weaponMul }, { defense: n.def }, move) * cr.dmgMul;
+    renderComboHud(comboTracker.hits, comboTracker.score, comboTracker.rage, comboTracker.moves);
+    n.hp -= dmg;
+    hitAny = true;
+    n.actor.flashUntil = time + 0.22;
+    floater(n.actor, n.hp <= 0 ? `⭐💥 KO! −${Math.ceil(dmg)}` : `⭐ −${Math.ceil(dmg)}`);
+    playSound(move);
+    if (n.hp <= 0 && !n.dead) {
+      n.dead = true;
+      offlinePve.ko++;
+      offlinePve.score += 150;
+      n.actor.dead = true;
+      setAnim(n.actor.parts, "Defeat", time);
+      playSound("ko");
+      window.setTimeout(() => {
+        n.actor.parts.root.isActive = false;
+        if (n.actor.label) n.actor.label.style.display = "none";
+      }, 900);
+    } else {
+      n.actor.label.innerHTML = arenaLabelHtml(n.name, Math.max(0, n.hp), n.maxHp, -1);
+    }
+  }
+  // Thùng nổ offline.
+  for (const b of offlinePve.barrels) {
+    if (!b.active || Math.hypot(me.pos.x - b.x, me.pos.z - b.z) > def.range) continue;
+    b.hp -= localDamage(myStats(), { defense: 0 }, move);
+    hitAny = true;
+    if (b.hp <= 0) {
+      b.active = false;
+      b.respawnAt = time + 30;
+      barrelMeshes.get(b.id).isActive = false;
+      playSound("explosion");
+      floater(me, "🧨 BÙM! ⭐", "hurt");
+      for (const n of offlinePve.npcs) {
+        if (!n.dead && Math.hypot(b.x - n.x, b.z - n.z) <= 2.2) {
+          n.hp -= 18;
+          if (n.hp <= 0) {
+            n.dead = true;
+            offlinePve.ko++;
+            n.actor.dead = true;
+            setAnim(n.actor.parts, "Defeat", time);
+          }
+        }
+      }
+      rebuildColliders();
+    }
+    break;
+  }
+  if (hitAny) me.combo++;
+  else { me.combo = 0; floater(me, "💨 hụt!", "note"); }
+  if (offlinePve.state === "fighting" && offlinePve.npcs.length &&
+      offlinePve.npcs.every((n) => n.dead)) {
+    void offlineWaveCleared();
+  }
+  renderHud();
+  return true;
+}
+function updateOfflinePve(dt) {
+  if (!offlinePve) return;
+  if (offlinePve.state === "between" && time >= offlinePve.betweenAt) {
+    spawnOfflineWave(offlinePve.wave === 0 ? offlinePve.startWave : offlinePve.wave + 1);
+  }
+  for (const n of offlinePve.npcs) {
+    if (n.dead) { updateAnim(n.actor.parts, dt, time, 0); continue; }
+    const d = Math.hypot(me.pos.x - n.x, me.pos.z - n.z);
+    const speed = n.boss ? 1.7 : 2.2;
+    n.actor.speed = 0;
+    if (!me.dead && d > 1.25) {
+      n.x += ((me.pos.x - n.x) / d) * speed * dt;
+      n.z += ((me.pos.z - n.z) / d) * speed * dt;
+      n.actor.speed = speed;
+    }
+    n.actor.pos = { x: n.x, z: n.z };
+    n.actor.parts.root.transform.setPosition(n.x, 0, n.z);
+    faceToward(n.actor, me.pos.x, me.pos.z, dt);
+    updateAnim(n.actor.parts, dt, time, n.actor.speed);
+    if (!me.dead && n.boss && time >= n.slamAt && d <= 3.4) {
+      n.slamAt = time + 7;
+      toast("👑 Ông Trùm đập bàn diện rộng — né ra!");
+      if (d <= 3.2 && time >= me.dodgeUntil) {
+        let dmg = localDamage({ damage: n.dmg }, myStats(), "kick");
+        if (time < me.guardUntil) dmg = Math.max(1, Math.round(dmg * 0.3 * 10) / 10);
+        me.hp -= dmg;
+        floater(me, `👑 −${Math.ceil(dmg)}`, "hurt");
+        playSound("hurt");
+      }
+    } else if (!me.dead && d <= 1.7 && time - n.lastAtk >= 1.1) {
+      n.lastAtk = time;
+      setAnim(n.actor.parts, "Fighting", time, 0.45);
+      if (time < me.dodgeUntil) {
+        floater(me, "💨 né đẹp!", "note");
+      } else {
+        let dmg = localDamage({ damage: n.dmg }, myStats(), "punch");
+        if (time < me.guardUntil) dmg = Math.max(1, Math.round(dmg * 0.3 * 10) / 10);
+        if (offlinePve.shield > 0) {
+          const absorbed = Math.min(offlinePve.shield, dmg);
+          offlinePve.shield -= absorbed;
+          dmg -= absorbed;
+        }
+        me.hp -= dmg;
+        me.combo = 0;
+        floater(me, `⭐ −${Math.ceil(dmg)}`, "hurt");
+        playSound("hurt");
+      }
+    }
+    if (me.hp <= 0 && !me.dead) {
+      me.hp = 0;
+      me.dead = true;
+      setAnim(me.parts, "Defeat", time);
+      store.addXp(4);
+      store.save();
+      showResult(false, "😵 Gục ở sóng " + offlinePve.wave,
+        `Cả đội một mình đã gục trước ${esc(n.name)}. KO được ${offlinePve.ko} đối thủ, ` +
+        `điểm ${offlinePve.score}. +4 XP — hồi sức đánh lại nhé!`);
+      mode = "finished";
+    }
+  }
+  // Vật phẩm offline: đi qua là nhặt.
+  for (const it of offlinePve.items) {
+    const mesh = itemMeshes.get(it.id);
+    if (mesh) mesh.isActive = it.active;
+    if (!it.active && time >= it.respawnAt) it.active = true;
+    if (it.active && !me.dead && Math.hypot(me.pos.x - it.x, me.pos.z - it.z) < 1.1) {
+      it.active = false;
+      it.respawnAt = time + 20;
+      if (it.kind === "heal") me.hp = Math.min(me.maxHp, me.hp + me.maxHp * 0.4);
+      if (it.kind === "speed") offlinePve.speedUntil = time + 8;
+      if (it.kind === "shield") offlinePve.shield = 30;
+      if (it.kind === "weapon") offlinePve.weaponUntil = time + 15;
+      floater(me, `${ITEM_META[it.kind].emoji} ${ITEM_META[it.kind].label}`, "note");
+      playSound("pickup");
+    }
+  }
+  for (const b of offlinePve.barrels) {
+    if (!b.active && time >= b.respawnAt) {
+      b.active = true;
+      b.hp = 30;
+      barrelMeshes.get(b.id).isActive = true;
+      rebuildColliders();
+    }
+  }
+  // Bảng điểm + minimap offline dùng chung renderer với state giả lập.
+  if (time - boardAt > 0.25) {
+    boardAt = time;
+    renderArenaBoard({
+      room: "LOCAL", mode: "pve", modeLabel: "PvE một mình (offline)",
+      phase: me.dead ? "finished" : "fighting", maxPlayers: 1, targetKO: 0,
+      wave: offlinePve.wave, waveState: offlinePve.state,
+      players: [{ id: online.myId || "me", name: store.s.name, x: me.pos.x, z: me.pos.z,
+        hp: me.hp, maxHp: me.maxHp, team: 0, ko: offlinePve.ko, deaths: me.dead ? 1 : 0,
+        score: offlinePve.score, streak: 0, dead: me.dead }],
+      npcs: offlinePve.npcs.map((n) => ({ id: n.id, name: n.name, x: n.x, z: n.z,
+        hp: Math.max(0, n.hp), maxHp: n.maxHp, boss: n.boss, dead: n.dead })),
+      items: offlinePve.items, barrels: offlinePve.barrels,
+      feed: [`🌊 Sóng ${offlinePve.wave} · KO ${offlinePve.ko} · điểm ${offlinePve.score}`],
+      teamScores: [0, 0], mvpId: online.myId || "me", zone: { x: 0, z: 1, r: 30 },
+    });
+    const focus = offlinePve.npcs.find((n) => n.boss && !n.dead) ??
+      offlinePve.npcs.find((n) => !n.dead);
+    renderHud();
+    if (focus) {
+      $("foe-name").textContent = focus.boss ? `👑 ${focus.name}` : `⚔️ ${focus.name}`;
+      $("foe-hp").style.width = `${clamp((focus.hp / focus.maxHp) * 100, 0, 100)}%`;
+      $("foe-hp-text").textContent = `HP ${Math.ceil(Math.max(0, focus.hp))}/${focus.maxHp}`;
+    }
+  }
+}
+
+function updateArenaActors(dt) {
+  for (const actor of arenaActors.values()) {
+    if (!actor.target) continue;
+    const before = { ...actor.pos };
+    const k = Math.min(1, dt * 10);
+    actor.pos.x += (actor.target.x - actor.pos.x) * k;
+    actor.pos.z += (actor.target.z - actor.pos.z) * k;
+    actor.speed = dt > 0 ? Math.hypot(actor.pos.x - before.x, actor.pos.z - before.z) / dt : 0;
+    actor.parts.root.transform.setPosition(actor.pos.x, 0, actor.pos.z);
+    if (typeof actor.targetYaw === "number") {
+      let d = actor.targetYaw - actor.yaw;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      actor.yaw += d * Math.min(1, dt * 10);
+      actor.parts.root.transform.setRotation(0, (actor.yaw * 180) / Math.PI, 0);
+    }
+    updateAnim(actor.parts, dt, time, actor.dead ? 0 : actor.speed);
+    updateGlbAnim(actor, actor.speed);
+    const flash = time < actor.flashUntil ? 1.13 : 1;
+    actor.parts.body.transform.setScale(flash, flash, flash);
+  }
+  if (!offlinePve) {
+    for (const actor of npcActors.values()) {
+      if (!actor.target) continue;
+      const before = { ...actor.pos };
+      const k = Math.min(1, dt * 10);
+      actor.pos.x += (actor.target.x - actor.pos.x) * k;
+      actor.pos.z += (actor.target.z - actor.pos.z) * k;
+      actor.speed = dt > 0 ? Math.hypot(actor.pos.x - before.x, actor.pos.z - before.z) / dt : 0;
+      actor.parts.root.transform.setPosition(actor.pos.x, 0, actor.pos.z);
+      if (typeof actor.targetYaw === "number") {
+        actor.yaw = actor.targetYaw;
+        actor.parts.root.transform.setRotation(0, (actor.yaw * 180) / Math.PI, 0);
+      }
+      updateAnim(actor.parts, dt, time, actor.dead ? 0 : actor.speed);
+    }
+  }
+  for (const spec of spectators) {
+    updateAnim(spec.parts, dt, time, 0);
+    if (Math.floor(time * 2 + spec.pos.x) % 7 === 0) {
+      setAnim(spec.parts, "Happy", time, 0.7);
+    }
+  }
+  // Vật phẩm bob + tự nhặt khi đi qua (server validate arenaPickup).
+  let i = 0;
+  for (const mesh of itemMeshes.values()) {
+    if (mesh.isActive) {
+      mesh.transform.setPosition(mesh.transform.position.x,
+        Math.sin(time * 3 + i) * 0.08, mesh.transform.position.z);
+      mesh.transform.setRotation(0, (time * 60 + i * 40) % 360, 0);
+    }
+    i++;
+  }
+  if (arena && me && !me.dead && time - pickupAt > 0.6) {
+    const near = (arena.items ?? []).find((it) => it.active &&
+      Math.hypot(me.pos.x - it.x, me.pos.z - it.z) < 1.1);
+    if (near) {
+      pickupAt = time;
+      void online.social("arenaPickup", { id: near.id }).then((res) => {
+        if (res?.state) applyArenaState(res.state);
+      });
+    }
+  }
+  updateGlbAnim(me, me?.speed ?? 0);
+}
+
+
+// ---------------- Danh sách đối thủ ----------------
+function renderNpcList() {
+  $("npc-list").innerHTML = NEIGHBORS.map((n) => {
+    const st = npcStats(n);
+    return `<button class="opp-btn" data-npc="${n.id}">
+      <span>🏘️</span><span class="grow">${esc(n.name)}<br>
+      <span class="mg-muted">Lv${n.level} · HP ${st.health} · thưởng ${fmt(20000 + n.level * 5000)}</span></span>
+      <span>🥊</span></button>`;
+  }).join("");
+  for (const b of document.querySelectorAll("[data-npc]")) {
+    b.onclick = () => {
+      if (mode === "pvp" || mode === "pvp-wait") { toast("Đang đấu PvP — rời trận trước đã."); return; }
+      buildNpcFoe(b.dataset.npc, true);
+      $("panel").classList.add("hidden");
+    };
+  }
+}
+
+function battlePlayers() {
+  return [...online.players.values()].filter((p) => p.area === "battle");
+}
+
+function renderOnlineList() {
+  const box = $("online-list");
+  if (!online.connected) {
+    box.textContent = "Offline — PvP cần online. Đấu NPC luyện tập ở dưới vẫn được; nối server để thách người chơi khác.";
+    return;
+  }
+  const list = battlePlayers();
+  if (list.length === 0) {
+    box.innerHTML = "Chưa có người chơi khác ở khu đánh nhau.<br>" +
+      "<span class='mg-muted'>Mở thêm tab/trang pvp-battle.html hoặc battle.html (cùng máy cũng được) để thách nhau.</span>";
+    return;
+  }
+  box.innerHTML = list.map((p) => {
+    const waiting = pendingChallengeTo === p.id;
+    return `<button class="opp-btn" data-challenge="${esc(p.id)}" ${waiting ? "disabled" : ""}>
+      <span>🌐</span><span class="grow">${esc(p.name)}<br>
+      <span class="mg-muted">${waiting ? "Đang chờ chấp nhận…" : "Bấm để thách đấu"}</span></span>
+      <span>🥊</span></button>`;
+  }).join("");
+  for (const b of document.querySelectorAll("[data-challenge]")) {
+    b.onclick = () => void challenge(b.dataset.challenge);
+  }
+}
+
+// ---------------- Di chuyển + AI + vòng lặp ----------------
+function inputVector() {
+  let x = 0, z = 0;
+  if (keys.has("a") || keys.has("arrowleft")) x -= 1;
+  if (keys.has("d") || keys.has("arrowright")) x += 1;
+  if (keys.has("w") || keys.has("arrowup")) z -= 1;
+  if (keys.has("s") || keys.has("arrowdown")) z += 1;
+  if (joy.active) { x += joy.x; z += joy.y; }
+  const len = Math.hypot(x, z);
+  if (len > 1) { x /= len; z /= len; }
+  return { x, z };
+}
+
+function actorMove(a, dx, dz, dynamic = []) {
+  a.pos = moveWithCollision(a.pos, dx, dz, ACTOR_RADIUS, colliders, dynamic);
+  a.parts.root.transform.setPosition(a.pos.x, 0, a.pos.z);
+}
+
+function faceToward(a, tx, tz, dt, rate = 14) {
+  const target = Math.atan2(tx - a.pos.x, tz - a.pos.z);
+  let d = target - a.yaw;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  a.yaw += d * Math.min(1, dt * rate);
+  a.parts.root.transform.setRotation(0, (a.yaw * 180) / Math.PI, 0);
+}
+
+function npcAttack(move) {
+  const a = foe.actor;
+  const def = MOVES[move];
+  a.cdAt[move] = time;
+  a.stamina -= def.stamina;
+  if (dist2d(a.pos, me.pos) > def.range) {
+    applyHitVisual(a, me, move, 0, "miss");
+    return;
+  }
+  if (time < me.dodgeUntil) {
+    applyHitVisual(a, me, move, 0, "dodged");
+    return;
+  }
+  let dmg = localDamage(foe.stats, myStats(), move);
+  let note = "";
+  if (time < me.guardUntil) { dmg = Math.max(1, Math.round(dmg * 0.3 * 10) / 10); note = "blocked"; }
+  me.hp -= dmg;
+  me.combo = 0;
+  applyHitVisual(a, me, move, dmg, note);
+  if (me.hp <= 0) { me.hp = 0; void finishNpc(false); }
+  renderHud();
+}
+
+function updateNpc(dt) {
+  if (comboTraining && foe) {
+    foe.actor.pos.x = me.pos.x + 1.3;
+    foe.actor.pos.z = me.pos.z;
+    foe.actor.parts.root.transform.setPosition(foe.actor.pos.x, 0, foe.actor.pos.z);
+    return;
+  }
+  const a = foe.actor;
+  if (mode !== "npc" || a.dead || me.dead) { a.speed = 0; return; }
+  const ai = foe.ai;
+  const d = dist2d(a.pos, me.pos);
+  if (time >= ai.thinkAt) {
+    ai.thinkAt = time + 0.32 + Math.random() * 0.25;
+    const dx = (me.pos.x - a.pos.x) / (d || 1);
+    const dz = (me.pos.z - a.pos.z) / (d || 1);
+    // Phản ứng đỡ/né khi người chơi vừa ra đòn gần.
+    const playerJustAttacked = ["punch", "kick", "special"].some(
+      (m) => time - (me.cdAt[m] ?? -9) < 0.3);
+    if (playerJustAttacked && d < 2.4 && Math.random() < 0.45) {
+      const g = Math.random() < 0.55 ? "guard" : "dodge";
+      if (time >= (a.cdAt[g] ?? -9) + GUARDS[g].cd && a.stamina >= GUARDS[g].stamina) {
+        a.cdAt[g] = time;
+        a.stamina -= GUARDS[g].stamina;
+        if (g === "guard") { a.guardUntil = time + GUARDS.guard.window; floater(a, "🛡️ đỡ!", "note"); }
+        else {
+          a.dodgeUntil = time + GUARDS.dodge.window;
+          a.knock.x -= dx * 4.2; a.knock.z -= dz * 4.2;
+          floater(a, "💨 né!", "note");
+        }
+      }
+    }
+    if (d > 1.45) {
+      ai.move = { x: dx, z: dz };
+    } else if (d < 0.85 && Math.random() < 0.6) {
+      ai.move = { x: -dx, z: -dz };
+    } else {
+      ai.strafe = Math.random() < 0.5 ? -1 : 1;
+      ai.move = { x: -dz * ai.strafe * 0.7, z: dx * ai.strafe * 0.7 };
+      // Ra đòn khi trong tầm
+      const options = ["punch", "punch", "kick", "special"].filter((m) =>
+        d <= MOVES[m].range && time >= (a.cdAt[m] ?? -9) + MOVES[m].cd &&
+        a.stamina >= MOVES[m].stamina);
+      if (options.length && Math.random() < 0.82) {
+        npcAttack(options[Math.floor(Math.random() * options.length)]);
+      }
+    }
+  }
+  const speed = 2.7;
+  const len = Math.hypot(ai.move.x, ai.move.z);
+  a.speed = len > 0.1 ? speed * Math.min(1, len) : 0;
+  if (len > 0.1) {
+    actorMove(a, (ai.move.x / len) * a.speed * dt, (ai.move.z / len) * a.speed * dt,
+      [{ kind: "circle", x: me.pos.x, z: me.pos.z, r: 0.3, label: "player" }]);
+  }
+  faceToward(a, me.pos.x, me.pos.z, dt);
+}
+
+function syncRemotes(dt) {
+  const seen = new Set();
+  for (const p of battlePlayers()) {
+    if (arena && !arenaActors.has(p.id) &&
+        !(arena.players ?? []).some((pl) => pl.id === p.id)) continue;
+    seen.add(p.id);
+    let r = remotes.get(p.id);
+    if (!r) {
+      const scene = engine.sceneManager.activeScene;
+      const parts = buildChibi(engine, scene.createRootEntity("RemoteRoot"),
+        remoteAppearance(p.id, p.char));
+      r = mkActor(parts, { x: p.x, z: p.z }, p.name);
+      r.target = { x: p.x, z: p.z };
+      r.label = makeLabel(titleLabelHtml(p.name, p.level ?? 1, p.titleId));
+      r.parts.root.transform.setPosition(p.x, 0, p.z);
+      remotes.set(p.id, r);
+    }
+    r.name = p.name;
+    if (!arenaActors.has(p.id)) r.label.innerHTML = titleLabelHtml(p.name, p.level ?? 1, p.titleId);
+    const rAuraKey = `${p.titleId ?? ""}|${store.s.auraOthers ?? 2}`;
+    if (r.auraKey !== rAuraKey && !arenaActors.has(p.id)) {
+      r.auraKey = rAuraKey;
+      r.aura?.destroy(); r.aura = null;
+      if ((store.s.auraOthers ?? 2) > 0) {
+        const rt = titleById(p.titleId) ?? titleForLevel(p.level ?? 1);
+        r.aura = buildAura(engine, r.parts.root, titleTier(rt.level), 1);
+      }
+    }
+    r.target = { x: p.x, z: p.z };
+    const before = { ...r.pos };
+    const k = Math.min(1, dt * 10);
+    r.pos.x += (r.target.x - r.pos.x) * k;
+    r.pos.z += (r.target.z - r.pos.z) * k;
+    r.speed = dt > 0 ? Math.hypot(r.pos.x - before.x, r.pos.z - before.z) / dt : 0;
+    r.parts.root.transform.setPosition(r.pos.x, 0, r.pos.z);
+    if (foe?.kind === "pvp" && foe.id === p.id) faceToward(r, me.pos.x, me.pos.z, dt);
+    else if (r.speed > 0.3) faceToward(r, r.target.x, r.target.z, dt);
+    updateAnim(r.parts, dt, time, r.dead ? 0 : r.speed);
+  }
+  for (const [id, r] of [...remotes.entries()]) {
+    if (!seen.has(id)) {
+      r.parts.root.destroy();
+      r.label?.remove();
+      remotes.delete(id);
+    }
+  }
+}
+
+function update(rawDt) {
+  const dt = Math.min(rawDt, 0.1) * (performance.now() < slowMoUntil ? 0.35 : 1);
+  time += dt;
+  if (world) updateEnvironment(world, dt, time, false);
+  if (!me) return;
+
+  // Thể lực hồi dần (PvP: server chốt lại ở mỗi streetState).
+  me.stamina = clamp(me.stamina + 14 * dt, 0, 100);
+  if (foe?.kind === "npc") foe.actor.stamina = clamp(foe.actor.stamina + 14 * dt, 0, 100);
+  if (me.combo > 0 && time - me.comboAt > 2.5) me.combo = 0;
+
+  // Di chuyển người chơi
+  const input = inputVector();
+  const manual = Math.hypot(input.x, input.z) > 0.12;
+  if (manual) moveTarget = null;
+  let moveVec = input;
+  let speedBase = 3.4;
+  if (arena?.you?.buffs?.speed) speedBase *= 1.4;
+  if (offlinePve && time < offlinePve.speedUntil) speedBase *= 1.4;
+  if (!manual && moveTarget && !me.dead) {
+    const d = dist2d(me.pos, moveTarget);
+    if (d < 0.18) { moveTarget = null; moveVec = { x: 0, z: 0 }; }
+    else {
+      const steer = steerTarget(me.pos, moveTarget, ACTOR_RADIUS, colliders);
+      const dx = steer.x - me.pos.x;
+      const dz = steer.z - me.pos.z;
+      const len = Math.hypot(dx, dz) || 1;
+      moveVec = { x: dx / len, z: dz / len };
+    }
+  }
+  me.speed = me.dead ? 0 : Math.hypot(moveVec.x, moveVec.z) * speedBase;
+  if (me.speed > 0.1) {
+    const dyn = foe ? [{ kind: "circle", x: foe.actor.pos.x, z: foe.actor.pos.z, r: 0.3, label: "foe" }] : [];
+    actorMove(me, moveVec.x * speedBase * dt, moveVec.z * speedBase * dt, dyn);
+    faceToward(me, me.pos.x + moveVec.x, me.pos.z + moveVec.z, dt);
+  } else if (foe && (mode === "npc" || mode === "pvp")) {
+    faceToward(me, foe.actor.pos.x, foe.actor.pos.z, dt, 8);
+  }
+
+  // Knockback trượt dần
+  for (const a of [me, foe?.actor]) {
+    if (!a) continue;
+    if (Math.hypot(a.knock.x, a.knock.z) > 0.05) {
+      actorMove(a, a.knock.x * dt, a.knock.z * dt);
+      const decay = Math.exp(-7 * dt);
+      a.knock.x *= decay; a.knock.z *= decay;
+    }
+    const flash = time < a.flashUntil ? 1.13 : 1;
+    a.parts.body.transform.setScale(flash, flash, flash);
+  }
+
+  if (foe?.kind === "npc") updateNpc(dt);
+  syncRemotes(dt);
+  updateArenaActors(dt);
+  updateOfflinePve(dt);
+  me.aura?.update(time);
+  if (foe?.actor) foe.actor.aura?.update(time);
+  for (const r of remotes.values()) r.aura?.update(time);
+  for (const a of arenaActors.values()) a.aura?.update(time);
+  updateAnim(me.parts, dt, time, me.dead ? 0 : me.speed);
+  if (foe?.kind === "npc") updateAnim(foe.actor.parts, dt, time, foe.actor.dead ? 0 : foe.actor.speed);
+
+  if (destMarker) {
+    destMarker.isActive = Boolean(moveTarget);
+    if (moveTarget) destMarker.transform.setPosition(moveTarget.x, 0, moveTarget.z);
+  }
+
+  // Camera bám người chơi (x + z) như game chính, zoom bằng wheel/pinch.
+  const targetCamX = clamp(me.pos.x * 0.88, -21, 21);
+  camX += (targetCamX - camX) * Math.min(1, dt * 4);
+  const lookZ = clamp(me.pos.z * 0.55, -1, 3.2);
+  const shake = performance.now() < shakeUntil ? (Math.random() - 0.5) * 0.35 : 0;
+  cameraEntity.transform.setPosition(camX + shake, camDist * 0.52 + shake * 0.6, camDist + lookZ);
+  cameraEntity.transform.lookAt(new Vector3(camX, 1.15, lookZ - 0.6));
+
+  if (online.connected) online.sendMove(me.pos.x, me.pos.z, me.yaw, false);
+  projectLabels();
+  renderHud();
+}
+
+// ---------------- Input ----------------
+function groundPointAt(clientX, clientY) {
+  const canvas = $("battle-canvas");
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width === 0) return null;
+  const px = (clientX - rect.left) * (canvas.width / rect.width);
+  const py = (clientY - rect.top) * (canvas.height / rect.height);
+  const ray = camera.screenPointToRay(new Vector2(px, py), new Ray());
+  if (Math.abs(ray.direction.y) < 1e-5) return null;
+  const t = -ray.origin.y / ray.direction.y;
+  if (t < 0) return null;
+  return { x: ray.origin.x + ray.direction.x * t, z: ray.origin.z + ray.direction.z * t };
+}
+
+function moveTo(x, z) {
+  moveTarget = nearestFreePoint({ x, z }, ACTOR_RADIUS, colliders);
+  return moveTarget;
+}
+
+function wireInput() {
+  window.addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase();
+    keys.add(k);
+    if (e.repeat) return;
+    if (k === "j") void attack("punch");
+    else if (k === "k") void attack("kick");
+    else if (k === "u") void attack("special");
+    else if (k === "l") void guard("guard");
+    else if (k === "shift") void guard("dodge");
+  });
+  window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+
+  const canvas = $("battle-canvas");
+  canvas.addEventListener("pointerdown", (e) => {
+    const g = groundPointAt(e.clientX, e.clientY);
+    if (g) moveTo(g.x, g.z);
+  });
+  canvas.addEventListener("wheel", (e) => {
+    camDist = clamp(camDist + Math.sign(e.deltaY) * 1.2, 10, 20);
+  }, { passive: true });
+
+  const joyEl = $("joystick");
+  const knob = $("joy-knob");
+  let joyId = null;
+  const joyMove = (e) => {
+    const r = joyEl.getBoundingClientRect();
+    let dx = e.clientX - (r.left + r.width / 2);
+    let dy = e.clientY - (r.top + r.height / 2);
+    const len = Math.hypot(dx, dy);
+    const max = r.width / 2 - 8;
+    if (len > max) { dx = (dx / len) * max; dy = (dy / len) * max; }
+    knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+    joy.x = dx / max;
+    joy.y = dy / max;
+  };
+  joyEl.addEventListener("pointerdown", (e) => {
+    joyId = e.pointerId;
+    joy.active = true;
+    joyEl.setPointerCapture(e.pointerId);
+    joyMove(e);
+  });
+  joyEl.addEventListener("pointermove", (e) => { if (e.pointerId === joyId) joyMove(e); });
+  const joyEnd = (e) => {
+    if (e.pointerId !== joyId) return;
+    joyId = null;
+    joy.active = false; joy.x = 0; joy.y = 0;
+    knob.style.transform = "translate(-50%,-50%)";
+  };
+  joyEl.addEventListener("pointerup", joyEnd);
+  joyEl.addEventListener("pointercancel", joyEnd);
+
+  const bind = (id, fn) => $(id).addEventListener("pointerdown", (e) => { e.preventDefault(); void fn(); });
+  bind("btn-punch", () => attack("punch"));
+  bind("btn-kick", () => attack("kick"));
+  bind("btn-special", () => attack("special"));
+  bind("btn-guard", () => guard("guard"));
+  bind("btn-dodge", () => guard("dodge"));
+  bind("btn-leave", () => leaveFight());
+
+  $("btn-panel").onclick = () => $("panel").classList.toggle("hidden");
+  $("btn-accept").onclick = () => void acceptChallenge();
+  $("btn-decline").onclick = () => {
+    incomingChallenge = null;
+    $("challenge-banner").classList.add("hidden");
+  };
+  $("btn-rematch").onclick = () => {
+    hideResult();
+    if (arena) {
+      void arenaLeave().then(() => {
+        $("panel").classList.remove("hidden");
+        toast("Tạo phòng mới hoặc vào nhanh để đấu tiếp!");
+      });
+    } else if (mode === "finished" && offlinePve) {
+      stopOfflinePve(false);
+      startOfflinePve(1);
+    } else if (foe?.kind === "pvp") {
+      mode = "idle";
+      foe = null;
+      buildNpcFoe(lastNpcId, false);
+      $("panel").classList.remove("hidden");
+      toast("Chọn đối thủ để đánh tiếp!");
+    } else {
+      startNpcFight();
+    }
+  };
+  $("btn-result-home").onclick = () => { location.href = pageHref("home.html"); };
+}
+
+// ---------------- Online ----------------
+function renderStatus(on, note) {
+  const pill = $("status-pill");
+  pill.classList.toggle("online", on);
+  pill.textContent = on
+    ? `🟢 Online · ${battlePlayers().length + 1} người ở khu đánh nhau` +
+      (arena ? ` · 🏟️ phòng ${arena.room}` : "") +
+      (online.pingMs >= 0 ? ` · 📶 ${online.pingMs}ms` : "")
+    : `🟡 ${note} · PvP cần online, đấu NPC luyện tập được`;
+  renderOnlineList();
+}
+
+let autoJoinTries = 0;
+async function tryAutoJoinRoom() {
+  const params = new URLSearchParams(location.search);
+  const roomCode = params.get("room");
+  if (!roomCode || arena || autoJoinTries >= 10) return;
+  if (!me || !online.connected) { window.setTimeout(tryAutoJoinRoom, 800); return; }
+  autoJoinTries++;
+  if (!autoJoinRoomTried) {
+    autoJoinRoomTried = true;
+    toast(`🔗 Link mời phòng ${roomCode.toUpperCase()} — đang vào…`);
+  }
+  const res = await arenaJoin(roomCode, params.get("pw") ?? "");
+  // Mạng chậm/timeout: thử lại (phòng đầy/sai mật khẩu/kết thúc thì dừng).
+  if (!arena && (!res || !res.reason ||
+      ["already_in_room"].includes(res.reason))) {
+    window.setTimeout(tryAutoJoinRoom, 3000);
+  }
+}
+connectOnline("battle", {
+  onStatus: (on, note) => renderStatus(on, note),
+  onWelcome: () => {
+    if (me && online.connected) online.sendMove(me.pos.x, me.pos.z, me.yaw, false);
+    renderStatus(true, "");
+    renderHud();
+    online.sendPing();
+    void refreshRoomList();
+    void tryAutoJoinRoom();
+  },
+  onSocial: onSocialEvent,
+});
+setInterval(() => { renderOnlineList(); if (online.connected) renderStatus(true, ""); }, 2500);
+
+function startComboTraining() {
+  if (arena) { toast("Đang trong phòng đấu trường — rời phòng trước khi tập."); return false; }
+  stopOfflinePve(false);
+  comboTraining = true;
+  comboTracker = new ComboTracker();
+  buildNpcFoe(lastNpcId, true);
+  if (foe) {
+    foe.actor.hp = foe.actor.maxHp = 99999; // bao cát không gục
+    foe.actor.pos.x = me.pos.x + 1.4; foe.actor.pos.z = me.pos.z;
+    foe.name = "🎯 Bao cát tập combo";
+  }
+  mode = "npc";
+  $("panel").classList.add("hidden");
+  toast("🥋 Phòng tập: nối đấm/đá/chiêu khác nhau để leo hạng D→SSS! Lặp đòn giảm điểm.", 6000);
+  renderComboHud(0, 0, 0, {});
+  return true;
+}
+boot().catch((e) => {
+  toast(`Không khởi tạo được WebGL: ${e?.message ?? e}`, 8000);
+});
+
+window.__mapgame = {
+  page: "pvp-battle", store, online, attack, guard, challenge, acceptChallenge,
+  leaveFight, moveTo, arenaCreate, arenaJoin, arenaQuick, arenaLeave,
+  arenaChatSend, arenaEmote, refreshRoomList, startOfflinePve, stopOfflinePve,
+  startComboTraining, comboState: () => ({ hits: comboTracker.hits, score: comboTracker.score,
+    rank: comboRankOf(comboTracker.score), rage: comboTracker.rage, training: comboTraining }),
+  arenaState: () => arena,
+  startNpc: (id) => { buildNpcFoe(id || lastNpcId, true); return true; },
+  opponents: () => battlePlayers().map((p) => ({ id: p.id, name: p.name, x: p.x, z: p.z, area: p.area })),
+  state: () => ({
+    ...profileState(), mode, result,
+    me: me ? { x: me.pos.x, z: me.pos.z, hp: me.hp, maxHp: me.maxHp,
+      stamina: Math.round(me.stamina), combo: me.combo, dead: me.dead } : null,
+    foe: foe ? { kind: foe.kind, id: foe.id, name: foe.name,
+      x: foe.actor.pos.x, z: foe.actor.pos.z, hp: foe.actor.hp,
+      maxHp: foe.actor.maxHp, stamina: Math.round(foe.actor.stamina), dead: foe.actor.dead } : null,
+    dist: me && foe ? Math.round(dist2d(me.pos, foe.actor.pos) * 100) / 100 : null,
+    incomingChallenge, pendingChallengeTo,
+    battlePlayers: battlePlayers().length,
+    pingMs: online.pingMs,
+    glb: { loaded: glbLoaded, failed: glbFailed, attached: Boolean(me?.glbRoot) },
+    arena: arena ? {
+      room: arena.room, mode: arena.mode, phase: arena.phase,
+      players: (arena.players ?? []).map((pl) => ({
+        id: pl.id, name: pl.name, x: pl.x, z: pl.z, hp: pl.hp, maxHp: pl.maxHp,
+        team: pl.team, ko: pl.ko, deaths: pl.deaths, assists: pl.assists,
+        score: pl.score, streak: pl.streak, dead: pl.dead, respawnIn: pl.respawnIn,
+      })),
+      npcs: (arena.npcs ?? []).map((n) => ({
+        id: n.id, name: n.name, x: n.x, z: n.z, hp: n.hp, maxHp: n.maxHp,
+        boss: n.boss, dead: n.dead,
+      })),
+      items: arena.items, barrels: arena.barrels, feed: arena.feed,
+      wave: arena.wave, waveState: arena.waveState, zone: arena.zone,
+      teamScores: arena.teamScores, winnerId: arena.winnerId,
+      winnerTeam: arena.winnerTeam, mvpId: arena.mvpId, you: arena.you,
+    } : null,
+    offlinePve: offlinePve ? {
+      wave: offlinePve.wave, state: offlinePve.state, ko: offlinePve.ko,
+      score: offlinePve.score,
+      npcs: offlinePve.npcs.map((n) => ({ id: n.id, name: n.name, x: n.x, z: n.z,
+        hp: Math.max(0, n.hp), maxHp: n.maxHp, boss: n.boss, dead: n.dead })),
+    } : null,
+  }),
+};
+
+// ================= SÂN PvP 3D (pvp-battle.html) =================
+// Chung save/account/session/server 8084 với battle.html; area online vẫn
+// "battle" để thấy/thách được người ở battle.html + boss-battle.html.
+function pageStats() { return myStats(); }
+function startNpcPractice(id) {
+  if (arena) { toast("Đang trong phòng PvP — rời phòng trước khi luyện tập NPC."); return false; }
+  if (mode === "pvp" || mode === "pvp-wait") { toast("Đang đấu PvP — rời trận trước đã."); return false; }
+  stopOfflinePve(false);
+  buildNpcFoe(id || lastNpcId, true);
+  $("panel").classList.add("hidden");
+  toast("🏘️ Đấu NPC luyện tập — offline vẫn chơi được, không cần server.");
+  return true;
+}
+async function quickPvp(modeValue) {
+  const m = modeValue || $("arena-mode").value || "duel";
+  if (!online.connected) {
+    toast("🌐 PvP cần online (server Go) — hiện đang offline. Đấu NPC luyện tập vẫn được.", 6500);
+    return null;
+  }
+  return arenaQuick(m);
+}
+async function createPvpRoom(modeValue) {
+  const m = modeValue || $("arena-mode").value || "duel";
+  if (!online.connected) {
+    toast("🌐 PvP cần online (server Go) — hiện đang offline. Đấu NPC luyện tập vẫn được.", 6500);
+    return null;
+  }
+  return arenaCreate({ mode: m });
+}
+(function initPvpPage() {
+  for (const [id, page] of [["link-pvp-pro", "pvp.html"], ["link-battle", "battle.html"],
+      ["link-boss-battle", "boss-battle.html"], ["link-home", "home.html"]]) {
+    const a = $(id);
+    if (a) a.href = pageHref(page);
+  }
+  $("btn-pvp-quick").onclick = () => void quickPvp();
+  $("btn-pvp-duel").onclick = () => void createPvpRoom("duel");
+  const baseState = window.__mapgame.state;
+  const baseArenaCreate = window.__mapgame.arenaCreate;
+  const baseArenaQuick = window.__mapgame.arenaQuick;
+  Object.assign(window.__mapgame, {
+    page: "pvp-battle",
+    startNpcPractice, quickPvp, createPvpRoom,
+    arenaCreate: (opts = {}) => baseArenaCreate({ mode: "duel", ...opts }),
+    arenaQuick: (modeValue, opts = {}) => baseArenaQuick(modeValue ?? "duel", opts),
+    state: () => ({
+      ...baseState(), page: "pvp-battle", camDist,
+      panelOpen: !$("panel").classList.contains("hidden"),
+      pvp: {
+        defaultMode: $("arena-mode")?.value ?? "duel",
+        online: online.connected,
+        opponents: battlePlayers().map((p) => ({ id: p.id, name: p.name, x: p.x, z: p.z })),
+        arenaMode: arena?.mode ?? null,
+        arenaPhase: arena?.phase ?? null,
+      },
+    }),
+  });
+})();
+</script>
+</body>
+</html>

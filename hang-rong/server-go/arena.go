@@ -412,6 +412,15 @@ func (h *hub) arenaJoinLocked(p *player, r *arenaRoom, msg clientMsg, now time.T
 	r.order = append(r.order, p.id)
 	h.arenaByPlayer[p.id] = r
 	sx, sz := r.spawnPoint(f)
+	// Duel 1v1: spawn gần nhau giữa sân (trước đây ±24m, hai người phải
+	// chạy 48m mới gặp nhau — điện thoại/headless đều quá xa).
+	if r.mode == "duel" {
+		if len(r.order)%2 == 1 {
+			sx, sz = -3.2, 0.4
+		} else {
+			sx, sz = 3.2, 0.4
+		}
+	}
 	// Đội: spawn hai phía sân.
 	if r.isTeamMode() {
 		if f.team == 0 {

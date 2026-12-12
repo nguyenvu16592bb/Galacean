@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<link rel="icon" href="../assets/img/icon-192.png" />
+<meta name="theme-color" content="#1971c2" />
+<title>Xe cộ — Ông Chủ Chợ Lớn</title>
+<link rel="stylesheet" href="common.css" />
+<script type="importmap">
+{"imports":{
+  "@galacean/engine":"../vendor/@galacean/engine/module.js",
+  "@galacean/engine-core":"../vendor/@galacean/engine-core/module.js",
+  "@galacean/engine-loader":"../vendor/@galacean/engine-loader/module.js",
+  "@galacean/engine-math":"../vendor/@galacean/engine-math/module.js",
+  "@galacean/engine-rhi-webgl":"../vendor/@galacean/engine-rhi-webgl/module.js",
+  "@galacean/editor-decorators":"../vendor/@galacean/editor-decorators/es/index.js"
+}}
+</script>
+<style>
+  body { background: linear-gradient(160deg,#d0ebff,#fff3bf 65%,#ffe8cc); }
+  .veh { background:#fff; border:2px solid #d0ebff; border-radius:16px; padding:12px; margin:10px 0; }
+  .veh.locked { opacity:.65; }
+  .veh.active { border-color:#1971c2; box-shadow:0 6px 18px rgba(25,113,194,.25); }
+  #drive-wrap { position:relative; border-radius:16px; overflow:hidden; border:3px solid #1971c2; }
+  #drive-canvas { display:block; width:100%; height:340px; touch-action:none; background:#87bfe8; }
+  #glb-canvas { display:block; width:100%; height:300px; touch-action:none; background:linear-gradient(#87bfe8,#e7f5ff); }
+  .drive-btns { display:flex; gap:8px; justify-content:center; margin-top:10px; flex-wrap:wrap; }
+  .drive-btns button { width:64px; height:64px; border-radius:50%; border:0; font-size:24px;
+    background:#1971c2; color:#fff; box-shadow:0 5px 0 rgba(0,0,0,.25); touch-action:none; }
+  .bar { height:10px; background:#e9ecef; border-radius:6px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:linear-gradient(90deg,#51cf66,#94d82d); }
+</style>
+</head>
+<body>
+<div class="mg-wrap">
+  <div class="mg-card">
+    <h2>🏍️ Xe cộ theo cấp</h2>
+    <p class="mg-muted">Gánh hàng → xe đạp → Cub/Dream cũ → xe số → xe ga → côn tay →
+      phân khối lớn (model GLB thật) → ô tô nhỏ → ô tô sang/thể thao.
+      Mỗi bậc: giá mua/thuê, cấp yêu cầu, tốc độ, sức chở hàng, xăng, bảo trì.
+      Server validate sở hữu/tiền/nâng cấp; xe lưu theo nhân vật.</p>
+    <div class="mg-row" style="margin-top:8px">
+      <span class="mg-pill" id="status-pill">🟡 Đang nối…</span>
+      <span class="mg-pill" id="my-pill">—</span>
+    </div>
+  </div>
+
+  <div class="mg-card">
+    <h2>🛣️ Lái xe khu phố (lòng đường)</h2>
+    <div id="drive-wrap"><canvas id="drive-canvas" width="720" height="340"></canvas></div>
+    <div class="mg-row" style="margin-top:8px">
+      <span class="mg-pill" id="drive-info">Chưa lên xe</span>
+      <button class="mg-btn primary small" id="btn-mount">🚀 Lên xe / xuống xe</button>
+      <button class="mg-btn ghost small" id="btn-delivery">📦 Chở hàng giao (kiếm tiền)</button>
+      <button class="mg-btn ghost small" id="btn-race">🏁 Đua mini với NPC</button>
+    </div>
+    <div class="drive-btns">
+      <button data-drive="left" aria-label="Trái">⬅️</button>
+      <button data-drive="up" aria-label="Ga">⬆️</button>
+      <button data-drive="down" aria-label="Phanh">⬇️</button>
+      <button data-drive="right" aria-label="Phải">➡️</button>
+    </div>
+    <p class="mg-muted">Cảm ứng/WASD/phím mũi tên. Tránh xe ngược chiều — đâm xe trừ tiền sửa + độ bền
+      (luật xe đâm cũ). Chở hàng giao đủ quãng đường được cộng thu nhập theo sức chứa.</p>
+  </div>
+
+  <div class="mg-card" id="glb-card">
+    <h2>🏍️ Phân khối lớn 3D (GLB Ride/RideIdle)</h2>
+    <canvas id="glb-canvas"></canvas>
+    <div class="mg-row" style="margin-top:8px">
+      <span class="mg-pill" id="glb-status">Đang tải model nhanvatlaixemay_anim.glb…</span>
+      <button class="mg-btn primary small" id="btn-ride">▶️ Ride</button>
+      <button class="mg-btn ghost small" id="btn-ride-idle">⏸️ RideIdle</button>
+    </div>
+  </div>
+
+  <div class="mg-card">
+    <h2>🏪 Showroom / gara của tôi</h2>
+    <div id="veh-list">Đang tải…</div>
+  </div>
+
+  <div class="mg-card">
+    <h2>🤝 Chợ xe cũ giữa người chơi</h2>
+    <div id="veh-market" class="mg-muted">Chưa có xe rao bán.</div>
+  </div>
+</div>
+
+<script type="module">
+import { store, online, fmt, esc, toast, renderNav, connectOnline, refreshCash } from "./common.js";
+import { syncSave } from "./save-core.js";
+
+renderNav("vehicles");
+let catalog = [], vehicles = [], listings = [], activeUid = "";
+const modelOf = (id) => catalog.find((m) => m.id === id);
+const activeVeh = () => vehicles.find((v) => v.uid === activeUid) ?? vehicles[0];
+
+async function act(action, payload = {}) {
+  if (!online.connected) { toast("Xe cộ cần online để server validate sở hữu/tiền."); return null; }
+  const res = await online.social(action, { payload });
+  if (res?.ok) {
+    catalog = res.catalog ?? catalog; vehicles = res.vehicles ?? vehicles;
+    listings = res.listings ?? listings; activeUid = res.activeVehicle ?? activeUid;
+    if (typeof res.cash === "number") { store.s.cash = res.cash; store.save(); }
+    store.s.vehicleMirror = vehicles; store.save();
+    render(); refreshCash();
+  } else if (res) {
+    toast("🚫 " + ({ level_required: "Chưa đủ cấp", not_enough_cash: "Không đủ tiền",
+      max_upgrade: "Đã nâng tối đa" }[res.reason] ?? res.reason));
+  }
+  return res;
+}
+function render() {
+  document.getElementById("my-pill").textContent =
+    `Lv${store.s.level} · 💰 ${fmt(store.s.cash)} · ${vehicles.length} xe`;
+  const owned = new Map(vehicles.map((v) => [v.modelId, v]));
+  document.getElementById("veh-list").innerHTML = catalog.map((m) => {
+    const v = owned.get(m.id);
+    const locked = store.s.level < m.levelReq;
+    return `<div class="veh ${locked ? "locked" : ""} ${v && v.uid === activeUid ? "active" : ""}" data-model="${m.id}">
+      <div style="font-size:19px;font-weight:900">${m.emoji} ${esc(m.name)}
+        ${v && v.uid === activeUid ? "⭐ đang dùng" : ""}</div>
+      <div class="mg-muted">Bậc ${m.tier} · Cần Lv${m.levelReq} · Tốc độ x${m.speed} ·
+        Chở ${m.cargo} món · Xăng ${m.fuelUse}/100m${m.glb ? " · Model GLB thật" : ""}<br>
+        Mua ${m.price ? fmt(m.price) : "miễn phí"}${m.rentPerDay ? ` · Thuê ${fmt(m.rentPerDay)}/ngày` : ""}</div>
+      ${v ? `<div style="margin-top:6px">🚗 <b>${esc(v.name)}</b> · Biển ${esc(v.plate || "—")} ·
+          Màu <span style="color:${esc(v.color)}">⬤</span> ${esc(v.color)}
+          ${v.rentedUntil ? `· Thuê tới ${new Date(v.rentedUntil).toLocaleString("vi-VN")}` : ""}
+          <div class="mg-muted">Xăng ${Math.round(v.fuel)}% · Độ bền ${Math.round(v.durability)}% ·
+          Nâng cấp: động cơ ${v.upgrades?.engine ?? 0}/5 · phanh ${v.upgrades?.brake ?? 0}/5 · lốp ${v.upgrades?.tire ?? 0}/5
+          ${v.accessories?.length ? "· Phụ kiện: " + esc(v.accessories.join(", ")) : ""}</div>
+          <div class="bar"><i style="width:${v.fuel}%"></i></div></div>
+        <div class="mg-row" style="margin-top:8px">
+          <button class="mg-btn primary small" data-select="${v.uid}">⭐ Dùng xe này</button>
+          <button class="mg-btn ghost small" data-upgrade="${v.uid}" data-part="engine">⬆️ Động cơ</button>
+          <button class="mg-btn ghost small" data-upgrade="${v.uid}" data-part="brake">⬆️ Phanh</button>
+          <button class="mg-btn ghost small" data-upgrade="${v.uid}" data-part="tire">⬆️ Lốp</button>
+          <input type="color" value="${esc(v.color)}" data-paint="${v.uid}" title="Sơn xe 500.000đ" />
+          <button class="mg-btn ghost small" data-fuel="${v.uid}">⛽ Đổ xăng</button>
+          <button class="mg-btn ghost small" data-repair="${v.uid}">🔧 Sửa xe</button>
+          <button class="mg-btn ghost small" data-rename="${v.uid}">✏️ Tên/biển</button>
+          <button class="mg-btn ghost small" data-accessory="${v.uid}">🎁 Phụ kiện</button>
+          ${m.price ? `<button class="mg-btn ghost small" data-sell="${v.uid}">💸 Bán lại</button>
+          <button class="mg-btn ghost small" data-marketsell="${v.uid}">🤝 Rao chợ xe cũ</button>` : ""}
+        </div>`
+      : `<div class="mg-row" style="margin-top:8px">
+          <button class="mg-btn primary small" data-buy="${m.id}" ${locked ? "disabled" : ""}>
+            ${locked ? `🔒 Cần Lv${m.levelReq}` : "🛒 Mua"}</button>
+          ${m.rentPerDay ? `<button class="mg-btn ghost small" data-rent="${m.id}" ${locked ? "disabled" : ""}>Thuê 1 ngày</button>` : ""}
+        </div>`}
+    </div>`;
+  }).join("");
+  const bind = (sel, fn) => document.querySelectorAll(sel).forEach((b) => b.onclick = () => fn(b));
+  bind("[data-buy]", (b) => act("vehBuy", { modelId: b.dataset.buy }));
+  bind("[data-rent]", (b) => act("vehRent", { modelId: b.dataset.rent }));
+  bind("[data-select]", (b) => act("vehSelect", { uid: b.dataset.select }));
+  bind("[data-upgrade]", (b) => act("vehUpgrade", { uid: b.dataset.upgrade, part: b.dataset.part }));
+  bind("[data-fuel]", (b) => act("vehFuel", { uid: b.dataset.fuel }));
+  bind("[data-repair]", (b) => act("vehRepair", { uid: b.dataset.repair }));
+  bind("[data-sell]", (b) => { if (confirm("Bán lại xe này (60% giá x độ bền)?")) act("vehSell", { uid: b.dataset.sell }); });
+  bind("[data-rename]", (b) => {
+    const name = prompt("Tên xe:"); if (!name) return;
+    const plate = prompt("Biển số (để trống giữ cũ):") ?? "";
+    act("vehRename", { uid: b.dataset.rename, name, plate });
+  });
+  bind("[data-accessory]", (b) => {
+    const accessory = prompt("Phụ kiện (1.000.000đ), vd: thùng hàng, đèn LED, còi hơi:");
+    if (accessory) act("vehAccessory", { uid: b.dataset.accessory, accessory });
+  });
+  bind("[data-marketsell]", (b) => {
+    const price = Number(prompt("Giá rao bán (đ):", "10000000"));
+    if (price > 0) act("vehMarketSell", { uid: b.dataset.marketsell, price });
+  });
+  document.querySelectorAll("[data-paint]").forEach((inp) =>
+    inp.onchange = () => act("vehPaint", { uid: inp.dataset.paint, color: inp.value }));
+  document.getElementById("veh-market").innerHTML = listings.length ? listings.map((l) => `
+    <div class="veh"><b>${esc(modelOf(l.vehicle.modelId)?.emoji ?? "🏍️")} ${esc(l.vehicle.name)}</b>
+      · người bán ${esc(l.seller)} · ${fmt(l.price)} · độ bền ${Math.round(l.vehicle.durability)}%
+      <div class="mg-row" style="margin-top:6px">
+        <button class="mg-btn primary small" data-marketbuy="${l.id}">🛒 Mua xe cũ</button>
+        <button class="mg-btn ghost small" data-marketcancel="${l.id}">Hủy rao (của tôi)</button>
+      </div></div>`).join("") : "Chưa có xe rao bán.";
+  bind("[data-marketbuy]", (b) => act("vehMarketBuy", { id: b.dataset.marketbuy }));
+  bind("[data-marketcancel]", (b) => act("vehMarketCancel", { id: b.dataset.marketcancel }));
+  updateDriveInfo();
+}
+
+// ---------- Lái xe lòng đường (canvas 2D, xe bậc thấp procedural) ----------
+const cv = document.getElementById("drive-canvas");
+const ctx = cv.getContext("2d");
+const drive = { mounted: false, x: 360, y: 260, speed: 0, dist: 0, keys: {},
+  traffic: [], delivery: false, race: null, crashes: 0, lastT: performance.now() };
+for (let i = 0; i < 5; i++) drive.traffic.push({ x: 180 + (i % 3) * 160, y: -i * 180, v: 60 + i * 12, emoji: ["🚗", "🛵", "🚕"][i % 3] });
+function updateDriveInfo() {
+  const v = activeVeh(); const m = v && modelOf(v.modelId);
+  document.getElementById("drive-info").textContent = v
+    ? `${drive.mounted ? "🏍️ Đang lái" : "🚶 Đang đi bộ"} ${m?.emoji ?? ""} ${v.name} · ` +
+      `${Math.round(drive.dist)}m · xăng ${Math.round(v.fuel)}% · bền ${Math.round(v.durability)}%` +
+      (drive.race ? ` · 🏁 đua ${Math.round(drive.race.me)}m/${Math.round(drive.race.npc)}m` : "")
+    : "Chưa có xe";
+}
+function drawDrive(dt) {
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = "#7ec850"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#495057"; ctx.fillRect(140, 0, 440, H); // lòng đường
+  ctx.fillStyle = "#f8f9fa";
+  const off = (drive.dist * 4) % 60;
+  for (let y = -60 + off; y < H; y += 60) { ctx.fillRect(283, y, 8, 34); ctx.fillRect(429, y, 8, 34); }
+  ctx.fillStyle = "#ffe8cc"; ctx.fillRect(0, 0, 140, H); ctx.fillRect(580, 0, 140, H);
+  ctx.font = "30px serif";
+  for (let i = 0; i < 4; i++) {
+    ctx.fillText(["🏪", "🍜", "🧺", "🏠"][i], 30, ((i * 110 + drive.dist * 4) % (H + 60)) - 20);
+    ctx.fillText(["☕", "🥖", "🌳", "🏦"][i], 620, ((i * 130 + drive.dist * 4) % (H + 60)) - 20);
+  }
+  for (const t of drive.traffic) {
+    t.y += (drive.speed * 22 + t.v) * dt;
+    if (t.y > H + 50) { t.y = -60; t.x = 180 + Math.random() * 360; }
+    ctx.font = "42px serif"; ctx.fillText(t.emoji, t.x - 21, t.y);
+    if (drive.mounted && Math.abs(t.x - drive.x) < 38 && Math.abs(t.y - drive.y) < 44) {
+      drive.crashes++; drive.speed = 0; t.y = -80;
+      toast("💥 Đâm xe! Trừ độ bền + tiền sửa (luật xe đâm).", 4000);
+      void act("vehDrive", { distance: 0, delivery: false }).then(async () => {
+        const v = activeVeh();
+        if (v) await act("vehRepair", { uid: v.uid });
+      });
+    }
+  }
+  const v = activeVeh(); const m = v && modelOf(v.modelId);
+  ctx.font = "54px serif";
+  ctx.fillText(drive.mounted ? (m?.emoji ?? "🏍️") : "🚶", drive.x - 27, drive.y + 18);
+  if (v && drive.mounted) {
+    ctx.font = "bold 15px sans-serif"; ctx.fillStyle = "#fff";
+    ctx.fillText(`${v.name} ${v.plate}`, drive.x - 60, drive.y + 48);
+  }
+}
+function driveStep(now) {
+  const dt = Math.min(0.05, (now - drive.lastT) / 1000);
+  drive.lastT = now;
+  const v = activeVeh(); const m = v && modelOf(v.modelId);
+  if (drive.mounted && m) {
+    const maxSpeed = m.speed * (1 + (v.upgrades?.engine ?? 0) * 0.08);
+    if (drive.keys.up) drive.speed = Math.min(maxSpeed, drive.speed + dt * 3);
+    else if (drive.keys.down) drive.speed = Math.max(0, drive.speed - dt * 5);
+    else drive.speed = Math.max(0, drive.speed - dt * 0.6);
+    if (v.fuel <= 0 && m.fuelUse > 0) drive.speed = Math.min(drive.speed, 0.4);
+    const steer = 190 * (1 + (v.upgrades?.tire ?? 0) * 0.06);
+    if (drive.keys.left) drive.x -= steer * dt;
+    if (drive.keys.right) drive.x += steer * dt;
+    drive.x = Math.max(165, Math.min(555, drive.x)); // va chạm lề đường
+    drive.dist += drive.speed * dt * 6;
+    if (drive.race) {
+      drive.race.me += drive.speed * dt * 6;
+      drive.race.npc += dt * 15;
+      if (drive.race.me >= 300 || drive.race.npc >= 300) {
+        toast(drive.race.me >= drive.race.npc ? "🏁 Thắng đua mini! +50.000đ thưởng giao hàng nhanh." : "🏁 Thua đua mini, thử lại nhé.");
+        if (drive.race.me >= drive.race.npc) void act("vehDrive", { distance: 120, delivery: true });
+        drive.race = null;
+      }
+    }
+    if (Math.floor(drive.dist) % 50 === 0 && drive.dist > 0 && !drive._reported?.has(Math.floor(drive.dist / 50))) {
+      (drive._reported ??= new Set()).add(Math.floor(drive.dist / 50));
+      void act("vehDrive", { distance: 50, delivery: drive.delivery }).then((res) => {
+        if (res?.earn) toast(`📦 Giao hàng +${fmt(res.earn)}`);
+      });
+    }
+  }
+  drawDrive(dt);
+  if (drive.mounted) updateDriveInfo();
+  requestAnimationFrame(driveStep);
+}
+requestAnimationFrame(driveStep);
+document.querySelectorAll("[data-drive]").forEach((b) => {
+  const k = b.dataset.drive;
+  b.addEventListener("pointerdown", (e) => { e.preventDefault(); drive.keys[k] = true; });
+  for (const ev of ["pointerup", "pointerleave", "pointercancel"])
+    b.addEventListener(ev, () => { drive.keys[k] = false; });
+});
+const keyMap = { ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down",
+  ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right" };
+addEventListener("keydown", (e) => { if (keyMap[e.code]) drive.keys[keyMap[e.code]] = true; });
+addEventListener("keyup", (e) => { if (keyMap[e.code]) drive.keys[keyMap[e.code]] = false; });
+cv.addEventListener("pointerdown", (e) => {
+  const r = cv.getBoundingClientRect();
+  drive.x = Math.max(165, Math.min(555, (e.clientX - r.left) / r.width * cv.width));
+});
+document.getElementById("btn-mount").onclick = () => {
+  drive.mounted = !drive.mounted;
+  if (!drive.mounted) { drive.speed = 0; void syncSave("dismount"); }
+  toast(drive.mounted ? `🚀 Lên ${activeVeh()?.name ?? "xe"}` : "🚶 Xuống xe, đi bộ.");
+  updateDriveInfo();
+};
+document.getElementById("btn-delivery").onclick = () => {
+  drive.delivery = !drive.delivery;
+  toast(drive.delivery ? "📦 Đang chở hàng giao — lái đủ quãng để nhận tiền." : "Đã bỏ chở hàng.");
+};
+document.getElementById("btn-race").onclick = () => {
+  drive.mounted = true; drive.race = { me: 0, npc: 0 };
+  toast("🏁 Đua 300m với NPC hàng xóm — giữ ga ⬆️!");
+};
+
+// ---------- GLB phân khối lớn (Galacean) ----------
+const glbState = { loaded: false, failed: false, clip: "", clips: [] };
+let glbAnimator = null, glbRoot = null;
+async function loadGlb() {
+  try {
+    const { WebGLEngine, Camera, Color, MeshRenderer, PrimitiveMesh, DirectLight, Script, Vector3 } =
+      await import("@galacean/engine");
+    const engine = await WebGLEngine.create({ canvas: "glb-canvas" });
+    engine.canvas.resizeByClientSize();
+    const scene = engine.sceneManager.activeScene;
+    scene.background.solidColor = new Color(0.55, 0.78, 0.95, 1);
+    const camE = scene.createRootEntity("cam");
+    const cam = camE.addComponent(Camera);
+    cam.fieldOfView = 38;
+    camE.transform.setPosition(3.4, 1.7, 4.6);
+    camE.transform.lookAt(new Vector3(0, 0.8, 0));
+    const lightE = scene.createRootEntity("sun");
+    lightE.transform.setRotation(-50, -30, 0);
+    lightE.addComponent(DirectLight).intensity = 1.15;
+    const ground = scene.createRootEntity("road");
+    const gr = ground.addComponent(MeshRenderer);
+    gr.mesh = PrimitiveMesh.createCuboid(engine, 30, 0.1, 8);
+    ground.transform.setPosition(0, -0.06, 0);
+    const res = await engine.resourceManager.load({
+      url: "../assets/models/nhanvatlaixemay_anim.glb", type: "GLTF", timeout: 30000 });
+    glbRoot = res.instantiateSceneRoot();
+    scene.addRootEntity(glbRoot);
+    const findAnim = (e) => {
+      const a = e.getComponent?.(window.__AnimatorClass ?? Object);
+      for (const c of e.children ?? []) { const f = findAnim(c); if (f) return f; }
+      return a && a.play ? a : null;
+    };
+    const { Animator } = await import("@galacean/engine");
+    window.__AnimatorClass = Animator;
+    const find2 = (e) => {
+      const a = e.getComponent?.(Animator);
+      if (a) return a;
+      for (const c of e.children ?? []) { const f = find2(c); if (f) return f; }
+      return null;
+    };
+    glbAnimator = find2(glbRoot);
+    glbState.clips = (glbAnimator?.animatorController?.layers?.[0]?.stateMachine?.states ?? [])
+      .map((s) => s.name).filter(Boolean);
+    playClip(glbState.clips.includes("Ride") ? "Ride" : (glbState.clips[0] ?? ""));
+    glbState.loaded = true;
+    document.getElementById("glb-status").textContent =
+      `✅ GLB phân khối lớn đã nạp · clip: ${glbState.clips.join(", ") || "Ride/RideIdle"}`;
+    class Spin extends Script {
+      onUpdate(dt) {
+        if (glbRoot) glbRoot.transform.rotate(0, dt * 14, 0);
+      }
+    }
+    scene.createRootEntity("spin").addComponent(Spin);
+    engine.run();
+  } catch (e) {
+    glbState.failed = true;
+    document.getElementById("glb-status").textContent =
+      "⚠️ GLB chưa nạp được trên host này (thiếu binary) — xe procedural vẫn lái được ở trên.";
+    console.warn("GLB xe:", e);
+  }
+}
+function playClip(name) {
+  if (!name) return false;
+  glbState.clip = name;
+  try { glbAnimator?.play(name); return true; } catch { return false; }
+}
+document.getElementById("btn-ride").onclick = () => playClip("Ride");
+document.getElementById("btn-ride-idle").onclick = () => playClip("RideIdle");
+void loadGlb();
+
+connectOnline("vehicles", {
+  onStatus: (on, note) => {
+    const el = document.getElementById("status-pill");
+    el.textContent = on ? "🟢 Online — server validate xe" : `🔴 ${note ?? "Offline"}`;
+    el.classList.toggle("online", on);
+  },
+  onWelcome: () => setTimeout(() => act("vehState"), 500),
+});
+render();
+window.__mapgame = {
+  page: "vehicles",
+  state: () => ({ catalog: catalog.map((m) => m.id), vehicles, listings: listings.length,
+    activeUid, cash: store.s.cash, level: store.s.level, online: online.connected,
+    drive: { mounted: drive.mounted, dist: drive.dist, speed: drive.speed, crashes: drive.crashes },
+    glb: { ...glbState } }),
+  act, refresh: () => act("vehState"),
+  buy: (modelId) => act("vehBuy", { modelId }),
+  mount: () => document.getElementById("btn-mount").click(),
+  driveKeys: (keys) => { Object.assign(drive.keys, keys); },
+  playClip,
+};
+</script>
+</body>
+</html>

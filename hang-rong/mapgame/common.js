@@ -34,7 +34,9 @@ export function toast(text, ms = 3600) {
   toastTimer = window.setTimeout(() => { el.style.display = "none"; }, ms);
 }
 
-/** URL WebSocket như game chính: ?ws= ghi đè; localhost -> cổng 8084;
+/** URL WebSocket như game chính: ?ws= ghi đè; localhost -> WS cùng origin
+ *  (server Go phục vụ tĩnh + WS chung cổng, cổng nào cũng đúng; riêng cổng
+ *  8090 là static-serve dev không có WS nên mới trỏ 8084);
  *  https (host công khai) -> wss cùng origin. */
 export function wsUrl() {
   const params = new URLSearchParams(location.search);
@@ -42,13 +44,15 @@ export function wsUrl() {
     ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   const isStaticPages = location.hostname.endsWith(".github.io");
   const sameOrigin = location.protocol === "https:" && !isStaticPages ? `wss://${location.host}/ws` : null;
-  return params.get("ws") ?? (isLocal ? BALANCE.defaultWs : sameOrigin);
+  const localWs = location.port === "8090" ? BALANCE.defaultWs : `ws://${location.host}/ws`;
+  return params.get("ws") ?? (isLocal ? localWs : sameOrigin);
 }
 
 /** Giữ ?ws= khi điều hướng chéo (kiểm thử offline/online). */
 export function pageHref(page) {
   const ws = new URLSearchParams(location.search).get("ws");
-  return ws ? `${page}?ws=${encodeURIComponent(ws)}` : page;
+  const [path, hash] = page.split("#");
+  return path + (ws ? `?ws=${encodeURIComponent(ws)}` : "") + (hash ? `#${hash}` : "");
 }
 
 /** Thanh điều hướng chéo: Trang chủ/Khu phố đều về ../index.html. */
@@ -61,7 +65,12 @@ export function renderNav(current) {
     ["battle", "🥊 Đánh nhau đường phố", pageHref("battle.html")],
     ["districts", "🗺️ 10 khu phố", pageHref("home.html#districts")],
     ["boss", "👑 Đánh Boss", pageHref("boss.html")],
+    ["boss-battle", "👑 Sân Boss 3D", pageHref("boss-battle.html")],
     ["pvp", "⚔️ PvP Pro", pageHref("pvp.html")],
+    ["pvp-battle", "🥊 Sân PvP 3D", pageHref("pvp-battle.html")],
+    ["vehicles", "🏍️ Xe cộ", pageHref("vehicles.html")],
+    ["house", "🏠 Nhà cửa", pageHref("house.html")],
+    ["save", "👥 Nhân vật (tự lưu)", pageHref("save.html")],
   ];
   const nav = document.createElement("nav");
   nav.className = "mg-nav";
@@ -95,7 +104,7 @@ export function titleLabelHtml(name, level, titleId) {
  *  online server tự cộng trong tx (transact đồng bộ cấp về). */
 export async function gainXp(amount, source) {
   const prev = store.s.level;
-  if (online.connected) {
+  if (online.connected && navigator.onLine) {
     const res = await online.social("xpGain", { source, amount });
     if (!res?.ok) return false;
     store.s.level = Number(res.level ?? store.s.level);
@@ -105,6 +114,7 @@ export async function gainXp(amount, source) {
   }
   store.save();
   refreshCash();
+  saveSoon(store.s.level > prev ? "level-up" : "xp");
   if (store.s.level > prev) {
     const t = titleForLevel(store.s.level);
     toast(`🏅 Lên cấp ${store.s.level}! Danh hiệu: ${t.icon} ${t.name}`, 5200);
@@ -118,10 +128,25 @@ export async function gainXp(amount, source) {
  * (ghi đè local + báo nếu lệch). Trả false nếu không có URL (offline).
  */
 let lifecycleInstalled = false;
+let saveCorePromise = null;
+export function saveCore() {
+  if (!saveCorePromise) {
+    saveCorePromise = import("./save-core.js").then((m) => {
+      m.initSaveCore({ store, online, toast, fmt, refresh: refreshCash });
+      return m;
+    });
+  }
+  return saveCorePromise;
+}
+export function saveSoon(note = "") {
+  void saveCore().then((m) => m.saveSoon(note)).catch(() => {});
+}
 export function connectOnline(area, hooks = {}) {
   if (!lifecycleInstalled) { lifecycleInstalled = true; online.installLifecycleHooks(); }
   const url = wsUrl();
   online.area = area;
+  // Auto-save bật ngay cả khi offline: thay đổi xếp hàng chờ đồng bộ.
+  void saveCore().then((m) => m.installAutosave()).catch(() => {});
   if (!url) {
     hooks.onStatus?.(false, "Offline — chơi đơn");
     return false;
@@ -157,6 +182,12 @@ export function connectOnline(area, hooks = {}) {
       guildWelfare = Number(res?.welfarePct ?? 0);
     });
     hooks.onWelcome?.(account);
+    // Save mở rộng: kéo bản server về (server thắng tiền/kho/cấp) + tự lưu.
+    void saveCore().then(async (m) => {
+      m.installAutosave();
+      await m.pullSave();
+      refreshCash();
+    }).catch(() => {});
   };
   online.helloProfile = { level: store.s.level, xp: store.s.xp, selectedTitle: store.s.selectedTitle ?? "" };
   online.connect(url, store.s.name, store.s.appearance.gender === "nu" ? 0 : 1, store.s.token);
@@ -170,7 +201,7 @@ export function connectOnline(area, hooks = {}) {
  * offline áp local qua store.applyTx (không âm tiền/kho).
  */
 export async function transact(kind, label, amount, itemId = "", qtyDelta = 0) {
-  if (online.connected) {
+  if (online.connected && navigator.onLine) {
     const serverKind = ["buy", "sell", "gift"].includes(kind) ? kind
       : amount < 0 ? "spend" : "earn";
     const qty = Math.abs(qtyDelta) || 1;
@@ -195,6 +226,7 @@ export async function transact(kind, label, amount, itemId = "", qtyDelta = 0) {
     if (store.s.history.length > 200) store.s.history.length = 200;
     store.save();
     refreshCash();
+    saveSoon("tx:" + kind); // auto-save ngay, tab khác nhận push tiền/kho
     if (store.s.level > prevLevel) {
       const t = titleForLevel(store.s.level);
       toast(`🏅 Lên cấp ${store.s.level}! Danh hiệu: ${t.icon} ${t.name}`, 5200);
@@ -202,7 +234,17 @@ export async function transact(kind, label, amount, itemId = "", qtyDelta = 0) {
     return true;
   }
   const ok = store.applyTx(kind, label, amount, itemId || undefined, qtyDelta);
-  if (ok) refreshCash();
+  if (ok) {
+    refreshCash();
+    // Offline: xếp giao dịch vào hàng đợi (txId chống trùng khi gửi lại)
+    // + snapshot save chờ đồng bộ, không cần nút lưu.
+    const serverKind = ["buy", "sell", "gift"].includes(kind) ? kind
+      : amount < 0 ? "spend" : "earn";
+    void saveCore().then((m) => {
+      m.enqueueOfflineTx({ kind, serverKind, label, amount, itemId, qtyDelta });
+      m.saveSoon("tx-offline:" + kind);
+    }).catch(() => {});
+  }
   return ok;
 }
 
@@ -239,5 +281,7 @@ export function profileState() {
     online: online.connected, myId: online.myId, sessionId: online.sessionId,
     playersOnline: online.connected ? online.players.size + 1 : 0,
     guildWelfare,
+    saveRev: store.s.saveRev ?? 0, savedAt: store.s.savedAt ?? 0,
+    slotId: store.s.slotId ?? "slot-1", schemaVersion: store.s.schemaVersion ?? 3,
   };
 }

@@ -36,6 +36,11 @@
     <p>Boss cấp 1→200 · nhiều pha máu · vùng đỏ né chiêu · triệu hồi đàn em · kháng combo + phá giáp</p>
     <p><span class="mg-pill" id="status-pill">🟡 Đang nối…</span>
        <span class="mg-pill" id="me-pill"></span></p>
+    <p style="margin-top:10px">
+      <a class="mg-btn primary" id="btn-boss-battle-3d" href="boss-battle.html"
+        style="display:inline-block;text-decoration:none">👑 Vào sân Boss 3D</a>
+      <span class="mg-muted" style="color:#fff">Trang này là danh sách boss + xem nhanh 2D;
+        đánh thật với nhân vật 3D rõ nét ở sân Boss 3D.</span></p>
   </div>
 
   <div class="mg-card">
@@ -61,7 +66,8 @@
   <div class="mg-card">
     <h2>🌐 Cùng đánh boss online (chung 1 server)</h2>
     <div class="row">
-      <button class="mg-btn primary" id="btn-online-create">➕ Tạo phòng boss đang chọn</button>
+      <button class="mg-btn primary" id="btn-online-3d">🌐 Tạo phòng boss online 3D</button>
+      <button class="mg-btn" id="btn-online-create">➕ Tạo phòng boss đang chọn (2D)</button>
       <input class="code" id="join-code" maxlength="6" placeholder="Mã phòng" />
       <button class="mg-btn" id="btn-online-join">🚪 Vào phòng</button>
       <span class="mg-muted" id="room-info"></span>
@@ -78,7 +84,7 @@
 </div>
 
 <script type="module">
-import { store, online, fmt, esc, toast, renderNav, connectOnline,
+import { store, online, fmt, esc, toast, renderNav, pageHref, connectOnline,
   transact, myStats, profileState, $, myTitle, gainXp } from "./common.js";
 import { BOSSES } from "../dist/data/bosses.js";
 import { levelRow } from "../dist/data/levels.js";
@@ -107,6 +113,11 @@ function myBossStats() {
     defense: s.defense, health: Math.max(s.health, Math.round(row.hp * 0.8)),
     beauty: s.beauty, intelligence: s.intelligence };
 }
+/** Link sang sân Boss 3D: ?boss=<level> chọn sẵn, online=1 tự tạo phòng. */
+function bossBattleHref(level, onlineFlag = false) {
+  const base = pageHref("boss-battle.html");
+  return `${base}${base.includes("?") ? "&" : "?"}boss=${level}${onlineFlag ? "&online=1" : ""}`;
+}
 function renderMe() {
   const t = myTitle();
   $("me-pill").textContent = `${t.icon} ${t.name} · Lv${store.s.level} · 💰 ${fmt(store.s.cash)}`;
@@ -123,13 +134,16 @@ function renderBossList() {
       Thưởng ${fmt(b.reward)}đ + ${b.xp} EXP${kills ? ` · đã hạ ${kills} lần` : ""}
       ${best ? ` · kỷ lục ${(best / 1000).toFixed(1)}s` : ""}</span>
       <div class="row">
-        <button class="mg-btn small primary" data-boss="${b.level}" ${locked ? "disabled" : ""}>
-          ${locked ? `🔒 Cần Lv${b.level}` : "⚔️ Đánh một mình"}</button>
-        <button class="mg-btn small" data-select="${b.level}" ${locked ? "disabled" : ""}>Chọn online</button>
+        <button class="mg-btn small primary" data-enter="${b.level}" ${locked ? "disabled" : ""}>
+          ${locked ? `🔒 Cần Lv${b.level}` : "⚔️ Vào đánh"}</button>
+        <button class="mg-btn small" data-enter-online="${b.level}" ${locked ? "disabled" : ""}>🌐 Online 3D</button>
+        <button class="mg-btn small ghost" data-select="${b.level}" ${locked ? "disabled" : ""}>Chọn online</button>
       </div></div>`;
   }).join("");
-  $("boss-grid").querySelectorAll("[data-boss]").forEach((btn) =>
-    btn.onclick = () => startOffline(BOSSES.find((b) => b.level === Number(btn.dataset.boss))));
+  $("boss-grid").querySelectorAll("[data-enter]").forEach((btn) =>
+    btn.onclick = () => { location.href = bossBattleHref(Number(btn.dataset.enter)); });
+  $("boss-grid").querySelectorAll("[data-enter-online]").forEach((btn) =>
+    btn.onclick = () => { location.href = bossBattleHref(Number(btn.dataset.enterOnline), true); });
   $("boss-grid").querySelectorAll("[data-select]").forEach((btn) =>
     btn.onclick = () => {
       selected = BOSSES.find((b) => b.level === Number(btn.dataset.select));
@@ -383,6 +397,8 @@ requestAnimationFrame(loop);
 document.querySelectorAll("[data-move]").forEach((b) =>
   b.addEventListener("pointerdown", (e) => { e.preventDefault(); useMove(b.dataset.move); }));
 $("btn-online-create").onclick = () => void createOnline();
+$("btn-boss-battle-3d").href = bossBattleHref(selected.level);
+$("btn-online-3d").onclick = () => { location.href = bossBattleHref(selected.level, true); };
 $("btn-online-join").onclick = () => void joinOnline();
 $("btn-leave").onclick = async () => {
   if (mode === "online") await online.social("arenaLeave", {});
@@ -447,7 +463,7 @@ window.__boss = {
   startOffline: (level) => startOffline(BOSSES.find((b) => b.level === level)),
   attack: (move) => useMove(move),
   moveTo: (x, z) => { if (me) { me.x = x; me.z = z; } },
-  createOnline, joinOnline,
+  createOnline, joinOnline, bossBattleHref,
 };
 </script>
 </body>

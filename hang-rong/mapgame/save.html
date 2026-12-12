@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<link rel="icon" href="../assets/img/icon-192.png" />
+<meta name="theme-color" content="#2f9e44" />
+<title>Nhân vật (tự động lưu) — Ông Chủ Chợ Lớn</title>
+<link rel="stylesheet" href="common.css" />
+<style>
+  body { background: linear-gradient(160deg,#d3f9d8,#fff3bf 60%,#ffe8cc); }
+  .slot { background:#fff; border:2px solid #d3f9d8; border-radius:16px; padding:12px; margin:10px 0; }
+  .slot.active { border-color:#2f9e44; box-shadow:0 6px 18px rgba(47,158,68,.25); }
+  .slot h3 { margin:0 0 4px; font-size:17px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  @media (max-width:520px){ .grid{grid-template-columns:1fr;} }
+  input[type=text]{ padding:10px 12px; border:2px solid #ced4da; border-radius:12px; font-weight:700; width:100%; box-sizing:border-box; }
+  .log { font-size:13px; max-height:180px; overflow:auto; }
+</style>
+</head>
+<body>
+<div class="mg-wrap">
+  <div class="mg-card">
+    <h2>👥 Nhân vật — tự động lưu, không cần bấm lưu</h2>
+    <p class="mg-muted">Mọi thay đổi (hồ sơ, ngoại hình, cấp/EXP, tiềm năng, danh hiệu, hào quang,
+      tiền, kho, gian hàng + bố cục, nhà, xe, bạn bè, nhiệm vụ, thành tích, lịch sử boss/PvP/chợ,
+      vị trí/khu cuối, cài đặt) <b>tự lưu ngay</b> và tự đồng bộ giữa các tab/máy — không có nút lưu.
+      Online server là nguồn chân lý tiền/kho/cấp; offline xếp hàng chờ, có mạng tự gửi.
+      Đổi máy đăng nhập cùng tài khoản tự tải bản mới nhất.</p>
+    <div class="mg-row" style="margin-top:10px">
+      <span class="mg-pill" id="status-pill">🟡 Đang nối…</span>
+      <span class="mg-pill" id="saved-at">Chưa lưu</span>
+      <span class="mg-pill" id="rev-pill">rev 0</span>
+    </div>
+    <div class="mg-row" style="margin-top:12px">
+      <button class="mg-btn ghost" id="btn-export">⬇️ Xuất file save JSON</button>
+      <label class="mg-btn ghost" style="cursor:pointer">⬆️ Nhập file save
+        <input type="file" id="import-file" accept=".json,application/json" hidden /></label>
+    </div>
+    <p class="mg-muted" id="import-note" style="margin-top:8px"></p>
+  </div>
+
+  <div class="mg-card">
+    <h2>👥 Nhân vật / ô lưu (tối đa 6)</h2>
+    <div id="slot-list">Đang tải danh sách…</div>
+    <div class="grid" style="margin-top:12px">
+      <input type="text" id="new-name" maxlength="24" placeholder="Tên nhân vật mới…" />
+      <button class="mg-btn primary" id="btn-create">➕ Tạo nhân vật mới</button>
+    </div>
+    <p class="mg-muted">Xóa nhân vật cần xác nhận và không xóa được nhân vật đang chơi.
+      File xuất không chứa mật khẩu/token; file sửa tiền/cấp khi nhập online sẽ bị server đặt lại mức khởi đầu.</p>
+  </div>
+
+  <div class="mg-card">
+    <h2>⚙️ Cài đặt lưu theo nhân vật</h2>
+    <div class="grid">
+      <label>Điều khiển
+        <select id="set-controls" style="width:100%;padding:10px;border-radius:12px;font-weight:700">
+          <option value="joystick">Joystick cảm ứng</option>
+          <option value="click">Chạm/click di chuyển</option>
+          <option value="wasd">WASD (máy tính)</option>
+        </select></label>
+      <label>Hiệu ứng hào quang
+        <select id="set-effects" style="width:100%;padding:10px;border-radius:12px;font-weight:700">
+          <option value="2">Đầy đủ</option><option value="1">Giảm</option><option value="0">Tắt</option>
+        </select></label>
+      <label><input type="checkbox" id="set-sound" /> Âm thanh</label>
+      <label><input type="checkbox" id="set-music" /> Nhạc nền</label>
+    </div>
+    <p class="mg-muted" style="margin-top:8px">Đổi cài đặt là tự lưu ngay.</p>
+  </div>
+
+  <div class="mg-card">
+    <h2>🗄️ Sao lưu tự động (xoay vòng) — khôi phục 1 chạm</h2>
+    <div id="autobak-list">Đang tải…</div>
+  </div>
+
+  <div class="mg-card">
+    <h2>📜 Nhật ký auto-save</h2>
+    <div class="log" id="save-log">—</div>
+  </div>
+</div>
+
+<script type="module">
+import { store, online, fmt, esc, toast, renderNav, connectOnline, refreshCash } from "./common.js";
+import { syncSave, exportSave, downloadSave, importSave, savedAtText,
+  loadingBar, installAutosave, saveStatus, autosaveState, localSaveLog,
+  SAVE_SCHEMA } from "./save-core.js";
+
+renderNav("save");
+installAutosave();
+let slots = [];
+let autoBackups = [];
+
+function renderStatus() {
+  const a = autosaveState();
+  document.getElementById("saved-at").textContent = "🕐 " + savedAtText();
+  document.getElementById("rev-pill").textContent =
+    `rev ${a.rev} · schema v${SAVE_SCHEMA} · ${a.state}${a.pending ? ` · chờ ${a.pending}` : ""}`;
+  refreshCash();
+}
+window.addEventListener("hangrong:save-status", renderStatus);
+window.addEventListener("hangrong:save-updated", () => { renderStatus(); void refresh(); });
+
+function slotHtml(s) {
+  return `
+    <div class="slot ${s.active ? "active" : ""}" data-slot="${esc(s.id)}">
+      <h3>${s.backup ? "🗄️" : "🧑"} ${esc(s.name)} ${s.active ? "⭐ đang chơi" : ""}${s.auto ? " (tự động)" : s.backup ? " (sao lưu)" : ""}</h3>
+      <div class="mg-muted">Lv${s.level} · 💰 ${fmt(s.cash)} · 🧺 ${s.stock} món · 🏍️ ${s.vehicles} xe
+        ${s.houseTier ? `· 🏠 ${esc(s.houseTier)}` : ""}<br>
+        Mốc: ${s.savedAt ? new Date(s.savedAt).toLocaleString("vi-VN") : "—"} ·
+        Dung lượng: ${(s.sizeBytes / 1024).toFixed(1)} KB · rev ${s.rev}</div>
+      <div class="mg-row" style="margin-top:8px">
+        ${!s.active && !s.backup ? `<button class="mg-btn primary small" data-switch="${esc(s.id)}">▶️ Chọn nhân vật này</button>` : ""}
+        ${s.backup ? `<button class="mg-btn primary small" data-restore="${esc(s.id)}">↩️ Khôi phục mốc này</button>` : ""}
+        <button class="mg-btn ghost small" data-export="${esc(s.id)}">⬇️ Xuất</button>
+        ${!s.active ? `<button class="mg-btn ghost small" data-delete="${esc(s.id)}">🗑️ Xóa</button>` : ""}
+      </div>
+    </div>`;
+}
+function wireSlotButtons(el) {
+  el.querySelectorAll("[data-switch]").forEach((b) => b.onclick = () => switchSlot(b.dataset.switch));
+  el.querySelectorAll("[data-restore]").forEach((b) => b.onclick = () => restoreSlot(b.dataset.restore));
+  el.querySelectorAll("[data-export]").forEach((b) => b.onclick = () => doExport(b.dataset.export));
+  el.querySelectorAll("[data-delete]").forEach((b) => b.onclick = () => deleteSlot(b.dataset.delete));
+}
+function renderSlots() {
+  const el = document.getElementById("slot-list");
+  const chars = slots.filter((s) => !s.auto);
+  el.innerHTML = chars.length ? chars.map(slotHtml).join("")
+    : "Chưa có ô lưu (offline: nhân vật hiện tại tự lưu trên máy).";
+  wireSlotButtons(el);
+  const ab = document.getElementById("autobak-list");
+  ab.innerHTML = autoBackups.length
+    ? autoBackups.slice().reverse().map(slotHtml).join("")
+    : "Chưa có mốc tự động — hệ thống tự chụp mốc khi chơi online.";
+  wireSlotButtons(ab);
+}
+async function refresh() {
+  renderStatus();
+  if (!online.connected) { renderSlots(); return null; }
+  const res = await online.social("saveList", { payload: {} });
+  if (res?.ok) {
+    slots = res.slots; autoBackups = res.autoBackups ?? [];
+    saveStatus.rev = res.rev;
+    const serverLog = (res.log ?? []).map((e) => ({ ...e, src: "server" }));
+    const localLog = localSaveLog().map((e) => ({ ...e, src: "máy này" }));
+    const merged = [...serverLog, ...localLog].sort((a, b) => b.ts - a.ts).slice(0, 60);
+    document.getElementById("save-log").innerHTML = merged
+      .map((e) => `<div>${new Date(e.ts).toLocaleString("vi-VN")} · <b>${esc(e.kind)}</b> ${esc(e.detail)} <span class="mg-muted">(${esc(e.src)})</span></div>`)
+      .join("") || "—";
+    renderSlots(); renderStatus();
+  }
+  return res;
+}
+async function switchSlot(id) {
+  const bar = loadingBar("Đang chuyển nhân vật…");
+  bar.step(30, "Tự lưu nhân vật hiện tại…");
+  await syncSave("before-switch", true);
+  bar.step(65, "Tải nhân vật đã chọn từ server…");
+  const res = await online.social("saveSwitch", { payload: { id } });
+  if (!res?.ok) { bar.hide(); toast("Không chuyển được: " + (res?.reason ?? "")); return res; }
+  const { applyBlob } = await import("./save-core.js");
+  if (res.blob) applyBlob(res.blob, res);
+  store.s.name = res.name; store.s.slotId = id; store.s.saveRev = res.rev;
+  saveStatus.rev = res.rev; store.save();
+  bar.done(`✅ Đang chơi: ${res.name} Lv${res.level}`);
+  toast(`▶️ Đã chuyển sang ${res.name} (Lv${res.level}, ${fmt(res.cash)})`);
+  await refresh();
+  return res;
+}
+async function restoreSlot(id) {
+  if (!confirm("Khôi phục mốc sao lưu này? Hệ thống tự chụp mốc hiện tại trước khi khôi phục.")) return null;
+  const bar = loadingBar("Đang khôi phục mốc sao lưu…");
+  bar.step(50, "Server chụp mốc hiện tại + áp bản đã chọn…");
+  const res = await online.social("saveRestore", { payload: { id } });
+  if (res?.ok) {
+    const { applyBlob } = await import("./save-core.js");
+    if (res.blob) applyBlob(res.blob, res);
+    saveStatus.rev = res.rev; store.s.saveRev = res.rev; store.save();
+    bar.done("✅ Đã khôi phục mốc sao lưu");
+    toast("↩️ Đã khôi phục sao lưu (mốc trước khôi phục vẫn còn trong danh sách tự động).");
+  } else { bar.hide(); toast("Khôi phục lỗi: " + (res?.reason ?? "")); }
+  await refresh();
+  return res;
+}
+async function deleteSlot(id) {
+  const s = slots.find((x) => x.id === id);
+  if (!confirm(`Xóa hẳn ${s?.backup ? "bản sao lưu" : "nhân vật"} "${s?.name}"? Không khôi phục được.`)) return null;
+  const res = await online.social("saveDelete", { payload: { id, confirm: true } });
+  toast(res?.ok ? "🗑️ Đã xóa." : "Xóa lỗi: " + (res?.reason ?? ""));
+  await refresh();
+  return res;
+}
+async function doExport(id = "") {
+  const exp = await exportSave(id);
+  downloadSave(exp);
+  toast("⬇️ Đã xuất file save JSON (không chứa token/mật khẩu).");
+  return exp;
+}
+
+document.getElementById("btn-export").onclick = () => doExport("");
+document.getElementById("import-file").onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const bar = loadingBar("Đang nhập file save…");
+  bar.step(50, "Kiểm tra hợp lệ + chữ ký server + migration schema…");
+  const res = await importSave(await f.text());
+  bar.done(res.ok ? "✅ Nhập save xong" : "⚠️ Nhập lỗi: " + res.reason);
+  document.getElementById("import-note").textContent = res.note ?? (res.ok ? "Đã nhập thành ô lưu mới." : "");
+  await refresh();
+};
+document.getElementById("btn-create").onclick = async () => {
+  const name = document.getElementById("new-name").value.trim();
+  if (!name) { toast("Nhập tên nhân vật mới trước."); return null; }
+  const res = online.connected
+    ? await online.social("saveCreate", { payload: { name, char: 1 } }) : null;
+  toast(res?.ok ? `➕ Đã tạo nhân vật ${name}. Bấm "Chọn nhân vật này" để chơi.` : "Tạo lỗi: " + (res?.reason ?? "cần online"));
+  await refresh();
+  return res;
+};
+// Cài đặt: đổi là tự lưu ngay, không nút lưu.
+const set = store.s.settings ?? {};
+document.getElementById("set-controls").value = set.controls ?? "joystick";
+document.getElementById("set-effects").value = String(set.effects ?? 2);
+document.getElementById("set-sound").checked = store.s.soundOn !== false;
+document.getElementById("set-music").checked = !!store.s.musicOn;
+function applySettings() {
+  store.s.settings = {
+    controls: document.getElementById("set-controls").value,
+    effects: Number(document.getElementById("set-effects").value),
+    quality: store.s.settings?.quality ?? "auto",
+    joystickSize: store.s.settings?.joystickSize ?? 118,
+  };
+  store.s.auraOthers = store.s.settings.effects;
+  store.s.soundOn = document.getElementById("set-sound").checked;
+  store.s.musicOn = document.getElementById("set-music").checked;
+  store.save(); // auto-save phát hiện thay đổi và tự đồng bộ
+  renderStatus();
+}
+for (const id of ["set-controls", "set-effects", "set-sound", "set-music"]) {
+  document.getElementById(id).addEventListener("change", applySettings);
+}
+
+connectOnline("save", {
+  onStatus: (on, note) => {
+    const el = document.getElementById("status-pill");
+    el.textContent = on ? "🟢 Online — tự động đồng bộ" : `🔴 ${note ?? "Offline — chờ đồng bộ"}`;
+    el.classList.toggle("online", on);
+    if (on) setTimeout(refresh, 800);
+  },
+  onWelcome: () => setTimeout(refresh, 400),
+});
+renderStatus();
+window.__mapgame = {
+  page: "save",
+  state: () => ({ slots, autoBackups, rev: saveStatus.rev, savedAt: saveStatus.savedAt,
+    name: store.s.name, cash: store.s.cash, level: store.s.level,
+    slotId: store.s.slotId, online: online.connected,
+    schemaVersion: store.s.schemaVersion ?? SAVE_SCHEMA, autosave: autosaveState() }),
+  refresh, switchSlot, restoreSlot, deleteSlot, doExport,
+  create: async (name) => {
+    document.getElementById("new-name").value = name;
+    return document.getElementById("btn-create").onclick();
+  },
+  importText: (t) => importSave(t),
+  exportData: (id = "") => exportSave(id),
+};
+</script>
+</body>
+</html>

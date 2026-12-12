@@ -775,6 +775,9 @@ async function guard(move) {
 
 async function finishNpc(win) {
   mode = "finished";
+  // Kết quả hiện ngay, thưởng/XP cộng async sau (không để result null
+  // trong lúc chờ server như trước).
+  result = { win, title: win ? "🏆 KO! Bạn thắng!" : "😵 Bạn bị KO!", text: "Đang cộng thưởng…" };
   const foeName = foe.name;
   if (win) {
     foe.actor.dead = true;
@@ -1576,7 +1579,7 @@ async function arenaOp(action, payload = {}, opts = {}) {
       team: opts.team ?? Number($("arena-team")?.value ?? -1),
       startWave: opts.startWave ?? Number($("arena-wave")?.value ?? 1),
       ...payload,
-    });
+    }, 30000);
     if (!res || res.ok === false) {
       const reasons = {
         room_full: "Phòng đã đầy (tối đa theo chế độ).",
@@ -1608,8 +1611,11 @@ const arenaQuick = (modeValue, opts = {}) => arenaOp("arenaQuick",
   { mode: modeValue ?? $("arena-mode").value }, opts);
 
 async function arenaLeave() {
-  if (!arena) return false;
-  if (online.connected) await online.social("arenaLeave", {});
+  // Luôn báo server rời phòng kể cả khi local chưa kịp áp arena state
+  // (máy chậm): nếu return sớm, server vẫn giữ mình trong phòng cũ và
+  // lần vào phòng sau bị already_in_room.
+  if (online.connected) await online.social("arenaLeave", {}, 30000);
+  if (!arena) return true;
   arena = null;
   arenaPrevDead = false;
   clearArenaActors();

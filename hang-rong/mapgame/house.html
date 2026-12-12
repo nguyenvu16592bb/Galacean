@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<link rel="icon" href="../assets/img/icon-192.png" />
+<meta name="theme-color" content="#e8590c" />
+<title>Nhà cửa — Ông Chủ Chợ Lớn</title>
+<link rel="stylesheet" href="common.css" />
+<style>
+  body { background: linear-gradient(160deg,#ffe8cc,#d3f9d8 65%,#fff3bf); }
+  .tier { background:#fff; border:2px solid #ffe8cc; border-radius:16px; padding:12px; margin:10px 0; }
+  .tier.locked { opacity:.65; } .tier.active { border-color:#e8590c; box-shadow:0 6px 18px rgba(232,89,12,.25); }
+  #house-canvas { display:block; width:100%; height:330px; border-radius:16px; border:3px solid #e8590c; touch-action:none; }
+  .furn { display:inline-flex; flex-direction:column; align-items:center; gap:2px; background:#fff;
+    border:2px solid #ffe8cc; border-radius:14px; padding:9px 7px; margin:4px; font-weight:800; font-size:12px; cursor:pointer; }
+  .furn.sel { border-color:#e8590c; background:#fff4e6; }
+  .furn .em { font-size:26px; }
+</style>
+</head>
+<body>
+<div class="mg-wrap">
+  <div class="mg-card">
+    <h2>🏠 Nhà cửa tối đa</h2>
+    <p class="mg-muted">Phòng trọ → nhà cấp 4 → nhà phố → sân vườn → biệt thự → cổ trang/hiện đại cao cấp.
+      Mua đất/nâng cấp theo cấp + tiền (trả góp được), sơn tường/sàn/mái, nội thất đặt-xoay-di chuyển
+      trên lưới, ngoại thất sân/cổng/rào/đèn/gara, kho nhà tăng sức chứa, cho thuê phòng,
+      thi nhà đẹp, khách thăm theo quyền, thú cưng. Server validate tiền/sở hữu/bố cục, lưu bền theo nhân vật.</p>
+    <div class="mg-row" style="margin-top:8px">
+      <span class="mg-pill" id="status-pill">🟡 Đang nối…</span>
+      <span class="mg-pill" id="my-pill">—</span>
+      <span class="mg-pill" id="score-pill">⭐ Điểm trang trí 0</span>
+    </div>
+  </div>
+
+  <div class="mg-card">
+    <h2 id="house-title">🏡 Nhà của tôi</h2>
+    <canvas id="house-canvas" width="720" height="330"></canvas>
+    <div class="mg-row" style="margin-top:10px">
+      <label>Tường <input type="color" id="paint-wall" value="#fff3e0" /></label>
+      <label>Sàn <input type="color" id="paint-floor" value="#c98a4b" /></label>
+      <label>Mái <input type="color" id="paint-roof" value="#b23c14" /></label>
+      <button class="mg-btn ghost small" id="btn-paint">🎨 Sơn nhà (1.000.000đ)</button>
+      <button class="mg-btn ghost small" id="btn-view">🔄 Xem ngoài / trong nhà</button>
+    </div>
+    <div class="mg-row" style="margin-top:8px">
+      <label>Quyền khách thăm
+        <select id="access" style="padding:8px;border-radius:10px;font-weight:700">
+          <option value="public">Công khai</option>
+          <option value="friends">Bạn bè</option>
+          <option value="private">Riêng tư</option>
+        </select></label>
+      <label>Phòng cho thuê <input type="number" id="rent-rooms" min="0" max="9" value="0"
+        style="width:64px;padding:8px;border-radius:10px;font-weight:700" /></label>
+      <button class="mg-btn primary small" id="btn-rent">💰 Thu tiền thuê phòng</button>
+      <button class="mg-btn ghost small" id="btn-pet">🐶 Nuôi thú cưng</button>
+    </div>
+    <p class="mg-muted" id="house-info">Chưa có nhà — mua bậc đầu tiên bên dưới.</p>
+  </div>
+
+  <div class="mg-card">
+    <h2>🛋️ Nội thất — chọn món rồi chạm ô lưới trong nhà để đặt</h2>
+    <div id="furniture-list"></div>
+    <div class="mg-row" style="margin-top:8px">
+      <button class="mg-btn ghost small" id="btn-rotate">🔃 Xoay món đang chọn</button>
+      <span class="mg-muted">Chạm món đã đặt để chọn → chạm ô mới để di chuyển; nút xóa bán lại 50%.</span>
+    </div>
+    <div id="placed-list" style="margin-top:8px"></div>
+    <h2 style="margin-top:16px">🌳 Ngoại thất sân</h2>
+    <div id="yard-list"></div>
+  </div>
+
+  <div class="mg-card">
+    <h2>🏗️ Bậc nhà / nâng cấp</h2>
+    <div id="tier-list">Đang tải…</div>
+  </div>
+
+  <div class="mg-card">
+    <h2>🏆 Thi nhà đẹp + thăm nhà hàng xóm</h2>
+    <div id="showcase" class="mg-muted">Đang tải bảng nhà đẹp…</div>
+    <div id="visit-box" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<script type="module">
+import { store, online, fmt, esc, toast, renderNav, connectOnline, refreshCash } from "./common.js";
+
+renderNav("house");
+let catalog = [], furniture = [], yardCatalog = [], house = null, score = 0;
+let viewInside = false, selectedKind = "", selectedUid = "", rot = 0, visiting = null;
+const tierOf = (id) => catalog.find((t) => t.id === id);
+const furnOf = (id) => [...furniture, ...yardCatalog].find((f) => f.id === id);
+
+async function act(action, payload = {}) {
+  if (!online.connected) { toast("Nhà cửa cần online để server validate tiền/sở hữu."); return null; }
+  const res = await online.social(action, { payload });
+  if (res?.ok) {
+    catalog = res.catalog ?? catalog; furniture = res.furniture ?? furniture;
+    yardCatalog = res.yardCatalog ?? yardCatalog;
+    if ("house" in res) house = res.house;
+    if (typeof res.score === "number") score = res.score;
+    if (typeof res.cash === "number") { store.s.cash = res.cash; store.save(); }
+    store.s.houseMirror = house; store.save();
+    render(); refreshCash();
+  } else if (res) {
+    toast("🚫 " + ({ level_required: "Chưa đủ cấp", not_enough_cash: "Không đủ tiền",
+      must_upgrade: "Chỉ nâng lên bậc cao hơn", decor_full: "Nhà đã đầy nội thất",
+      no_house: "Chưa có nhà", already_owned: "Đã có rồi" }[res.reason] ?? res.reason));
+  }
+  return res;
+}
+function render() {
+  const t = house && tierOf(house.tier);
+  document.getElementById("my-pill").textContent = `Lv${store.s.level} · 💰 ${fmt(store.s.cash)}`;
+  document.getElementById("score-pill").textContent = `⭐ Điểm trang trí ${score}`;
+  document.getElementById("house-title").textContent = house
+    ? `${t?.emoji ?? "🏠"} ${t?.name ?? house.tier} của ${store.s.name}` : "🏡 Chưa có nhà";
+  document.getElementById("house-info").textContent = house
+    ? `${t?.rooms ?? 0} phòng · ${t?.floors ?? 0} tầng · kho nhà +${t?.storage ?? 0} món · ` +
+      `nội thất ${house.decor?.length ?? 0}/${t?.decorCap ?? 0} · sân: ${(house.yard ?? []).map((y) => furnOf(y)?.name ?? y).join(", ") || "trống"}` +
+      `${house.pet ? ` · thú cưng ${house.pet}` : ""} · khách thăm ${house.visits ?? 0}` +
+      `${house.loanLeft ? ` · trả góp còn ${fmt(house.loanLeft)}` : ""} · cho thuê ${house.rentRooms ?? 0} phòng`
+    : "Chưa có nhà — mua bậc đầu tiên bên dưới (phòng trọ cần Lv3).";
+  if (house) {
+    document.getElementById("paint-wall").value = house.wallColor;
+    document.getElementById("paint-floor").value = house.floorColor;
+    document.getElementById("paint-roof").value = house.roofColor;
+    document.getElementById("access").value = house.access ?? "public";
+    document.getElementById("rent-rooms").value = house.rentRooms ?? 0;
+  }
+  document.getElementById("tier-list").innerHTML = catalog.map((x) => {
+    const locked = store.s.level < x.levelReq;
+    const active = house?.tier === x.id;
+    return `<div class="tier ${locked ? "locked" : ""} ${active ? "active" : ""}" data-tier="${x.id}">
+      <div style="font-size:19px;font-weight:900">${x.emoji} ${esc(x.name)} ${active ? "⭐ nhà hiện tại" : ""}</div>
+      <div class="mg-muted">${esc(x.style)} · Cần Lv${x.levelReq} · ${fmt(x.price)} ·
+        ${x.rooms} phòng · ${x.floors} tầng · kho +${x.storage} · nội thất tối đa ${x.decorCap} ·
+        thuê phòng ${fmt(x.rentPerDay)}/phòng/ngày</div>
+      ${!active ? `<div class="mg-row" style="margin-top:8px">
+        <button class="mg-btn primary small" data-buy="${x.id}" ${locked ? "disabled" : ""}>
+          ${locked ? `🔒 Cần Lv${x.levelReq}` : house ? "⬆️ Nâng cấp lên bậc này" : "🛒 Mua nhà"}</button>
+        <button class="mg-btn ghost small" data-buy-loan="${x.id}" ${locked ? "disabled" : ""}>🏦 Trả góp (trả trước 20%)</button>
+      </div>` : ""}
+    </div>`;
+  }).join("");
+  document.querySelectorAll("[data-buy]").forEach((b) =>
+    b.onclick = () => act("houBuy", { tier: b.dataset.buy }));
+  document.querySelectorAll("[data-buy-loan]").forEach((b) =>
+    b.onclick = () => act("houBuy", { tier: b.dataset.buyLoan, loan: true }));
+  document.getElementById("furniture-list").innerHTML = furniture.map((f) => `
+    <button class="furn ${selectedKind === f.id ? "sel" : ""}" data-furn="${f.id}">
+      <span class="em">${f.emoji}</span>${esc(f.name)}<span class="mg-muted">${fmt(f.price)} · +${f.points}⭐</span>
+    </button>`).join("");
+  document.querySelectorAll("[data-furn]").forEach((b) => b.onclick = () => {
+    selectedKind = b.dataset.furn; selectedUid = ""; viewInside = true; render();
+    toast(`Chạm ô lưới trong nhà để đặt ${furnOf(selectedKind)?.name}.`);
+  });
+  document.getElementById("placed-list").innerHTML = (house?.decor ?? []).map((d) => `
+    <span class="mg-pill" style="margin:3px">${furnOf(d.kind)?.emoji ?? "🪑"} ${esc(furnOf(d.kind)?.name ?? d.kind)}
+      (${d.x},${d.y}) <button data-remove="${d.uid}" style="border:0;background:none;cursor:pointer">🗑️</button></span>`).join("")
+    || '<span class="mg-muted">Chưa đặt nội thất nào.</span>';
+  document.querySelectorAll("[data-remove]").forEach((b) =>
+    b.onclick = () => act("houDecorRemove", { uid: b.dataset.remove }));
+  document.getElementById("yard-list").innerHTML = yardCatalog.map((f) => {
+    const owned = house?.yard?.includes(f.id);
+    return `<button class="furn" data-yard="${f.id}" ${owned ? "disabled" : ""}>
+      <span class="em">${f.emoji}</span>${esc(f.name)}${owned ? " ✅" : ""}
+      <span class="mg-muted">${fmt(f.price)} · +${f.points}⭐</span></button>`;
+  }).join("");
+  document.querySelectorAll("[data-yard]").forEach((b) =>
+    b.onclick = () => act("houYardBuy", { kind: b.dataset.yard }));
+  draw();
+}
+async function refreshShowcase() {
+  if (!online.connected) return;
+  const res = await online.social("houShowcase", { payload: {} });
+  if (!res?.ok) return;
+  document.getElementById("showcase").innerHTML = res.houses.length ? res.houses.map((h, i) => `
+    <div class="tier"><b>${i + 1}. ${esc(h.name)}</b> Lv${h.level} · ${esc(tierOf(h.tier)?.name ?? h.tier)} ·
+      ⭐ ${h.score} điểm · ${h.decor} nội thất · ${h.visits} lượt thăm
+      <button class="mg-btn primary small" data-visit="${esc(h.name)}" style="margin-left:8px">🚪 Thăm nhà</button></div>`).join("")
+    : "Chưa ai có nhà công khai.";
+  document.querySelectorAll("[data-visit]").forEach((b) => b.onclick = () => visit(b.dataset.visit));
+  return res;
+}
+async function visit(name) {
+  const res = await act("houVisit", { target: name });
+  if (res?.ok) {
+    visiting = res; viewInside = true;
+    document.getElementById("visit-box").innerHTML =
+      `<div class="tier active">🚪 Đang thăm nhà <b>${esc(res.name)}</b> (Lv${res.level}) ·
+       ${esc(tierOf(res.house.tier)?.name ?? res.house.tier)} · ⭐ ${res.score} ·
+       nội thất ${(res.house.decor ?? []).map((d) => furnOf(d.kind)?.emoji ?? "").join(" ")}
+       <button class="mg-btn ghost small" id="btn-leave-visit">Về nhà mình</button></div>`;
+    document.getElementById("btn-leave-visit").onclick = () => {
+      visiting = null; document.getElementById("visit-box").innerHTML = ""; draw();
+    };
+    draw();
+  }
+  return res;
+}
+
+// ---------- Vẽ nhà ngoài/trong ----------
+const cv = document.getElementById("house-canvas");
+const ctx = cv.getContext("2d");
+function draw() {
+  const hs = visiting?.house ?? house;
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = "#aee2ff"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#7ec850"; ctx.fillRect(0, H - 70, W, 70);
+  ctx.font = "34px serif"; ctx.fillText("☀️", W - 60, 46); ctx.fillText("🌳", 24, H - 60);
+  if (!hs) {
+    ctx.font = "bold 26px sans-serif"; ctx.fillStyle = "#7a3410";
+    ctx.fillText("🏗️ Đất trống — mua nhà bên dưới nhé!", 150, 170);
+    return;
+  }
+  const t = tierOf(hs.tier);
+  if (!viewInside) {
+    const floors = t?.floors ?? 1;
+    const bw = 300 + (t?.rooms ?? 1) * 22, bh = Math.min(190, 96 + floors * 34);
+    const x = (W - bw) / 2, y = H - 70 - bh;
+    ctx.fillStyle = hs.wallColor; ctx.fillRect(x, y, bw, bh);
+    ctx.strokeStyle = "rgba(0,0,0,.25)"; ctx.strokeRect(x, y, bw, bh);
+    ctx.fillStyle = hs.roofColor;
+    ctx.beginPath(); ctx.moveTo(x - 26, y); ctx.lineTo(W / 2, y - 74); ctx.lineTo(x + bw + 26, y);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#8d5524"; ctx.fillRect(W / 2 - 26, H - 150, 52, 80);
+    ctx.fillStyle = "#ffe066";
+    for (let f = 0; f < floors; f++) for (let i = 0; i < 4; i++)
+      ctx.fillRect(x + 26 + i * (bw - 70) / 3, y + 16 + f * 40, 32, 30);
+    ctx.font = "30px serif";
+    (hs.yard ?? []).forEach((yId, i) => ctx.fillText(furnOf(yId)?.emoji ?? "🌳", 40 + i * 52, H - 24));
+    if (hs.pet) ctx.fillText("🐶", W - 90, H - 24);
+    ctx.font = "bold 19px sans-serif"; ctx.fillStyle = "#5c3310";
+    ctx.fillText(`${t?.emoji ?? "🏠"} ${t?.name ?? hs.tier} · ⭐${visiting ? visiting.score : score}`, x, 34);
+  } else {
+    ctx.fillStyle = hs.wallColor; ctx.fillRect(30, 24, W - 60, H - 120);
+    ctx.fillStyle = hs.floorColor; ctx.fillRect(30, H - 96, W - 60, 66);
+    const gx = 46, gy = 44, cw = (W - 92) / 12, ch = (H - 150) / 8;
+    ctx.strokeStyle = "rgba(0,0,0,.14)";
+    for (let i = 0; i <= 12; i++) { ctx.beginPath(); ctx.moveTo(gx + i * cw, gy); ctx.lineTo(gx + i * cw, gy + ch * 8); ctx.stroke(); }
+    for (let i = 0; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(gx, gy + i * ch); ctx.lineTo(gx + cw * 12, gy + i * ch); ctx.stroke(); }
+    ctx.font = "30px serif";
+    for (const d of hs.decor ?? []) {
+      if (d.uid === selectedUid) {
+        ctx.fillStyle = "rgba(232,89,12,.3)";
+        ctx.fillRect(gx + d.x * cw, gy + d.y * ch, cw, ch);
+      }
+      ctx.fillText(furnOf(d.kind)?.emoji ?? "🪑", gx + d.x * cw + 6, gy + d.y * ch + 30);
+    }
+    if (hs.pet) ctx.fillText("🐶", gx + 8, H - 44);
+    ctx.font = "bold 17px sans-serif"; ctx.fillStyle = "#5c3310";
+    ctx.fillText(visiting ? `Trong nhà ${visiting.name}` : "Trong nhà — chạm ô để đặt/di chuyển nội thất", 40, 20 + 0);
+  }
+}
+cv.addEventListener("pointerdown", async (e) => {
+  if (!viewInside || visiting || !house) { viewInside = true; draw(); return; }
+  const r = cv.getBoundingClientRect();
+  const px = (e.clientX - r.left) / r.width * cv.width;
+  const py = (e.clientY - r.top) / r.height * cv.height;
+  const gx = 46, gy = 44, cw = (cv.width - 92) / 12, ch = (cv.height - 150) / 8;
+  const cellX = Math.floor((px - gx) / cw), cellY = Math.floor((py - gy) / ch);
+  if (cellX < 0 || cellX > 11 || cellY < 0 || cellY > 7) return;
+  const hit = (house.decor ?? []).find((d) => d.x === cellX && d.y === cellY);
+  if (hit && !selectedUid) { selectedUid = hit.uid; selectedKind = ""; toast("Đã chọn món — chạm ô mới để di chuyển."); draw(); render(); return; }
+  if (selectedUid) {
+    await act("houDecorMove", { uid: selectedUid, x: cellX, y: cellY, rot });
+    selectedUid = "";
+  } else if (selectedKind) {
+    await act("houDecorPlace", { kind: selectedKind, x: cellX, y: cellY, rot });
+  }
+});
+document.getElementById("btn-view").onclick = () => { viewInside = !viewInside; draw(); };
+document.getElementById("btn-rotate").onclick = () => { rot = (rot + 1) % 4; toast(`Góc xoay ${rot * 90}°`); };
+document.getElementById("btn-paint").onclick = () => act("houPaint", {
+  wallColor: document.getElementById("paint-wall").value,
+  floorColor: document.getElementById("paint-floor").value,
+  roofColor: document.getElementById("paint-roof").value,
+});
+// Quyền/phòng thuê: đổi là tự lưu ngay, không nút lưu.
+for (const id of ["access", "rent-rooms"]) {
+  document.getElementById(id).addEventListener("change", () => act("houSettings", {
+    access: document.getElementById("access").value,
+    rentRooms: Number(document.getElementById("rent-rooms").value),
+  }));
+}
+document.getElementById("btn-rent").onclick = async () => {
+  const res = await act("houCollectRent");
+  if (res?.ok) toast(`💰 Thu tiền thuê +${fmt(res.earn)}`);
+};
+document.getElementById("btn-pet").onclick = () => {
+  const pet = prompt("Tên thú cưng (nuôi mới 2.000.000đ):", "Mực");
+  if (pet) act("houSettings", { pet, access: document.getElementById("access").value,
+    rentRooms: Number(document.getElementById("rent-rooms").value) });
+};
+
+connectOnline("house", {
+  onStatus: (on, note) => {
+    const el = document.getElementById("status-pill");
+    el.textContent = on ? "🟢 Online — server validate nhà" : `🔴 ${note ?? "Offline"}`;
+    el.classList.toggle("online", on);
+  },
+  onWelcome: () => setTimeout(async () => { await act("houState"); await refreshShowcase(); }, 500),
+});
+render();
+window.__mapgame = {
+  page: "house",
+  state: () => ({ catalog: catalog.map((t) => t.id), house, score,
+    cash: store.s.cash, level: store.s.level, online: online.connected, viewInside }),
+  act, refresh: async () => { const r = await act("houState"); await refreshShowcase(); return r; },
+  buy: (tier, loan = false) => act("houBuy", { tier, loan }),
+  place: (kind, x, y) => act("houDecorPlace", { kind, x, y, rot: 0 }),
+  visit, showcase: refreshShowcase,
+  setView: (inside) => { viewInside = inside; draw(); },
+};
+</script>
+</body>
+</html>

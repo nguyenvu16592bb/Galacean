@@ -172,9 +172,14 @@ await guard("bán hàng đổi tiền đúng ở 3 khu (phố cổ, làng quê, 
       s0.district === id && s0.unlocked && s0.name === NAME,
       `district=${s0.district} unlocked=${s0.unlocked} name=${s0.name}`);
     const sale = await sellOne(page, id);
+    // Giá có thể kèm bonus sự kiện khu ×1,2 (district.js priceOf) nếu
+    // sự kiện bật/tắt giữa lúc bán và lúc chụp bảng giá.
+    const gain = sale.cashAfter - sale.cashBeforeServe;
+    const validGains = Object.values(sale.prices)
+      .flatMap((p) => [p, Math.round((p * 1.2) / 100) * 100,
+        Math.round((p / 1.2) / 100) * 100]);
     check(`${id}: bán được hàng, tiền tăng đúng giá khu`,
-      sale.served && sale.cashAfter > sale.cashBeforeServe &&
-      Object.values(sale.prices).includes(sale.cashAfter - sale.cashBeforeServe),
+      sale.served && sale.cashAfter > sale.cashBeforeServe && validGains.includes(gain),
       `cash ${sale.cashBeforeServe} -> ${sale.cashAfter} (+${sale.cashAfter - sale.cashBeforeServe}) ` +
       `sold ${sale.soldBefore}->${sale.soldAfter} prices=${JSON.stringify(sale.prices)}`);
     cashAfterSales = sale.cashAfter;

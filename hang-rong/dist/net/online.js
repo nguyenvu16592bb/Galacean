@@ -16,6 +16,11 @@ export class OnlineClient {
         this.onStatus = null;
         this.onWelcome = null;
         this.onSocial = null;
+        /** Push saveUpdated từ tab/máy khác cùng tài khoản (auto-save realtime). */
+        this.onSavePush = null;
+        /** Phiên bản game/schema server báo trong welcome (client cũ tự cập nhật). */
+        this.gameVersion = "";
+        this.schemaVersion = 0;
         this.serverEvent = { name: "", customerMul: 1, endsInSec: 0 };
         this.community = { sold: 0, target: 1000 };
         this.area = "street";
@@ -162,6 +167,8 @@ export class OnlineClient {
                 if (typeof msg.spawnX === "number")
                     this.spawn = { x: msg.spawnX, z: Number(msg.spawnZ ?? 1.2) };
                 this.connected = true;
+                this.gameVersion = String(msg.gameVersion ?? "");
+                this.schemaVersion = Number(msg.schemaVersion ?? 0);
                 this.account = msg.account ?? null;
                 this.applySnapshot(msg);
                 const history = msg.chatHistory ?? [];
@@ -194,9 +201,16 @@ export class OnlineClient {
                 break;
             }
             case "social":
+                if (msg.event === "saveUpdated")
+                    this.onSavePush?.(msg);
                 this.onSocial?.(msg);
                 break;
             case "socialResult": {
+                // Rev save mới nhất từ mọi action ghi (xe/nhà/cấp/save): auto-save
+                // cập nhật để không conflict oan ở lần lưu kế tiếp.
+                if (typeof msg.rev === "number") {
+                    window.dispatchEvent(new CustomEvent("hangrong:social-rev", { detail: { rev: msg.rev, action: msg.action } }));
+                }
                 const action = String(msg.action ?? "");
                 const waiters = this.pendingSocial.get(action) ?? [];
                 this.pendingSocial.delete(action);
@@ -256,9 +270,11 @@ export class OnlineClient {
     sendChat(text) {
         this.send({ type: "chat", text: text.slice(0, 200) });
     }
-    /** Gửi ý định giao dịch, chờ server validate. Timeout 4s → ok=false. */
-    tx(kind, itemId, qty, amount) {
-        const txId = `${Date.now().toString(36)}-${(++this.txSeq).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    /** Gửi ý định giao dịch, chờ server validate. txId truyền vào khi gửi
+     *  lại hàng đợi offline: server chống trùng theo txId, không nhân đôi. */
+    tx(kind, itemId, qty, amount, fixedTxId = "") {
+        const txId = fixedTxId ||
+            `${Date.now().toString(36)}-${(++this.txSeq).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
         return new Promise((resolve) => {
             const timer = window.setTimeout(() => {
                 this.pending.delete(txId);
@@ -268,12 +284,13 @@ export class OnlineClient {
             this.send({ type: "tx", txId, kind, itemId, qty, amount });
         });
     }
-    /** Gửi action xã hội, chờ socialResult cùng action (timeout 12s). */
-    social(action, payload = {}) {
+    /** Gửi action xã hội, chờ socialResult cùng action (timeout 12s mặc định;
+     *  action nặng như vào đấu trường truyền timeout dài hơn cho máy chậm). */
+    social(action, payload = {}, timeoutMs = 12000) {
         if (!this.connected)
             return Promise.resolve(null);
         return new Promise((resolve) => {
-            const timer = window.setTimeout(() => resolve(null), 12000);
+            const timer = window.setTimeout(() => resolve(null), timeoutMs);
             const waiters = this.pendingSocial.get(action) ?? [];
             waiters.push((r) => { window.clearTimeout(timer); resolve(r); });
             this.pendingSocial.set(action, waiters);

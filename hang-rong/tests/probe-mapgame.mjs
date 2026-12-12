@@ -49,8 +49,8 @@ async function newPage(ctx) {
   return page;
 }
 const H = (page, fn, arg) => page.evaluate(fn, arg);
-async function waitFn(page, expr, timeout = 45000) {
-  try { await page.waitForFunction(expr, null, { timeout }); return true; } catch { return false; }
+async function waitFn(page, expr, timeout = 45000, arg = null) {
+  try { await page.waitForFunction(expr, arg, { timeout }); return true; } catch { return false; }
 }
 const mgState = (page) => H(page, () => window.__mapgame.state());
 /** Click thật bằng chuột tại tâm phần tử (tránh locator.click chờ stability). */
@@ -117,10 +117,10 @@ await guard("trang chủ menu + thanh điều hướng Mapgame", async () => {
     navLinks: [...document.querySelectorAll("#mapgame-nav-menu a")].map((a) => a.getAttribute("href")),
     navVisible: document.getElementById("mapgame-nav-menu").offsetParent !== null,
   }));
-  check("trang chủ menu: hiện menu + Chơi tiếp + nav 3 mục mapgame",
+  check("trang chủ menu: hiện menu + Chơi tiếp + nav mapgame đủ mục",
     menu.menuVisible && menu.continueVisible && menu.navVisible &&
-    JSON.stringify(menu.navLinks) === JSON.stringify(
-      ["mapgame/home.html", "mapgame/shop.html", "mapgame/battle.html"]),
+    ["mapgame/home.html", "mapgame/shop.html", "mapgame/battle.html",
+     "mapgame/boss.html", "mapgame/save.html"].every((h) => menu.navLinks.includes(h)),
     JSON.stringify(menu));
   await shot(page, "homepage-menu");
 });
@@ -151,9 +151,12 @@ await guard("Sảnh -> Chợ bán đồ: mua lô + bán lại tiền/kho đúng"
     cards === 26 && before.goods === 26 && before.cash === 500000 && before.name === NAME,
     `cards=${cards} cash=${before.cash}`);
   const buyUnit = before.prices["tra-da"].buy;
+  const stockBefore = before.inventory["tra-da"] ?? 0;
   await clickReal(page, '[data-buy="tra-da"][data-qty="5"]');
-  check("shop: nhập trà đá ×5 vào kho", await waitFn(page,
-    () => (window.__mapgame.state().inventory["tra-da"] ?? 0) === 5, 15000));
+  check("shop: nhập trà đá ×5 vào kho (tăng đúng 5 so với kho đầu)", await waitFn(page,
+    (n) => (window.__mapgame.state().inventory["tra-da"] ?? 0) === n, 15000, stockBefore + 5),
+    `stock ${stockBefore} -> +5`);
+
   const afterBuy = await mgState(page);
   const spent = before.cash - afterBuy.cash;
   check("shop: tiền trừ = hàng (server kẹp giá) + vận chuyển 15.000",
@@ -162,8 +165,9 @@ await guard("Sảnh -> Chợ bán đồ: mua lô + bán lại tiền/kho đúng"
   await shot(page, "shop");
   const sellUnit = afterBuy.prices["tra-da"].sell;
   await clickReal(page, '[data-sell="tra-da"][data-qty="5"]');
-  check("shop: bán lại ×5 hết kho", await waitFn(page,
-    () => (window.__mapgame.state().inventory["tra-da"] ?? 0) === 0, 15000));
+  check("shop: bán lại ×5 kho về mức đầu", await waitFn(page,
+    (n) => (window.__mapgame.state().inventory["tra-da"] ?? 0) === n, 15000, stockBefore),
+    `stock -> ${stockBefore}`);
   const afterSell = await mgState(page);
   check("shop: tiền bán lại tăng đúng giá bán ×5",
     afterSell.cash - afterBuy.cash === sellUnit * 5,

@@ -1,5 +1,5 @@
 /* Service worker Ông Chủ Chợ Lớn — cache asset để chơi offline sau lần tải đầu. */
-const CACHE = "hangrong-v9";
+const CACHE = "hangrong-v10"; // auto-save schema v3
 const CORE = [
   ".", "index.html", "manifest.webmanifest",
   "assets/img/key-art.webp", "assets/img/characters.webp", "assets/img/goods.webp",
@@ -7,7 +7,9 @@ const CORE = [
   "assets/models/ong-chu-cho-lon-map.glb",
   "dist/main.js", "dist/data/titles.js", "dist/data/levels.js", "dist/data/bosses.js", "dist/world/aura.js",
   "mapgame/home.html", "mapgame/shop.html", "mapgame/battle.html",
-  "mapgame/boss.html", "mapgame/pvp.html", "mapgame/combo-engine.js",
+  "mapgame/boss.html", "mapgame/boss-battle.html", "mapgame/pvp.html",
+  "mapgame/pvp-battle.html", "mapgame/vehicles.html", "mapgame/house.html",
+  "mapgame/save.html", "mapgame/save-core.js", "mapgame/combo-engine.js",
   "mapgame/common.js", "mapgame/common.css",
   "mapgame/district.js", "mapgame/district-data.js",
   "mapgame/pho-co.html", "mapgame/cho-ben-thanh.html", "mapgame/ben-song.html",
@@ -29,6 +31,12 @@ self.addEventListener("install", (e) => {
       .then((c) => Promise.allSettled(CORE.map((u) => c.add(u))))
       .then(() => self.skipWaiting())
   );
+});
+
+// Client cũ tự cập nhật: trang đã lưu tiến trình rồi gửi SKIP_WAITING,
+// SW mới kích hoạt ngay, cache cũ bị xóa ở activate, trang tự tải lại.
+self.addEventListener("message", (e) => {
+  if (e.data?.type === "SKIP_WAITING") void self.skipWaiting();
 });
 
 self.addEventListener("activate", (e) => {
