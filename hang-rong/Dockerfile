@@ -10,7 +10,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /hangrong-server .
 
 # ---- Runtime nhỏ ----
 FROM alpine:3.20
-RUN apk add --no-cache ca-certificates tzdata \
+RUN apk add --no-cache ca-certificates tzdata su-exec \
  && addgroup -S game && adduser -S game -G game \
  && mkdir -p /app /data && chown -R game:game /app /data
 WORKDIR /app
@@ -31,6 +31,6 @@ ENV HOST=0.0.0.0 \
     SOCIAL_DATA_FILE=/data/hangrong-social.json \
     NEIGHBOR_DATA_FILE=/data/hangrong-neighbor.json \
     SHOPPRO_DATA_FILE=/data/hangrong-shoppro.json
-USER game
 EXPOSE 8080
-CMD ["/app/hangrong-server"]
+# Volume Railway mount /data thuộc root: chown rồi hạ quyền chạy bằng user game.
+CMD ["sh", "-c", "mkdir -p /data && chown game:game /data 2>/dev/null; exec su-exec game /app/hangrong-server"]
