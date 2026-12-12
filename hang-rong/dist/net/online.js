@@ -33,6 +33,10 @@ export class OnlineClient {
          *  lúc nhận, để client nội suy mà không phụ thuộc giờ hệ thống máy. */
         this.serverClock = null;
         this.heartbeatTimer = 0;
+        /** Mốc nhận snapshot/pong gần nhất (performance.now) — watchdog nửa-mở. */
+        this.lastSnapshotAt = null;
+        /** Server đóng với mã 4001: phiên mới thay thế, không tự nối lại nữa. */
+        this.replacedByNewSession = false;
         this.pendingSocial = new Map();
         this.url = "";
         this.name = "";
@@ -51,86 +55,157 @@ export class OnlineClient {
         this.char = char;
         this.token = token;
         this.manualClose = false;
+        this.replacedByNewSession = false;
         this.open();
     }
-    open() {
+    /** Socket hiện tại còn sống (đang nối hoặc đã mở) thì không mở thêm. */
+    socketAlive() {
+        return Boolean(this.ws) &&
+            (this.ws.readyState === WebSocket.CONNECTING ||
+                this.ws.readyState === WebSocket.OPEN);
+    }
+    /** Đóng socket cũ + gỡ handler để sự kiện của nó không đá socket mới. */
+    dropSocket() {
+        const old = this.ws;
+        this.ws = null;
+        if (!old)
+            return;
+        old.onopen = null;
+        old.onmessage = null;
+        old.onclose = null;
+        old.onerror = null;
         try {
-            this.ws = new WebSocket(this.url);
+            old.close();
+        }
+        catch { /* đã đóng */ }
+    }
+    open() {
+        if (this.socketAlive())
+            return;
+        this.dropSocket();
+        let ws;
+        try {
+            ws = new WebSocket(this.url);
         }
         catch {
             this.scheduleRetry();
             return;
         }
-        this.ws.onopen = () => {
-            this.retries = 0;
+        this.ws = ws;
+        ws.onopen = () => {
+            if (this.ws !== ws)
+                return; // socket đã bị thay: bỏ qua
+            this.lastSnapshotAt = performance.now(); // ân hạn chờ welcome/snapshot
             this.startHeartbeat();
             this.send({ type: "hello", name: this.name, char: this.char, token: this.token, session: this.sessionId, area: this.area, level: this.helloProfile.level, xp: this.helloProfile.xp, selectedTitle: this.helloProfile.selectedTitle });
         };
-        this.ws.onmessage = (ev) => this.handle(String(ev.data));
-        this.ws.onclose = () => {
+        ws.onmessage = (ev) => {
+            if (this.ws !== ws)
+                return;
+            this.handle(String(ev.data));
+        };
+        ws.onclose = (ev) => {
+            if (this.ws !== ws)
+                return; // socket cũ bị thay không được scheduleRetry
+            this.ws = null;
             const was = this.connected;
             this.connected = false;
             window.clearInterval(this.heartbeatTimer);
             this.players.clear();
             this.failAllPending("disconnected");
+            if (ev.code === 4001) {
+                // replaced-by-new-session: tab/phiên mới đã thay thế, retry chỉ gây
+                // vòng lặp đá socket lẫn nhau nên dừng hẳn, chờ người dùng chủ động.
+                this.replacedByNewSession = true;
+                this.onStatus?.(false, "Đã đăng nhập ở phiên khác — bấm Nối lại nếu muốn chơi ở tab này");
+                return;
+            }
             if (was || this.retries === 0)
                 this.onStatus?.(false, "Mất kết nối — chơi Offline");
             if (!this.manualClose)
                 this.scheduleRetry();
         };
-        this.ws.onerror = () => { };
+        ws.onerror = () => {
+            if (this.ws !== ws)
+                return;
+            /* onclose sẽ xử lý */
+        };
     }
     scheduleRetry() {
-        if (this.manualClose)
+        if (this.manualClose || this.replacedByNewSession)
             return;
         this.retries++;
-        const delay = Math.min(10000, 1000 * Math.pow(1.6, Math.min(6, this.retries - 1)));
+        const base = Math.min(10000, 1000 * Math.pow(1.6, Math.min(6, this.retries - 1)));
+        const delay = Math.round(base * (0.8 + Math.random() * 0.4)); // jitter ±20%
         window.clearTimeout(this.retryTimer);
         this.retryTimer = window.setTimeout(() => this.open(), delay);
-        this.onStatus?.(false, `Offline — thử nối lại sau ${Math.round(delay / 1000)}s (lần ${this.retries})`);
+        this.onStatus?.(false, `Offline — thử nối lại sau ${Math.max(1, Math.round(delay / 1000))}s (lần ${this.retries})`);
     }
     disconnect() {
         this.manualClose = true;
         window.clearTimeout(this.retryTimer);
         window.clearInterval(this.heartbeatTimer);
-        try {
-            this.ws?.close();
-        }
-        catch { /* đã đóng */ }
+        this.dropSocket();
         this.connected = false;
         this.players.clear();
     }
-    /** Ping đều 5s: giữ kết nối + server phát hiện client chết nhanh (30s). */
+    /** Ping đều 5s + watchdog nửa-mở: OPEN mà >10s không snapshot/pong
+     *  (mạng chập, NAT treo, tab ngủ) thì đóng và nối lại sạch. */
     startHeartbeat() {
         window.clearInterval(this.heartbeatTimer);
         this.heartbeatTimer = window.setInterval(() => {
+            if (!this.socketAlive())
+                return;
             if (this.connected)
                 this.sendPing();
+            this.watchdog();
         }, 5000);
+    }
+    watchdog() {
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN)
+            return;
+        if (this.lastSnapshotAt !== null && performance.now() - this.lastSnapshotAt > 10000) {
+            this.dropSocket();
+            this.connected = false;
+            this.players.clear();
+            this.failAllPending("disconnected");
+            window.clearInterval(this.heartbeatTimer);
+            this.onStatus?.(false, "Kết nối treo (không nhận dữ liệu 10s) — đang nối lại…");
+            if (!this.manualClose && !this.replacedByNewSession)
+                this.scheduleRetry();
+        }
+    }
+    /** Quay lại tab/có mạng: socket còn sống thì ping + kiểm watchdog ngay,
+     *  không reconnect mù (tránh đá socket tốt); chết hẳn mới mở mới. */
+    resumeCheck() {
+        if (this.manualClose || this.replacedByNewSession || !this.url)
+            return;
+        if (this.socketAlive()) {
+            if (this.ws.readyState === WebSocket.OPEN) {
+                this.sendPing();
+                this.watchdog();
+            }
+            return;
+        }
+        this.reconnectNow();
     }
     /** Gọi 1 lần lúc boot trang: đóng WS sạch khi rời trang (logout biến mất
      *  khỏi máy khác ngay), tự nối lại khi có mạng / quay lại tab. */
     installLifecycleHooks() {
         window.addEventListener("pagehide", () => {
-            // Không manualClose: bfcache quay lại trang vẫn nối lại được.
-            try {
-                this.ws?.close();
-            }
-            catch { /* đã đóng */ }
+            // Đóng sạch + gỡ handler: không retry khi trang đã ẩn/rời đi;
+            // bfcache quay lại thì pageshow/resumeCheck nối lại.
+            window.clearTimeout(this.retryTimer);
+            window.clearInterval(this.heartbeatTimer);
+            this.dropSocket();
             this.connected = false;
+            this.players.clear();
         });
-        window.addEventListener("pageshow", () => {
-            if (!this.connected && !this.manualClose && this.url)
-                this.reconnectNow();
-        });
-        window.addEventListener("online", () => {
-            if (!this.connected && !this.manualClose && this.url)
-                this.reconnectNow();
-        });
+        window.addEventListener("pageshow", () => this.resumeCheck());
+        window.addEventListener("online", () => this.resumeCheck());
         document.addEventListener("visibilitychange", () => {
-            if (document.visibilityState === "visible" && !this.connected &&
-                !this.manualClose && this.url)
-                this.reconnectNow();
+            if (document.visibilityState === "visible")
+                this.resumeCheck();
         });
     }
     /** Giờ game hiện tại theo server (nội suy từ mốc nhận), null nếu chưa có. */
@@ -141,12 +216,19 @@ export class OnlineClient {
         const t = this.serverClock.dayT + elapsed / dayLengthSec;
         return t - Math.floor(t);
     }
+    /** Nối lại chủ động (nút Nối lại): socket còn sống thì chỉ ping kiểm tra;
+     *  người dùng bấm tay cũng gỡ cờ replaced-by-new-session. */
     reconnectNow() {
         window.clearTimeout(this.retryTimer);
         this.retries = 0;
         this.manualClose = false;
-        if (!this.connected)
-            this.open();
+        this.replacedByNewSession = false;
+        if (this.socketAlive()) {
+            if (this.ws.readyState === WebSocket.OPEN)
+                this.sendPing();
+            return;
+        }
+        this.open();
     }
     send(obj) {
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -163,6 +245,8 @@ export class OnlineClient {
         }
         switch (msg.type) {
             case "welcome": {
+                this.retries = 0; // chỉ reset khi server thật sự nhận phiên
+                this.lastSnapshotAt = performance.now();
                 this.myId = String(msg.id ?? "");
                 if (typeof msg.spawnX === "number")
                     this.spawn = { x: msg.spawnX, z: Number(msg.spawnZ ?? 1.2) };
@@ -179,6 +263,7 @@ export class OnlineClient {
                 break;
             }
             case "snapshot":
+                this.lastSnapshotAt = performance.now();
                 this.applySnapshot(msg);
                 break;
             case "chat":
@@ -195,6 +280,7 @@ export class OnlineClient {
                 break;
             }
             case "pong": {
+                this.lastSnapshotAt = performance.now();
                 const t = Number(msg.t ?? 0);
                 if (t > 0)
                     this.pingMs = Math.max(0, Math.round(performance.now() - t));

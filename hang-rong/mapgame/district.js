@@ -11,7 +11,8 @@
 import { Camera, Color, Ray, Script, Vector2, Vector3, WebGLEngine } from "@galacean/engine";
 import { store, online, fmt, esc, toast, renderNav, pageHref, connectOnline,
   transact, profileState, $, myTitle, titleLabelHtml, titleById, titleForLevel,
-  titleTier, gainXp } from "./common.js";
+  titleTier, gainXp, interact, openInteractPlayer } from "./common.js";
+import { nearestRemoteAt } from "./interact-core.js";
 import { buildAura } from "../dist/world/aura.js";
 import { GOOD_BY_ID } from "../dist/data/catalog.js";
 import { buildChibi, applyFashion, setAnim, updateAnim, box, ball, cyl, cone }
@@ -61,6 +62,12 @@ stage.innerHTML = `
       ${fmt(Math.round(50000 * D.policeMul))} nếu chưa đóng bảo kê hôm nay.</p>
     <h3>🗺️ Chuyển khu nhanh</h3>
     <div id="travel-list"></div>
+    <h3>🤝 Tương tác người chơi</h3>
+    <p class="mg-muted">Click/chạm (hoặc chuột phải) vào nhân vật người chơi khác để kết bạn, giao dịch, thách đấu PvP, tặng quà…</p>
+    <div class="mg-row">
+      <button class="mg-btn small" id="btn-privacy">🔒 Riêng tư</button>
+      <button class="mg-btn small ghost" id="btn-trade-history">🔁 Lịch sử giao dịch</button>
+    </div>
     <div class="mg-row" style="margin-top:8px">
       <a class="mg-btn small ghost" href="${pageHref("../index.html")}">🏠 Trang chủ</a>
       <a class="mg-btn small ghost" href="${pageHref("home.html")}">🏮 Sảnh Mapgame</a>
@@ -1023,7 +1030,51 @@ function wireInput() {
   });
   window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
   const canvas = $("district-canvas");
+  // Click/chạm nhân vật người chơi khác -> bảng tương tác (không di chuyển);
+  // click đất trống -> đi tới; kéo/pinch không tính click.
+  const pickRemote = (clientX, clientY) => {
+    if (!camera || !remotes.size) return null;
+    const rect = canvas.getBoundingClientRect();
+    const list = [];
+    for (const [id, r] of remotes) {
+      const rp = online.players.get(id);
+      if (!rp) continue;
+      const head = screenOf(r.pos.x, 2.0, r.pos.z);
+      const feet = screenOf(r.pos.x, 0, r.pos.z);
+      list.push({
+        id, name: rp.name, presence: rp,
+        head: { x: rect.left + head.x, y: rect.top + head.y },
+        feet: { x: rect.left + feet.x, y: rect.top + feet.y },
+      });
+    }
+    const radius = window.matchMedia?.("(pointer: coarse)").matches ? 58 : 46;
+    return nearestRemoteAt(list, clientX, clientY, radius)?.item ?? null;
+  };
+  const openRemote = (clientX, clientY) => {
+    const hit = pickRemote(clientX, clientY);
+    if (!hit) return false;
+    moveTarget = null; // đứng lại, không chạy tới chỗ vừa click
+    openInteractPlayer(hit.name, { x: clientX, y: clientY }, hit.presence);
+    return true;
+  };
+  let downInfo = null;
+  const activePointers = new Set();
   canvas.addEventListener("pointerdown", (e) => {
+    activePointers.add(e.pointerId);
+    if (e.button !== 0 || activePointers.size > 1) { downInfo = null; return; }
+    downInfo = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (downInfo && e.pointerId === downInfo.id
+      && Math.hypot(e.clientX - downInfo.x, e.clientY - downInfo.y) > 12) downInfo = null;
+  });
+  const endPointer = (e) => {
+    activePointers.delete(e.pointerId);
+    if (!downInfo || e.pointerId !== downInfo.id) return;
+    const quick = performance.now() - downInfo.t < 600;
+    downInfo = null;
+    if (!quick) return;
+    if (openRemote(e.clientX, e.clientY)) return;
     const g = groundPointAt(e.clientX, e.clientY);
     if (!g) return;
     // Chạm khách chờ gần đó = bán; chạm khách ăn quỵt = đuổi theo.
@@ -1032,6 +1083,12 @@ function wireInput() {
       .sort((a, b) => dist2d(g, a.pos) - dist2d(g, b.pos))[0];
     if (nearCustomer?.state === "waiting") { void serve(); return; }
     moveTo(g.x, g.z);
+  };
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", (e) => { activePointers.delete(e.pointerId); downInfo = null; });
+  canvas.addEventListener("contextmenu", (e) => {
+    e.preventDefault(); // chuột phải vào người = bảng tương tác, không menu trình duyệt
+    openRemote(e.clientX, e.clientY);
   });
   canvas.addEventListener("wheel", (e) => {
     camDist = clamp(camDist + Math.sign(e.deltaY) * 1.2, 10, 20);
@@ -1075,6 +1132,8 @@ function wireInput() {
   bind("btn-sound", () => toggleSound());
   $("btn-chat").onclick = () => $("chat-box").classList.toggle("hidden");
   $("btn-panel").onclick = () => { renderPanel(); $("panel").classList.toggle("hidden"); };
+  $("btn-privacy").onclick = () => void interact().then((api) => api?.openPrivacy());
+  $("btn-trade-history").onclick = () => void interact().then((api) => api?.openTradeHistory());
   $("btn-baoke").onclick = () => void payBaoke();
   $("btn-spread").onclick = () => {
     spread = !spread;
@@ -1134,13 +1193,25 @@ setInterval(() => {
   renderStatus(online.connected, online.connected ? "" : "Offline — chơi đơn");
   renderQuest();
 }, 3000);
+// Emote từ người khác: hiện bong bóng trên đầu nhân vật của họ ở khu này.
+void interact().then((api) => api?.setHooks({
+  onEmote: (from, _kind, label) => {
+    const sender = [...remotes.values()].find((r) => r.name === from);
+    if (sender) floater(sender, label);
+  },
+}));
 
 boot().catch((e) => toast(`Không khởi tạo được WebGL: ${e?.message ?? e}`, 8000));
 
 window.__mapgame = {
   page: "district", district: D.id, store, online,
   serve, buyStock, rao, talk, emote, moveTo, unlockDistrict, payBaoke,
-  claimQuest, toggleSound,
+  claimQuest, toggleSound, interact, openInteractPlayer,
+  screenOf: (x, y, z) => {
+    const rect = $("district-canvas").getBoundingClientRect();
+    const p = screenOf(x, y, z);
+    return { x: rect.left + p.x, y: rect.top + p.y };
+  },
   setSpread: (v) => { spread = Boolean(v); renderPanel(); return spread; },
   spawnCustomer: () => Boolean(spawnCustomer()),
   state: () => ({

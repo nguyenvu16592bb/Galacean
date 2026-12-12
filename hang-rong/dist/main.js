@@ -84,6 +84,9 @@ class Game {
         this.auraPreviewTitleId = "";
         this.bubbleAnchors = new Map();
         this.saveCorePromise = null;
+        this.ixMod = null;
+        this.ixApi = null;
+        this.ixPromise = null;
         this.lastPosSavedAt = 0;
         // ---------------- Sự kiện đời thường ----------------
         this.fining = false;
@@ -108,6 +111,52 @@ class Game {
     }
     saveSoon(note = "") {
         void this.saveCore().then((m) => m.saveSoon(note)).catch(() => { });
+    }
+    /** Nạp Player Interaction Pro (bảng click nhân vật, giao dịch, popup lời mời). */
+    interact() {
+        if (!this.ixPromise) {
+            const spec = "../mapgame/interact-core.js";
+            this.ixPromise = import(/* @vite-ignore */ spec)
+                .then((m) => {
+                this.ixMod = m;
+                this.ixApi = m.initInteract({
+                    online, store, fmt, goods: GOOD_BY_ID,
+                    pageHref: (page) => {
+                        const ws = new URLSearchParams(location.search).get("ws");
+                        const [path, hash] = page.split("#");
+                        const base = path.startsWith("../") ? path.slice(3) : `mapgame/${path}`;
+                        return base + (ws ? `${base.includes("?") ? "&" : "?"}ws=${encodeURIComponent(ws)}` : "")
+                            + (hash ? `#${hash}` : "");
+                    },
+                    area: () => this.area,
+                    titleLabel: (prof) => {
+                        const t = titleById(String(prof.title ?? ""))
+                            ?? (Number(prof.level) > 0 ? titleForLevel(Number(prof.level)) : null);
+                        return t ? `${t.icon} ${t.name}` : "";
+                    },
+                    myStats: () => ({
+                        damage: store.damage, defense: store.defense, health: store.healthMax,
+                        beauty: store.beauty, intelligence: store.intelligence,
+                    }),
+                    onDm: (name) => {
+                        ui.chatChannel = "dm";
+                        ui.chatTarget = name;
+                        this.renderChatChannels();
+                    },
+                    onEmote: (from, _kind, label) => {
+                        const remote = [...this.remotes.entries()]
+                            .find(([, r]) => r.label.textContent?.includes(from));
+                        if (remote) {
+                            this.showBubbleAt(remote[1].tx, 2.1, remote[1].tz, label, 2800, this.actorAnchor(remote[1].parts, 2.1), "emote");
+                        }
+                    },
+                    onSyncAccount: async () => { await this.syncAccountFromServer(); },
+                });
+                return this.ixApi;
+            })
+                .catch(() => null);
+        }
+        return this.ixPromise;
     }
     goalRevenue() {
         return Math.round((250000 + (store.s.day - 1) * 120000) * store.district().customerMul);
@@ -182,6 +231,7 @@ class Game {
         this.wireInput();
         online.installLifecycleHooks();
         this.wireOnline();
+        void this.interact(); // nạp sẵn: popup lời mời + bảng click nhân vật
         this.refreshHud();
         this.refreshShelf();
         // Đồng bộ IndexedDB (bản sao save)
@@ -624,6 +674,25 @@ class Game {
                 ui.openPanel(b.dataset.panel);
             });
         });
+        // Riêng tư tương tác (ixPrivacyGet/Set) + lịch sử giao dịch trực tiếp.
+        const privacyBtn = document.createElement("button");
+        privacyBtn.className = "hud-btn";
+        privacyBtn.id = "btn-privacy-hud";
+        privacyBtn.textContent = "🔒 Riêng tư";
+        privacyBtn.addEventListener("click", () => {
+            audio.pop();
+            void this.interact().then((api) => api?.openPrivacy());
+        });
+        $("hud-btns").appendChild(privacyBtn);
+        const tradeHistBtn = document.createElement("button");
+        tradeHistBtn.className = "hud-btn";
+        tradeHistBtn.id = "btn-trade-history-hud";
+        tradeHistBtn.textContent = "🔁 Lịch sử giao dịch";
+        tradeHistBtn.addEventListener("click", () => {
+            audio.pop();
+            void this.interact().then((api) => api?.openTradeHistory());
+        });
+        $("hud-btns").appendChild(tradeHistBtn);
         $("area-bar").innerHTML = AREAS.map((a) => `<button class="area-btn${a.id === this.area ? " sel" : ""}" data-area="${a.id}">${a.emoji} ${a.name}</button>`).join("");
         $("area-bar").querySelectorAll("[data-area]").forEach((b) => {
             b.addEventListener("click", () => this.switchArea(b.dataset.area));
@@ -855,11 +924,20 @@ class Game {
             const quick = performance.now() - downInfo.t < 600;
             downInfo = null;
             if (quick && this.started && !this.creating && !ui.modalOpen() && !ui.panelOpen()) {
+                // Click trúng nhân vật người chơi khác -> bảng tương tác, không di chuyển.
+                if (this.openRemoteAt(e.clientX, e.clientY))
+                    return;
                 this.clickToMove(e.clientX, e.clientY);
             }
         };
         canvas.addEventListener("pointerup", endPointer);
         canvas.addEventListener("pointercancel", (e) => { activePointers.delete(e.pointerId); downInfo = null; });
+        // Chuột phải vào người chơi = bảng tương tác (PC), không hiện menu trình duyệt.
+        canvas.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            if (this.started && !this.creating)
+                this.openRemoteAt(e.clientX, e.clientY);
+        });
     }
     /** Collider tròn động: NPC/khách/công an/người chơi online đứng yên chặn đường. */
     dynamicColliders(exclude) {
@@ -907,6 +985,67 @@ class Game {
             x: ray.origin.x + ray.direction.x * t,
             z: ray.origin.z + ray.direction.z * t,
         };
+    }
+    /**
+     * Chiếu nhân vật remote lên màn hình, tìm người gần điểm click nhất theo
+     * đoạn đầu→chân (ngưỡng px lớn hơn trên cảm ứng). Trúng -> mở bảng tương
+     * tác neo cạnh điểm click và hủy đích di chuyển; trượt -> false để
+     * clickToMove xử lý như cũ.
+     */
+    openRemoteAt(clientX, clientY) {
+        if (!this.remotes.size || !this.camera)
+            return false;
+        const canvas = $("game-canvas");
+        const rect = canvas.getBoundingClientRect();
+        const scale = canvas.width > 0 && canvas.clientWidth > 0
+            ? canvas.width / canvas.clientWidth : 1;
+        const screenOf = (x, y, z) => {
+            const out = new Vector3();
+            this.camera.worldToScreenPoint(new Vector3(x, y, z), out);
+            return { x: rect.left + out.x / scale, y: rect.top + out.y / scale };
+        };
+        const list = [];
+        for (const [id, actor] of this.remotes) {
+            const rp = online.players.get(id);
+            if (!rp)
+                continue;
+            const p = actor.parts.root.transform.position;
+            list.push({
+                name: rp.name,
+                presence: { ...rp },
+                head: screenOf(p.x, 2.0, p.z),
+                feet: screenOf(p.x, 0, p.z),
+            });
+        }
+        const radius = window.matchMedia?.("(pointer: coarse)").matches ? 58 : 46;
+        let hit = null;
+        if (this.ixMod) {
+            hit = this.ixMod.nearestRemoteAt(list, clientX, clientY, radius)?.item ?? null;
+        }
+        else {
+            // Module tương tác chưa nạp xong: tự tính đoạn đầu→chân tại chỗ.
+            let best = Infinity;
+            for (const item of list) {
+                const dx = item.feet.x - item.head.x;
+                const dy = item.feet.y - item.head.y;
+                const len2 = dx * dx + dy * dy;
+                const t = len2 > 0
+                    ? Math.max(0, Math.min(1, ((clientX - item.head.x) * dx + (clientY - item.head.y) * dy) / len2))
+                    : 0;
+                const dist = Math.hypot(clientX - (item.head.x + dx * t), clientY - (item.head.y + dy * t));
+                if (dist <= radius && dist < best) {
+                    best = dist;
+                    hit = item;
+                }
+            }
+        }
+        if (!hit)
+            return false;
+        this.moveTarget = null;
+        this.pendingInteract = null;
+        const found = hit;
+        void this.interact().then((api) => api?.openPlayer(found.name, { x: clientX, y: clientY }, found.presence));
+        return true;
     }
     /** Click/chạm: đi tới điểm đất; click khách/NPC/gian thì tới gần + tương tác. */
     clickToMove(clientX, clientY) {
@@ -1110,6 +1249,9 @@ class Game {
         online.onSocial = (msg) => this.handleSocialEvent(msg);
     }
     handleSocialEvent(msg) {
+        // Player Interaction Pro xử lý trước: popup giao dịch/PvP/kết bạn/quà/emote.
+        if (this.ixApi?.handlePush(msg))
+            return;
         const event = String(msg.event ?? "");
         const from = String(msg.from ?? "");
         switch (event) {
@@ -3021,6 +3163,25 @@ class Game {
             setTier: (n) => { store.s.stallTier = n; store.save(); game.buildCart(); game.buildWorld(); },
             clickGround: (x, y) => game.clickToMove(x, y),
             colliders: () => game.colliders,
+            interact: () => game.interact(),
+            interactState: () => game.ixApi?.state() ?? null,
+            openPlayer: (name) => {
+                const rp = [...online.players.values()].find((r) => r.name === name);
+                void game.interact().then((api) => api?.openPlayer(name, { x: window.innerWidth / 2, y: window.innerHeight / 2 }, rp ? { ...rp } : null));
+            },
+            remoteScreen: (name) => {
+                const entry = [...game.remotes.entries()]
+                    .find(([id]) => online.players.get(id)?.name === name);
+                if (!entry)
+                    return null;
+                const p = entry[1].parts.root.transform.position;
+                const canvas = $("game-canvas");
+                const scale = canvas.width > 0 && canvas.clientWidth > 0
+                    ? canvas.width / canvas.clientWidth : 1;
+                const out = new Vector3();
+                game.camera.worldToScreenPoint(new Vector3(p.x, 1.0, p.z), out);
+                return { x: out.x / scale, y: out.y / scale, wx: p.x, wz: p.z };
+            },
         };
     }
 }

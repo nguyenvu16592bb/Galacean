@@ -1,5 +1,5 @@
 /* Service worker Ông Chủ Chợ Lớn — cache asset để chơi offline sau lần tải đầu. */
-const CACHE = "hangrong-v10"; // auto-save schema v3
+const CACHE = "hangrong-v11"; // auto-save schema v3
 const CORE = [
   ".", "index.html", "manifest.webmanifest",
   "assets/img/key-art.webp", "assets/img/characters.webp", "assets/img/goods.webp",
@@ -10,7 +10,7 @@ const CORE = [
   "mapgame/boss.html", "mapgame/boss-battle.html", "mapgame/pvp.html",
   "mapgame/pvp-battle.html", "mapgame/vehicles.html", "mapgame/house.html",
   "mapgame/save.html", "mapgame/save-core.js", "mapgame/combo-engine.js",
-  "mapgame/common.js", "mapgame/common.css",
+  "mapgame/common.js", "mapgame/common.css", "mapgame/interact-core.js",
   "mapgame/district.js", "mapgame/district-data.js",
   "mapgame/pho-co.html", "mapgame/cho-ben-thanh.html", "mapgame/ben-song.html",
   "mapgame/pho-am-thuc.html", "mapgame/khu-chung-cu.html", "mapgame/lang-que.html",

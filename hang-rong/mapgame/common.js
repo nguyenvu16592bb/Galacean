@@ -8,6 +8,7 @@ import { Store, fmt } from "../dist/core/state.js";
 import { BALANCE } from "../dist/data/config.js";
 import { OnlineClient } from "../dist/net/online.js";
 import { MAX_LEVEL, equippedTitle, titleById, titleForLevel, titleTier } from "../dist/data/titles.js";
+import { GOOD_BY_ID } from "../dist/data/catalog.js";
 
 export { MAX_LEVEL, equippedTitle, titleById, titleForLevel, titleTier };
 
@@ -141,6 +142,35 @@ export function saveCore() {
 export function saveSoon(note = "") {
   void saveCore().then((m) => m.saveSoon(note)).catch(() => {});
 }
+
+/**
+ * Player Interaction Pro dùng chung mọi trang mapgame: bảng tương tác khi
+ * click nhân vật (district.js gọi openInteractPlayer), popup lời mời
+ * giao dịch/PvP/kết bạn/hàng xóm/quà/emote ở bất kỳ trang nào. Push social
+ * đi qua interact trước; event nó không xử lý mới tới hook của trang.
+ */
+let interactPromise = null;
+let interactApi = null;
+export function interact() {
+  if (!interactPromise) {
+    interactPromise = import("./interact-core.js").then((m) => {
+      interactApi = m.initInteract({
+        online, store, fmt, goods: GOOD_BY_ID,
+        pageHref, area: () => online.area, myStats,
+        titleLabel: (prof) => {
+          const t = titleById(prof.title) ?? (prof.level ? titleForLevel(prof.level) : null);
+          return t ? `${t.icon} ${t.name}` : "";
+        },
+        onSyncAccount: async () => { await syncCashFromServer(); },
+      });
+      return interactApi;
+    }).catch(() => null);
+  }
+  return interactPromise;
+}
+export function openInteractPlayer(target, anchor = null, presence = null) {
+  void interact().then((api) => api?.openPlayer(target, anchor, presence));
+}
 export function connectOnline(area, hooks = {}) {
   if (!lifecycleInstalled) { lifecycleInstalled = true; online.installLifecycleHooks(); }
   const url = wsUrl();
@@ -152,7 +182,11 @@ export function connectOnline(area, hooks = {}) {
     return false;
   }
   online.onStatus = (on, note) => hooks.onStatus?.(on, note);
-  online.onSocial = (msg) => hooks.onSocial?.(msg);
+  void interact(); // nạp sẵn để popup lời mời hiện ở mọi trang mapgame
+  online.onSocial = (msg) => {
+    if (interactApi?.handlePush(msg)) return;
+    hooks.onSocial?.(msg);
+  };
   online.onChat = (name, text) => hooks.onChat?.(name, text);
   online.onWelcome = (account) => {
     const localCash = store.s.cash;

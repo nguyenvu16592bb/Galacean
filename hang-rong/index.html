@@ -235,6 +235,44 @@
   #toast { position: fixed; top: calc(112px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
     z-index: 45; background: rgba(40,24,10,.92); color: #ffe9d2; font-weight: 700; padding: 10px 18px;
     border-radius: 18px; max-width: 92vw; text-align: center; display: none; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+
+  /* ---------- Top bar gọn cho mobile (≤640px) ----------
+     Mặc định chỉ 1 hàng thấp: tiền · cấp · online/số người · nút menu ☰.
+     Danh hiệu/giờ/mục tiêu/máu + hàng nút/khu/mapgame gom vào menu mở rộng.
+     Vùng chạm nút ≥40px dù bar nhỏ; 360–430px không tràn/chồng chữ. */
+  #hud-toggle { display: none; }
+  @media (max-width: 640px) {
+    #hud { padding: calc(5px + env(safe-area-inset-top)) 6px 0; }
+    #hud-top { flex-wrap: nowrap; gap: 4px; align-items: stretch; }
+    .pill { font-size: 11px; padding: 4px 8px; gap: 4px; min-height: 32px; }
+    .pill-cash { flex: 0 0 auto; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
+    .pill-level { flex: 0 0 auto; }
+    #xp-wrap { width: 30px; }
+    #status-pill { flex: 1 1 auto; min-width: 0; }
+    #hud-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #btn-reconnect { min-height: 32px; padding: 4px 10px; }
+    #hud-toggle { display: flex; align-items: center; justify-content: center;
+      width: 40px; min-height: 40px; flex: 0 0 auto; pointer-events: auto;
+      background: rgba(255,248,238,.95); color: #6b3a14; font-size: 19px; font-weight: 900;
+      border-radius: 13px; border: 2px solid #f0dcc0; box-shadow: 0 3px 9px rgba(0,0,0,.28); }
+    #hud:not(.hud-expanded) .pill-clock, #hud:not(.hud-expanded) .pill-goal,
+    #hud:not(.hud-expanded) .pill-health, #hud:not(.hud-expanded) #hud-title-pill,
+    #hud:not(.hud-expanded) #hud-btns, #hud:not(.hud-expanded) #area-bar,
+    #hud:not(.hud-expanded) #mapgame-nav-hud { display: none; }
+    #hud.hud-expanded { background: linear-gradient(rgba(40,24,10,.62), rgba(40,24,10,0));
+      border-radius: 0 0 18px 18px; padding-bottom: 8px; }
+    #hud.hud-expanded #hud-top { flex-wrap: wrap; }
+    .hud-btn, .area-btn, #mapgame-nav-hud a { min-height: 40px; display: inline-flex;
+      align-items: center; font-size: 12px; padding: 8px 11px; }
+    #hud-btns, #area-bar, #mapgame-nav-hud { margin-top: 5px; }
+    #event-banner { font-size: 11.5px; padding: 5px 9px; margin-top: 5px; }
+    #toast { top: calc(58px + env(safe-area-inset-top)); }
+    /* Trạng thái auto-save lên ngay dưới top bar, nhỏ gọn (ghi đè inline style) */
+    #autosave-status { top: calc(52px + env(safe-area-inset-top)) !important;
+      bottom: auto !important; left: 6px !important; font-size: 10.5px !important;
+      padding: 3px 9px !important; max-width: 72vw !important; opacity: .94; }
+    #hud.hud-expanded ~ #autosave-status { display: none; }
+  }
   @media (prefers-reduced-motion: reduce) {
     .float-money, .confetti { animation-duration: .01s; }
   }
@@ -246,13 +284,14 @@
 
 <div id="hud" class="hidden">
   <div id="hud-top">
-    <span class="pill">💰 <span id="hud-cash">0đ</span></span>
-    <span class="pill">⭐ Lv<span id="hud-level">1</span><span id="xp-wrap"><span id="xp-bar" style="display:block"></span></span></span>
+    <span class="pill pill-cash">💰 <span id="hud-cash">0đ</span></span>
+    <span class="pill pill-level">⭐ Lv<span id="hud-level">1</span><span id="xp-wrap"><span id="xp-bar" style="display:block"></span></span></span>
     <span class="pill" id="hud-title-pill"><span id="hud-title">🌱 Tân Binh Chợ Lớn</span></span>
-    <span class="pill"><span id="hud-clock">🌅 Ngày 1 · 06:00</span></span>
-    <span class="pill">🎯 <span id="hud-goal">0đ</span><span id="goal-wrap"><span id="goal-bar" style="display:block"></span></span></span>
-    <span class="pill">❤️ <span id="hud-health">50</span></span>
+    <span class="pill pill-clock"><span id="hud-clock">🌅 Ngày 1 · 06:00</span></span>
+    <span class="pill pill-goal">🎯 <span id="hud-goal">0đ</span><span id="goal-wrap"><span id="goal-bar" style="display:block"></span></span></span>
+    <span class="pill pill-health">❤️ <span id="hud-health">50</span></span>
     <span class="pill" id="status-pill"><span id="hud-status">Offline</span><button id="btn-reconnect" class="hidden">Nối lại</button></span>
+    <button id="hud-toggle" aria-label="Mở menu" aria-expanded="false" title="Menu">☰</button>
   </div>
   <div id="hud-btns"></div>
   <div id="area-bar"></div>
@@ -346,6 +385,20 @@
   <button id="load-cancel">Hủy tải</button>
 </div>
 
+<script>
+  // Top bar mobile: nút ☰ mở/thu menu phụ (desktop luôn hiện đầy đủ).
+  (function () {
+    var hud = document.getElementById("hud");
+    var btn = document.getElementById("hud-toggle");
+    if (!hud || !btn) return;
+    btn.addEventListener("click", function () {
+      var open = hud.classList.toggle("hud-expanded");
+      btn.textContent = open ? "✕" : "☰";
+      btn.setAttribute("aria-expanded", String(open));
+      btn.setAttribute("aria-label", open ? "Thu gọn menu" : "Mở menu");
+    });
+  })();
+</script>
 <script>
   // Giữ ?ws= khi sang trang mapgame (kiểm thử offline/online cùng server).
   (function () {

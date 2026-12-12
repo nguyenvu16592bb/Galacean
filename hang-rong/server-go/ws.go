@@ -10,6 +10,20 @@ package main
 // lạc; trả Close frame khi client gửi Close; lỗi giao thức thì gửi Close
 // 1002 (1009 nếu message quá lớn) trước khi đóng. Mọi frame hợp lệ đều
 // gọi onActivity để handler gia hạn read deadline (phát hiện client chết).
+//
+// Ghi: MỘT write-pump goroutine cho mỗi kết nối, mọi goroutine khác chỉ
+// xếp hàng không chặn (sửa disconnect hàng loạt 2026-12-12: trước đây
+// tickLoop/broadcast ghi đồng bộ tuần tự, 1 client chậm chặn snapshot
+// của mọi người tới hết write deadline 10s, lỗi ghi bị bỏ qua nên frame
+// đứt quãng làm trình duyệt đóng 1006). Hai lớp hàng đợi:
+//   - event (chat/txResult/socialResult/welcome/pong): FIFO, trần
+//     eventQueueCap; đầy = client nghẽn kéo dài -> Close 1013.
+//   - state (snapshot/arenaState/pvpState qua WriteState): chỉ giữ bản
+//     MỚI NHẤT theo key, bản cũ chưa gửi bị bỏ (coalesce) — client chậm
+//     không tích lũy snapshot cũ, không bị đá chỉ vì chậm chốc lát.
+// Ping WS do pump gửi mỗi pingInterval (giữ proxy Railway không cắt
+// idle, trình duyệt tự pong). Lỗi ghi bất kỳ -> đóng socket ngay (dòng
+// frame đã hỏng, giữ lại chỉ làm client tự ngắt 1006).
 
 import (
 	"bufio"
@@ -22,6 +36,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -43,6 +58,27 @@ const maxMessageBytes = 64 * 1024
 // frame phân mảnh: mỗi frame nhỏ nhưng nối lại thành message khổng lồ).
 const maxFramesPerMessage = 16
 
+const (
+	// pingInterval: pump gửi ping WS; đủ thưa để không tốn pin/băng
+	// thông, đủ dày để proxy (Railway) không cắt kết nối idle.
+	pingInterval = 20 * time.Second
+	// writeDeadline: 1 frame ghi không xong trong chừng này = đường
+	// xuống coi như chết; chỉ pump của client đó chờ, không ai khác.
+	writeDeadline = 8 * time.Second
+	// eventQueueCap: trần event FIFO chưa gửi; chạm trần mới đá (1013),
+	// chậm chốc lát thì state coalesce + event chờ trong hàng đợi.
+	eventQueueCap = 128
+	// closeFlushGrace: Close() khi Close frame đang chờ pump gửi thì
+	// hoãn đóng socket chừng này để frame kịp ra dây.
+	closeFlushGrace = 600 * time.Millisecond
+	// closeForceAfter: WriteClose xong mà pump kẹt ghi frame khác quá
+	// chừng này thì đóng socket cưỡng bức (không treo goroutine).
+	closeForceAfter = 2 * time.Second
+	// sendBufferBytes: đệm gửi kernel nhỏ để pump phát hiện client chậm
+	// sớm + coalesce, thay vì dồn MB snapshot cũ trong kernel/proxy.
+	sendBufferBytes = 64 * 1024
+)
+
 // protoError là lỗi giao thức RFC 6455 kèm mã Close để trả cho client.
 type protoError struct {
 	code int
@@ -51,15 +87,35 @@ type protoError struct {
 
 func (e *protoError) Error() string { return e.msg }
 
-// WSConn là một kết nối WebSocket đã upgrade xong.
+// outFrame là 1 frame đang chờ pump ghi.
+type outFrame struct {
+	op      byte
+	payload []byte
+}
+
+// WSConn là một kết nối WebSocket đã upgrade xong. Mọi ghi đều qua
+// write-pump (xem đầu file); các method Write* chỉ xếp hàng, không chặn
+// người gọi. An toàn gọi đồng thời từ nhiều goroutine.
 type WSConn struct {
 	conn       net.Conn
 	reader     *bufio.Reader
-	wmu        sync.Mutex // khóa ghi: chỉ 1 goroutine ghi tại 1 thời điểm
-	closed     bool
-	closeSent  bool
-	cmu        sync.Mutex
 	onActivity func() // gọi sau mỗi frame hợp lệ (kể cả pong)
+
+	mu           sync.Mutex // guards các trường dưới
+	closed       bool
+	closeSent    bool
+	closeFlushed bool
+	eventQ       chan outFrame
+	closeQ       chan outFrame
+	statePending map[string][]byte // key -> payload state mới nhất chưa gửi
+	stateNotify  chan struct{}
+	done         chan struct{}
+	pumpOnce     sync.Once
+	forceOnce    sync.Once
+
+	coalesced   atomic.Int64 // số frame state cũ bị bỏ thay bản mới
+	queueFull   atomic.Int64 // số lần event queue đầy (dẫn tới Close 1013)
+	lastWriteOK atomic.Int64 // UnixNano lần ghi thành công gần nhất
 }
 
 // UpgradeWebSocket kiểm tra header rồi hijack kết nối HTTP thành WebSocket.
@@ -105,8 +161,12 @@ func UpgradeWebSocket(w http.ResponseWriter, r *http.Request) (*WSConn, error) {
 	}
 	// Xóa mọi deadline HTTP còn sót sau hijack (Read/Write timeout của
 	// http.Server không được giết WebSocket); handler tự đặt read
-	// deadline theo pong timeout, writeFrame tự đặt deadline ghi.
+	// deadline theo pong timeout, pump tự đặt deadline ghi từng frame.
 	_ = nc.SetDeadline(time.Time{})
+	if tc, ok := nc.(*net.TCPConn); ok {
+		_ = tc.SetWriteBuffer(sendBufferBytes)
+		_ = tc.SetNoDelay(true)
+	}
 	// Dùng buf.Reader của hijack (có thể đã chứa byte client gửi sớm),
 	// không tạo reader mới kẻo mất dữ liệu đã đệm.
 	return &WSConn{conn: nc, reader: buf.Reader}, nil
@@ -118,86 +178,261 @@ func (c *WSConn) SetActivityCallback(fn func()) { c.onActivity = fn }
 // SetReadDeadline đặt deadline đọc (handler gia hạn theo hoạt động).
 func (c *WSConn) SetReadDeadline(t time.Time) { _ = c.conn.SetReadDeadline(t) }
 
-// Close đóng socket (an toàn khi gọi nhiều lần).
-func (c *WSConn) Close() {
-	c.cmu.Lock()
+// Start khởi động write-pump (idempotent; Write* cũng tự gọi).
+func (c *WSConn) Start() { c.ensurePump() }
+
+func (c *WSConn) ensurePump() {
+	c.mu.Lock()
+	if c.eventQ == nil {
+		c.eventQ = make(chan outFrame, eventQueueCap)
+		c.closeQ = make(chan outFrame, 1)
+		c.statePending = make(map[string][]byte)
+		c.stateNotify = make(chan struct{}, 1)
+		c.done = make(chan struct{})
+	}
+	c.mu.Unlock()
+	c.pumpOnce.Do(func() { go c.pump() })
+}
+
+func (c *WSConn) isClosed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
+}
+
+// forceClose đóng socket ngay + dừng pump (idempotent).
+func (c *WSConn) forceClose() {
+	c.ensurePump()
+	c.mu.Lock()
 	if c.closed {
-		c.cmu.Unlock()
+		c.mu.Unlock()
 		return
 	}
 	c.closed = true
-	c.cmu.Unlock()
+	done := c.done
+	c.mu.Unlock()
+	close(done)
 	c.conn.Close()
 }
 
-// writeFrame ghi 1 frame (server -> client: KHÔNG mask, theo RFC 6455).
-func (c *WSConn) writeFrame(opcode byte, payload []byte) error {
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	c.cmu.Lock()
-	closed := c.closed
-	c.cmu.Unlock()
-	if closed {
+// Close đóng kết nối (an toàn khi gọi nhiều lần). Nếu Close frame đang
+// chờ pump gửi (lỗi giao thức / bị thay session) thì hoãn đóng socket
+// closeFlushGrace để frame kịp ra dây; pump gửi xong tự đóng sớm hơn.
+func (c *WSConn) Close() {
+	c.mu.Lock()
+	pending := c.closeSent && !c.closeFlushed && !c.closed
+	c.mu.Unlock()
+	if pending {
+		c.forceOnce.Do(func() {
+			time.AfterFunc(closeFlushGrace, c.forceClose)
+		})
+		return
+	}
+	c.forceClose()
+}
+
+// enqueueEvent xếp 1 frame FIFO không chặn. Hàng đợi đầy = client nghẽn
+// kéo dài: đóng 1013 (client tự reconnect + khôi phục phiên theo
+// session) thay vì để hàng đợi phình vô hạn hay chặn người khác.
+func (c *WSConn) enqueueEvent(op byte, payload []byte) error {
+	c.ensurePump()
+	if c.isClosed() {
 		return errors.New("kết nối đã đóng")
 	}
-	// Deadline ghi 10s để 1 client chậm không kẹt writePump mãi.
-	_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	header := []byte{0x80 | opcode} // FIN=1
-	n := len(payload)
-	switch {
-	case n < 126:
-		header = append(header, byte(n))
-	case n <= 0xFFFF:
-		header = append(header, 126, byte(n>>8), byte(n))
+	select {
+	case c.eventQ <- outFrame{op: op, payload: payload}:
+		return nil
 	default:
-		header = append(header, 127,
-			byte(n>>56), byte(n>>48), byte(n>>40), byte(n>>32),
-			byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+		c.queueFull.Add(1)
+		_ = c.WriteClose(1013, "slow consumer")
+		return errors.New("hàng đợi gửi đầy (client quá chậm)")
 	}
-	if _, err := c.conn.Write(header); err != nil {
-		return err
+}
+
+// tryEnqueueEvent như enqueueEvent nhưng đầy thì bỏ frame (pong đáp ping:
+// mất 1 pong không đáng đá client).
+func (c *WSConn) tryEnqueueEvent(op byte, payload []byte) {
+	c.ensurePump()
+	if c.isClosed() {
+		return
 	}
-	if n > 0 {
-		if _, err := c.conn.Write(payload); err != nil {
-			return err
-		}
+	select {
+	case c.eventQ <- outFrame{op: op, payload: payload}:
+	default:
 	}
+}
+
+// WriteText xếp 1 message text lớp event (không chặn người gọi).
+func (c *WSConn) WriteText(payload []byte) error {
+	return c.enqueueEvent(opText, payload)
+}
+
+// WriteState xếp 1 message lớp state theo key (snapshot/arenaState/
+// pvpState): bản cũ cùng key chưa gửi bị thay bằng bản mới (coalesce),
+// client chậm chỉ nhận trạng thái mới nhất, không tích lũy frame cũ.
+func (c *WSConn) WriteState(key string, payload []byte) {
+	c.ensurePump()
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	if _, exists := c.statePending[key]; exists {
+		c.coalesced.Add(1)
+	}
+	c.statePending[key] = payload
+	c.mu.Unlock()
+	select {
+	case c.stateNotify <- struct{}{}:
+	default:
+	}
+}
+
+// WritePing xếp ping (trình duyệt tự trả pong); pump cũng tự ping đều.
+func (c *WSConn) WritePing() error {
+	c.tryEnqueueEvent(opPing, nil)
 	return nil
 }
 
-// WriteText gửi 1 message text.
-func (c *WSConn) WriteText(payload []byte) error { return c.writeFrame(opText, payload) }
-
-// WritePing gửi ping (trình duyệt tự trả pong).
-func (c *WSConn) WritePing() error { return c.writeFrame(opPing, nil) }
-
-// WriteClose gửi Close frame (tối đa 1 lần) với mã + lý do.
+// WriteClose gửi Close frame (tối đa 1 lần, ưu tiên trước event/state
+// đang chờ) với mã + lý do, rồi đóng socket. Pump kẹt ghi frame khác
+// quá closeForceAfter thì đóng cưỡng bức.
 func (c *WSConn) WriteClose(code int, reason string) error {
-	c.cmu.Lock()
-	if c.closeSent || c.closed {
-		c.cmu.Unlock()
-		return errors.New("close đã gửi hoặc kết nối đã đóng")
-	}
-	c.closeSent = true
-	c.cmu.Unlock()
 	payload := []byte{byte(code >> 8), byte(code)}
 	if len(reason) > 123 {
 		reason = reason[:123]
 	}
 	payload = append(payload, reason...)
-	return c.writeFrame(opClose, payload)
+	return c.enqueueClose(payload)
 }
 
 // writeClosePayload trả Close frame nguyên payload của client (echo).
 func (c *WSConn) writeClosePayload(payload []byte) {
-	c.cmu.Lock()
+	_ = c.enqueueClose(payload)
+}
+
+func (c *WSConn) enqueueClose(payload []byte) error {
+	c.ensurePump()
+	c.mu.Lock()
 	if c.closeSent || c.closed {
-		c.cmu.Unlock()
-		return
+		c.mu.Unlock()
+		return errors.New("close đã gửi hoặc kết nối đã đóng")
 	}
 	c.closeSent = true
-	c.cmu.Unlock()
-	_ = c.writeFrame(opClose, payload)
+	c.mu.Unlock()
+	select {
+	case c.closeQ <- outFrame{op: opClose, payload: payload}:
+	default:
+	}
+	c.forceOnce.Do(func() {
+		time.AfterFunc(closeForceAfter, c.forceClose)
+	})
+	return nil
+}
+
+// Stats cho /health + test: số frame state đã coalesce, event queue đầy,
+// độ dài hàng đợi hiện tại.
+func (c *WSConn) Stats() (coalesced, queueFull int64, queuedEvents, pendingStates int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.coalesced.Load(), c.queueFull.Load(), len(c.eventQ), len(c.statePending)
+}
+
+// pump là goroutine DUY NHẤT ghi socket. Ưu tiên: Close > event FIFO >
+// state mới nhất > ping định kỳ. Lỗi ghi -> đóng kết nối ngay.
+func (c *WSConn) pump() {
+	ticker := time.NewTicker(pingInterval)
+	defer ticker.Stop()
+	for {
+		// Ưu tiên không chặn: close, rồi event, rồi state.
+		select {
+		case f := <-c.closeQ:
+			_ = c.writeFrameRaw(f.op, f.payload)
+			c.mu.Lock()
+			c.closeFlushed = true
+			c.mu.Unlock()
+			c.forceClose()
+			return
+		default:
+		}
+		select {
+		case f := <-c.eventQ:
+			if err := c.writeFrameRaw(f.op, f.payload); err != nil {
+				c.forceClose()
+				return
+			}
+			continue
+		default:
+		}
+		if payload, ok := c.takeState(); ok {
+			if err := c.writeFrameRaw(opText, payload); err != nil {
+				c.forceClose()
+				return
+			}
+			continue
+		}
+		select {
+		case <-c.done:
+			return
+		case f := <-c.closeQ:
+			_ = c.writeFrameRaw(f.op, f.payload)
+			c.mu.Lock()
+			c.closeFlushed = true
+			c.mu.Unlock()
+			c.forceClose()
+			return
+		case f := <-c.eventQ:
+			if err := c.writeFrameRaw(f.op, f.payload); err != nil {
+				c.forceClose()
+				return
+			}
+		case <-c.stateNotify:
+		case <-ticker.C:
+			if err := c.writeFrameRaw(opPing, nil); err != nil {
+				c.forceClose()
+				return
+			}
+		}
+	}
+}
+
+func (c *WSConn) takeState() ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key, payload := range c.statePending {
+		delete(c.statePending, key)
+		return payload, true
+	}
+	return nil, false
+}
+
+// writeFrameRaw ghi 1 frame (server -> client: KHÔNG mask, RFC 6455).
+// CHỈ pump gọi. Header+payload gộp 1 Write để tránh frame đứt quãng.
+func (c *WSConn) writeFrameRaw(opcode byte, payload []byte) error {
+	_ = c.conn.SetWriteDeadline(time.Now().Add(writeDeadline))
+	n := len(payload)
+	frame := make([]byte, 0, n+10)
+	frame = append(frame, 0x80|opcode) // FIN=1
+	switch {
+	case n < 126:
+		frame = append(frame, byte(n))
+	case n <= 0xFFFF:
+		frame = append(frame, 126, byte(n>>8), byte(n))
+	default:
+		frame = append(frame, 127,
+			byte(n>>56), byte(n>>48), byte(n>>40), byte(n>>32),
+			byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+	}
+	frame = append(frame, payload...)
+	for len(frame) > 0 {
+		m, err := c.conn.Write(frame)
+		if err != nil {
+			return err
+		}
+		frame = frame[m:]
+	}
+	c.lastWriteOK.Store(time.Now().UnixNano())
+	return nil
 }
 
 // ReadMessage đọc 1 message text hoàn chỉnh (nối continuation nếu có).
@@ -219,7 +454,7 @@ func (c *WSConn) ReadMessage() ([]byte, error) {
 		}
 		switch op {
 		case opPing:
-			_ = c.writeFrame(opPong, payload)
+			c.tryEnqueueEvent(opPong, payload)
 		case opPong:
 			// Chỉ cần ghi nhận hoạt động (readFrame đã gọi onActivity).
 		case opClose:

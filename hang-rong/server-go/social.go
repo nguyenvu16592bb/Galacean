@@ -310,13 +310,7 @@ func (h *hub) handleSocial(p *player, msg clientMsg) {
 	if payload, err := json.Marshal(reply); err == nil && p.conn != nil {
 		_ = p.conn.WriteText(payload)
 	}
-	for _, push := range pushes {
-		for _, to := range push.to {
-			if to.conn != nil {
-				_ = to.conn.WriteText(push.payload)
-			}
-		}
-	}
+	h.writePushes(pushes)
 }
 
 // readOnlyActions không đổi dữ liệu bền.
@@ -345,6 +339,9 @@ var readOnlyActions = map[string]bool{
 	"houState": true, "houShowcase": true,
 	"shpMyShop": true, "shpMarketSearch": true, "shpHistory": true,
 	"shpNotifyList": true,
+	// Player Interaction Pro: chỉ đọc (module tự lưu store riêng).
+	"ixProfile": true, "ixPrivacyGet": true, "ixTradeState": true,
+	"ixTradeHistory": true, "ixGiftHistory": true,
 }
 
 // socialLocked xử lý 1 action dưới hub.mu, trả reply + các push.
@@ -375,6 +372,8 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 		reply, pushes = h.houseLocked(p, msg, now)
 	case strings.HasPrefix(msg.Action, "shp"):
 		reply, pushes = h.shopProLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "ix"):
+		reply, pushes = h.interactionLocked(p, msg, now)
 	default:
 		reply, pushes = h.socialLegacyLocked(p, msg, now)
 	}
@@ -401,7 +400,9 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 // savePushActions: action ghi làm đổi dữ liệu nhân vật bền vững.
 func savePushActions(action string) bool {
 	for _, prefix := range []string{"save", "veh", "hou", "shp", "nb"} {
-		if strings.HasPrefix(action, prefix) { return true }
+		if strings.HasPrefix(action, prefix) {
+			return true
+		}
 	}
 	switch action {
 	case "xpGain", "titleSelect", "titleClaim", "friendRespond", "friendRemove",

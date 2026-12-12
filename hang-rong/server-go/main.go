@@ -9,6 +9,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -24,6 +25,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -47,6 +49,17 @@ const (
 	chatSpamMax    = 5
 	chatSpamWindow = 5 * time.Second
 	tickInterval   = 100 * time.Millisecond // snapshot 10 Hz
+	// readTimeout: không nhận frame hợp lệ nào trong chừng này mới coi
+	// client chết. Pump ping WS 20s/lần (ws.go) nên client rảnh vẫn có
+	// pong gia hạn; 70s cho điện thoại khóa màn hình/chuyển mạng/tunnel
+	// ngắn không bị đá oan (trước 30s). Reconnect cùng session thay thế
+	// bóng ma ngay nên ghost tối đa 70s không nhân đôi nhân vật.
+	readTimeout = 70 * time.Second
+	// Trần move/ping mỗi client (vượt thì BỎ gói thừa, không disconnect):
+	// client thật move 10Hz + ping 5s/lần, trần này chỉ chặn flood làm
+	// nghẽn hub.mu / hàng đợi pong khi đông người.
+	moveRateMax = 60 // move/giây/client
+	pingRateMax = 20 // ping app-level/10 giây/client
 	saveDebounce   = time.Second
 	startingCash   = 500000
 	txIDHistoryMax = 500
@@ -384,6 +397,8 @@ type player struct {
 	hasMoved bool
 	lastMove time.Time
 	chatAt   []time.Time
+	moveAt   []time.Time
+	pingAt   []time.Time
 
 	area       string
 	accountKey string
@@ -452,6 +467,13 @@ type hub struct {
 
 	dataFile  string
 	saveTimer *time.Timer
+	saveMu    sync.Mutex // tuần tự hóa saveNow (timer + shutdown không ghi chồng file tmp)
+	tickSeq   int64      // chỉ tickLoop chạm
+
+	// Thống kê disconnect (health): session bị thay khi reconnect chồng,
+	// thời gian tick lâu nhất (ms) — tick phình = hub bị chặn ở đâu đó.
+	replacedSessions atomic.Int64
+	tickMaxMs        atomic.Int64
 
 	// Xã hội.
 	guilds        map[string]*guild
@@ -575,9 +597,104 @@ func (h *hub) stashAllLocked() {
 	}
 }
 
+
+// clone*ForSave: sao chép SÂU mọi trường tham chiếu (map/slice/RawMessage/
+// con trỏ) dưới hub.mu để saveNow marshal + ghi file NGOÀI khóa mà không
+// đua dữ liệu với handler đang sửa account (bản cũ copy nông Slots/
+// Vehicles/House/SaveBlob: marshal ngoài khóa có thể đọc map đang bị ghi
+// -> panic concurrent map iteration/write, giết cả server).
+func cloneStrIntMap(m map[string]int) map[string]int {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]int, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func cloneStrI64Map(m map[string]int64) map[string]int64 {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]int64, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func cloneVehicle(v vehicleState) vehicleState {
+	v.Upgrades = cloneStrIntMap(v.Upgrades)
+	v.Accessories = append([]string(nil), v.Accessories...)
+	return v
+}
+
+func cloneVehicles(vs []vehicleState) []vehicleState {
+	if vs == nil {
+		return nil
+	}
+	out := make([]vehicleState, len(vs))
+	for i, v := range vs {
+		out[i] = cloneVehicle(v)
+	}
+	return out
+}
+
+func cloneHouse(hs *houseState) *houseState {
+	if hs == nil {
+		return nil
+	}
+	cp := *hs
+	cp.Decor = append([]decorItem(nil), hs.Decor...)
+	cp.Yard = append([]string(nil), hs.Yard...)
+	return &cp
+}
+
+func cloneSlot(sl saveSlot) saveSlot {
+	sl.Inventory = cloneStrIntMap(sl.Inventory)
+	sl.TitleRewards = append([]string(nil), sl.TitleRewards...)
+	sl.BossKills = cloneStrIntMap(sl.BossKills)
+	sl.BossBestMs = cloneStrI64Map(sl.BossBestMs)
+	sl.Blob = append(json.RawMessage(nil), sl.Blob...)
+	sl.Vehicles = cloneVehicles(sl.Vehicles)
+	sl.House = cloneHouse(sl.House)
+	return sl
+}
+
+func cloneAccountForSave(acc *account) *account {
+	cp := *acc
+	cp.Inventory = cloneStrIntMap(acc.Inventory)
+	cp.TxIDs = append([]string(nil), acc.TxIDs...)
+	cp.SaveOpIDs = append([]string(nil), acc.SaveOpIDs...)
+	cp.Friends = append([]string(nil), acc.Friends...)
+	cp.Blocked = append([]string(nil), acc.Blocked...)
+	cp.FriendRequests = append([]string(nil), acc.FriendRequests...)
+	cp.Friendliness = cloneStrIntMap(acc.Friendliness)
+	cp.TitleRewards = append([]string(nil), acc.TitleRewards...)
+	cp.BossKills = cloneStrIntMap(acc.BossKills)
+	cp.BossBestMs = cloneStrI64Map(acc.BossBestMs)
+	cp.RatingsReceived = append([]rating(nil), acc.RatingsReceived...)
+	cp.Mail = append([]mailItem(nil), acc.Mail...)
+	cp.SaveLog = append([]saveLogEntry(nil), acc.SaveLog...)
+	cp.SaveBlob = append(json.RawMessage(nil), acc.SaveBlob...)
+	cp.Vehicles = cloneVehicles(acc.Vehicles)
+	cp.House = cloneHouse(acc.House)
+	if acc.Slots != nil {
+		cp.Slots = make([]saveSlot, len(acc.Slots))
+		for i, sl := range acc.Slots {
+			cp.Slots[i] = cloneSlot(sl)
+		}
+	}
+	return &cp
+}
+
 // saveNow ghi snapshot nguyên tử (file tạm + rename). Account
 // ephemeral không được ghi.
 func (h *hub) saveNow() {
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
 	h.mu.Lock()
 	h.stashAllLocked()
 	snap := diskSnapshot{
@@ -591,34 +708,7 @@ func (h *hub) saveNow() {
 		if acc.ephemeral {
 			continue
 		}
-		cp := *acc
-		cp.Inventory = make(map[string]int, len(acc.Inventory))
-		for k, v := range acc.Inventory {
-			cp.Inventory[k] = v
-		}
-		cp.TxIDs = append([]string(nil), acc.TxIDs...)
-		cp.SaveOpIDs = append([]string(nil), acc.SaveOpIDs...)
-		cp.Slots = append([]saveSlot(nil), acc.Slots...)
-		cp.SaveLog = append([]saveLogEntry(nil), acc.SaveLog...)
-		cp.Friends = append([]string(nil), acc.Friends...)
-		cp.Blocked = append([]string(nil), acc.Blocked...)
-		cp.FriendRequests = append([]string(nil), acc.FriendRequests...)
-		cp.Friendliness = make(map[string]int, len(acc.Friendliness))
-		for k, v := range acc.Friendliness {
-			cp.Friendliness[k] = v
-		}
-		cp.TitleRewards = append([]string(nil), acc.TitleRewards...)
-		if acc.BossKills != nil {
-			cp.BossKills = make(map[string]int, len(acc.BossKills))
-			for k, v := range acc.BossKills { cp.BossKills[k] = v }
-		}
-		if acc.BossBestMs != nil {
-			cp.BossBestMs = make(map[string]int64, len(acc.BossBestMs))
-			for k, v := range acc.BossBestMs { cp.BossBestMs[k] = v }
-		}
-		cp.RatingsReceived = append([]rating(nil), acc.RatingsReceived...)
-		cp.Mail = append([]mailItem(nil), acc.Mail...)
-		snap.Accounts[key] = &cp
+		snap.Accounts[key] = cloneAccountForSave(acc)
 	}
 	for name, g := range h.guilds {
 		cp := *g
@@ -628,6 +718,7 @@ func (h *hub) saveNow() {
 	}
 	for _, l := range h.vehListings {
 		cp := *l
+		cp.Vehicle = cloneVehicle(l.Vehicle)
 		snap.VehListings = append(snap.VehListings, &cp)
 	}
 	for _, l := range h.listings {
@@ -759,19 +850,65 @@ func (h *hub) onlineCount() int {
 	return n
 }
 
-// broadcast gửi payload cho mọi client đã hello (ghi ngoài khóa để
-// một client chậm không chặn hub; writeFrame tự có deadline 10s).
+// broadcast gửi payload lớp EVENT cho mọi client đã hello (chat...).
+// Chỉ xếp hàng vào write-pump từng client: không chặn hub/tick, client
+// chậm không kéo người khác (xem ws.go).
 func (h *hub) broadcast(payload []byte) {
+	for _, c := range h.helloConns() {
+		_ = c.WriteText(payload)
+	}
+}
+
+// broadcastState như broadcast nhưng lớp STATE theo key: client chậm
+// chỉ giữ bản mới nhất (snapshot cũ bị coalesce bỏ, không tích lũy).
+func (h *hub) broadcastState(key string, payload []byte) {
+	for _, c := range h.helloConns() {
+		c.WriteState(key, payload)
+	}
+}
+
+func (h *hub) helloConns() []*WSConn {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	conns := make([]*WSConn, 0, len(h.players))
 	for _, p := range h.players {
-		if p.hello {
+		if p.hello && p.conn != nil {
 			conns = append(conns, p.conn)
 		}
 	}
-	h.mu.Unlock()
-	for _, c := range conns {
-		_ = c.WriteText(payload)
+	return conns
+}
+
+// stateKeyFor phân loại push trạng thái tần suất cao để coalesce theo
+// key; payload khác là event (FIFO, không bỏ). Chỉ xét push nội bộ
+// server sinh (arena/pvp tick + sau đòn), không phải text người dùng.
+func stateKeyFor(payload []byte) string {
+	switch {
+	case bytes.Contains(payload, []byte(`"event":"arenaState"`)):
+		return "arenaState"
+	case bytes.Contains(payload, []byte(`"event":"pvpState"`)):
+		return "pvpState"
+	}
+	return ""
+}
+
+// writePush gửi 1 push cho 1 người nhận đúng lớp của nó.
+func writePush(to *player, payload []byte) {
+	if to == nil || to.conn == nil {
+		return
+	}
+	if key := stateKeyFor(payload); key != "" {
+		to.conn.WriteState(key, payload)
+	} else {
+		_ = to.conn.WriteText(payload)
+	}
+}
+
+func (h *hub) writePushes(pushes []outMsg) {
+	for _, push := range pushes {
+		for _, to := range push.to {
+			writePush(to, push.payload)
+		}
 	}
 }
 
@@ -781,8 +918,10 @@ func (h *hub) tickLoop() {
 	defer ticker.Stop()
 	last := time.Now()
 	for now := range ticker.C {
+		tickStart := time.Now()
 		dt := now.Sub(last).Seconds()
 		last = now
+		h.tickSeq++
 		h.mu.Lock()
 		h.police.step(dt)
 		arenaPushes := h.arenaTickLocked(now)
@@ -792,25 +931,28 @@ func (h *hub) tickLoop() {
 			Type:        "snapshot",
 			Players:     h.playersLocked(),
 			Police:      h.police.json(),
-			Leaderboard: h.leaderboardLocked(),
-			Event:       eventInfo(now),
-			Community: map[string]any{"sold": h.communitySold,
-				"target": communityTarget},
 			ServerNowMs: now.UnixMilli(), GameDayT: dayT, GameHour: gameHour,
 		}
+		// Leaderboard/event/community đổi chậm: gửi 1Hz thay vì 10Hz
+		// (cắt ~11% payload snapshot khi đông; client giữ bản cũ khi
+		// trường vắng/null — applySnapshot đã kiểm Array.isArray/if).
+		if h.tickSeq%10 == 1 {
+			snap.Leaderboard = h.leaderboardLocked()
+			snap.Event = eventInfo(now)
+			snap.Community = map[string]any{"sold": h.communitySold,
+				"target": communityTarget}
+		}
 		h.mu.Unlock()
-		for _, push := range arenaPushes {
-			for _, to := range push.to {
-				if to.conn != nil {
-					_ = to.conn.WriteText(push.payload)
-				}
+		// Xếp hàng không chặn: client chậm coalesce state, tick không
+		// bao giờ chờ socket của bất kỳ ai.
+		h.writePushes(arenaPushes)
+		if len(snap.Players) > 0 {
+			if payload, err := json.Marshal(snap); err == nil {
+				h.broadcastState("snapshot", payload)
 			}
 		}
-		if len(snap.Players) == 0 {
-			continue
-		}
-		if payload, err := json.Marshal(snap); err == nil {
-			h.broadcast(payload)
+		if ms := time.Since(tickStart).Milliseconds(); ms > h.tickMaxMs.Load() {
+			h.tickMaxMs.Store(ms)
 		}
 	}
 }
@@ -1071,11 +1213,7 @@ func (h *hub) handleTx(p *player, msg clientMsg) {
 	if payload, err := json.Marshal(result); err == nil {
 		_ = p.conn.WriteText(payload) // chỉ client gửi
 	}
-	for _, push := range pushes {
-		for _, to := range push.to {
-			if to.conn != nil { _ = to.conn.WriteText(push.payload) }
-		}
-	}
+	h.writePushes(pushes)
 }
 
 // ---------- HTTP / WebSocket handlers ----------
@@ -1099,10 +1237,24 @@ func (h *hub) handleRoot(w http.ResponseWriter, r *http.Request) {
 func (h *hub) handleHealth(w http.ResponseWriter, r *http.Request) {
 	cors(w)
 	w.Header().Set("Content-Type", "application/json")
+	h.mu.Lock()
+	var coalesced, queueFull int64
+	for _, p := range h.players {
+		if p.conn != nil {
+			c, q, _, _ := p.conn.Stats()
+			coalesced += c
+			queueFull += q
+		}
+	}
+	h.mu.Unlock()
 	json.NewEncoder(w).Encode(map[string]any{
-		"ok":             true,
-		"players":        h.onlineCount(),
-		"uptime_seconds": int64(time.Since(h.started).Seconds()),
+		"ok":                true,
+		"players":           h.onlineCount(),
+		"uptime_seconds":    int64(time.Since(h.started).Seconds()),
+		"tick_max_ms":       h.tickMaxMs.Load(),
+		"replaced_sessions": h.replacedSessions.Load(),
+		"state_coalesced":   coalesced,
+		"queue_full_closes": queueFull,
 	})
 }
 
@@ -1120,30 +1272,15 @@ func (h *hub) handleWS(w http.ResponseWriter, r *http.Request) {
 // (account vẫn giữ trong bộ nhớ + file).
 func (h *hub) serveClient(conn *WSConn) {
 	p := &player{conn: conn}
-	// Read deadline 30s, gia hạn mỗi frame hợp lệ; ping WS mỗi 10s để
-	// trình duyệt trả pong (client chết bị phát hiện, client rảnh không rớt).
-	conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	// Write-pump tự ping WS 20s/lần (ws.go); read deadline readTimeout
+	// gia hạn mỗi frame hợp lệ kể cả pong (client chết bị phát hiện,
+	// client rảnh/khóa màn hình ngắn không rớt, proxy không cắt idle).
+	conn.Start()
+	conn.SetReadDeadline(time.Now().Add(readTimeout))
 	conn.SetActivityCallback(func() {
-		conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+		conn.SetReadDeadline(time.Now().Add(readTimeout))
 	})
-	done := make(chan struct{})
-	go func() {
-		ticker := time.NewTicker(10 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-				if err := conn.WritePing(); err != nil {
-					conn.Close()
-					return
-				}
-			}
-		}
-	}()
 	defer func() {
-		close(done)
 		conn.Close()
 		h.mu.Lock()
 		// Ngắt kết nối giữa trận đường phố: đối thủ thắng (thưởng 1 lần).
@@ -1155,13 +1292,7 @@ func (h *hub) serveClient(conn *WSConn) {
 			delete(h.players, p.id)
 		}
 		h.mu.Unlock()
-		for _, push := range pushes {
-			for _, to := range push.to {
-				if to.conn != nil {
-					_ = to.conn.WriteText(push.payload)
-				}
-			}
-		}
+		h.writePushes(pushes)
 	}()
 
 	for {
@@ -1175,8 +1306,10 @@ func (h *hub) serveClient(conn *WSConn) {
 		}
 		switch msg.Type {
 		case "ping":
-			pong, _ := json.Marshal(map[string]any{"type": "pong", "t": msg.T})
-			_ = conn.WriteText(pong)
+			if allowRate(&p.pingAt, time.Now(), pingRateMax, 10*time.Second) {
+				pong, _ := json.Marshal(map[string]any{"type": "pong", "t": msg.T})
+				_ = conn.WriteText(pong)
+			}
 		case "hello":
 			h.handleHello(p, msg)
 		case "move":
@@ -1217,19 +1350,19 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 		replacedPushes = append(replacedPushes, h.pvpDisconnectLocked(old, time.Now())...)
 		h.socialProDisconnectLocked(old)
 		delete(h.players, p.id)
+		// Vô hiệu hóa socket cũ ngay (move/chat/tx/social đều kiểm
+		// hello) rồi đóng CÓ MÃ 4001 + lý do thay vì cắt TCP trần
+		// (1006): client phân biệt được "bị phiên mới thay" với rớt
+		// mạng để không retry đá vòng lặp phiên đang tốt. Socket đóng
+		// sau khi Close frame ra dây (pump) hoặc cưỡng bức 2s (ws.go).
+		old.hello = false
+		h.replacedSessions.Add(1)
+		log.Printf("session %s reconnect chồng: thay phiên cũ (Close 4001)", p.id)
 		if old.conn != nil {
-			old.conn.Close()
+			_ = old.conn.WriteClose(4001, "replaced-by-new-session")
 		}
 	}
-	defer func() {
-		for _, push := range replacedPushes {
-			for _, to := range push.to {
-				if to.conn != nil {
-					_ = to.conn.WriteText(push.payload)
-				}
-			}
-		}
-	}()
+	defer func() { h.writePushes(replacedPushes) }()
 	p.name = sanitizeName(msg.Name)
 	p.char = clampChar(msg.Char)
 
@@ -1314,8 +1447,8 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 	if err := p.conn.WriteText(payload); err != nil {
 		return
 	}
-	// Chỉ sau khi welcome đã gửi mới nhận snapshot/chat, tránh tin
-	// snapshot chạy trước welcome.
+	// Chỉ sau khi welcome đã xếp hàng mới nhận snapshot/chat; pump ưu
+	// tiên event trước state nên snapshot không chạy trước welcome.
 	h.mu.Lock()
 	p.hello = true
 	h.mu.Unlock()
@@ -1327,6 +1460,9 @@ func (h *hub) handleMove(p *player, msg clientMsg) {
 	defer h.mu.Unlock()
 	if !p.hello {
 		return
+	}
+	if !allowRate(&p.moveAt, now, moveRateMax, time.Second) {
+		return // flood move: bỏ gói thừa, giữ kết nối
 	}
 	dt := 0.0
 	if p.hasMoved {

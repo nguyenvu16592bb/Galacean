@@ -374,3 +374,31 @@ phòng. Probe-img-fallback chặn toàn bộ webp/png/glb: **7 PASS / 0 FAIL**,
 - Giới hạn còn lại: arena 4 client chưa chạy trọn; districts/mapgame còn
   1 FAIL nhịp đo; chưa kiểm điện thoại thật; lái xe chưa gắn vào phố
   index.html.
+
+### Player Interaction & Social Pro + sửa disconnect + top bar mobile (2026-12-12 tối)
+- Server: `server-go/interaction_pro.go` (+test) — click người chơi xem
+  hồ sơ (`ixProfile` + options theo privacy), bạn/hàng xóm/PvP/giao dịch
+  trực tiếp (`ixTrade*`: offer→lock→confirm, đổi offer hủy khóa, server
+  quyết tiền/đồ, txId chống trùng)/mua/quà/chat/chặn/báo cáo; dispatch
+  tiền tố `ix` trong `social.go`. Docs: `docs/PLAYER-INTERACTION-API.md`,
+  `docs/player-interaction-schema.sql`.
+- Client: `mapgame/interact-core.js` (bảng tương tác dùng chung index +
+  khu phố, chuột phải mở bảng, offline báo rõ không giả lập), nối vào
+  `src/main.ts`/`dist`, `mapgame/district.js` + `common.js`; top bar
+  mobile gọn 45px trong `index.html`; `src/net/online.ts` reconnect
+  (không nhân đôi session khi nối lại); `sw.js` cache v11 thêm
+  `mapgame/interact-core.js` vào CORE.
+- Sửa disconnect khi đông người: `server-go/ws.go` write-pump +
+  `main.go`/`social.go` (1 điểm) — client chậm không chặn snapshot người
+  khác, session trùng được thay thế có đếm; `/health` thêm
+  `tick_max_ms`, `replaced_sessions` (+ queue/coalesced).
+- Kiểm chứng trước đẩy: go vet sạch, go test 93/93 PASS, tsc 0 lỗi
+  (dist build lại khớp src), probe-interact 31/31 (2 người thật: hồ sơ,
+  emote, quà trừ/cộng kho đúng, kết bạn, giao dịch chốt khớp tiền/đồ,
+  privacy chặn giao dịch, mobile 390px không tràn, offline tắt nút),
+  online-reconnect 12/12, probe-disconnect 16 client 0 rớt,
+  probe-core-pro hồi quy 23/23 trên server local.
+- Giới hạn còn lại: gỡ hàng xóm chưa có action; store module Pro ghi
+  đồng bộ; snapshot full-state (chưa delta); Railway Trial hết hạn
+  ~11/01/2027 (hết credit/hạn server dừng, phải chuyển gói + redeploy,
+  volume /data có thể bị xóa nếu để lâu); chưa kiểm điện thoại thật.
