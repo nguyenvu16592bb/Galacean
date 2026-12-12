@@ -1,0 +1,712 @@
+/**
+ * world/model-builder.ts — Dựng model procedural nhân vật/xe/nhà từ
+ * world/model-catalog.ts bằng khối chibi low-poly (dùng chung cache
+ * material/mesh của world/character.ts nên đông người không nổ draw call
+ * vì material trùng). MODULE MỚI giai đoạn 1 — chưa gắn vào main.ts/
+ * district.js, chờ đội perf đẩy xong mới tích hợp (xem docs/model-expansion.md).
+ *
+ * Quy ước trục: nhân vật mặt +Z (như buildChibi), xe đầu +X, nhà mặt +Z.
+ * Mọi builder trả detail[] (chi tiết nhỏ) để LOD xa tắt bớt draw call.
+ */
+import { Engine, Entity, MeshRenderer } from "@galacean/engine";
+import { ball, box, buildChibi, cone, cyl, setChibiDetail } from "./character.js";
+import type { ChibiParts } from "./character.js";
+import {
+  CHARACTER_BY_ID, HOUSE_BY_ID, VEHICLE_BY_ID, appearanceForOutfit, hexToRgb,
+  lodForDistance, sanitizeOutfit, trafficVehicle,
+} from "./model-catalog.js";
+import type {
+  CharacterModelDef, HouseModelDef, OutfitSelection, PropKind, RGB, VehicleModelDef,
+} from "./model-catalog.js";
+
+const DARK: RGB = [0.16, 0.16, 0.2];
+const WHITE: RGB = [0.97, 0.97, 0.95];
+const GLASS: RGB = [0.45, 0.68, 0.88];
+const CHROME: RGB = [0.75, 0.78, 0.82];
+const TIRE: RGB = [0.13, 0.13, 0.15];
+
+/** Bật/tắt bóng + chi tiết cho cả cây model theo LOD (chỉ gọi khi level đổi). */
+export function applyLod(root: Entity, detail: Entity[], dist: number, crowd = 0): number {
+  const lod = lodForDistance(dist, crowd);
+  root.isActive = lod.level < 2;
+  for (const e of detail) e.isActive = lod.detail;
+  const walk = (e: Entity): void => {
+    const r = e.getComponent(MeshRenderer);
+    if (r) r.castShadows = lod.shadow;
+    for (const c of e.children) walk(c);
+  };
+  if (lod.level < 2) walk(root);
+  return lod.level;
+}
+
+// ---------------- Nhân vật ----------------
+
+export interface CharacterModel {
+  root: Entity;
+  parts: ChibiParts;
+  def: CharacterModelDef;
+  outfit: OutfitSelection;
+  detail: Entity[];
+  lodLevel: number;
+  setLod(dist: number, crowd?: number): void;
+}
+
+/** Dựng 1 nhân vật theo outfit (model nghề + màu). GLB chính: hàm này dựng
+ *  bản chibi procedural cùng màu làm fallback/LOD xa; bản GLB thật nạp bằng
+ *  world/glb-models.ts và chỉ dùng cho nhân vật chính gần camera. */
+export function buildCharacterModel(
+  engine: Engine, parent: Entity, outfitRaw: Partial<OutfitSelection> | string,
+): CharacterModel {
+  const outfit = typeof outfitRaw === "string"
+    ? sanitizeOutfit({ modelId: outfitRaw }) : sanitizeOutfit(outfitRaw);
+  const { model: def, appearance } = appearanceForOutfit(outfit);
+  const parts = buildChibi(engine, parent, appearance, def.scale);
+  parts.root.name = `Char-${def.id}`;
+  parts.root.transform.setScale(def.scale * def.bodyWidth, def.scale, def.scale);
+  const detail: Entity[] = [...parts.detail];
+  const hat = outfit.hat || def.hat;
+  buildProp(engine, parts, hat, appearance.shirt, detail);
+  if (def.accessory !== hat) buildProp(engine, parts, def.accessory, appearance.shirt, detail);
+  const cm: CharacterModel = {
+    root: parts.root, parts, def, outfit, detail, lodLevel: 0,
+    setLod(dist: number, crowd = 0): void {
+      const level = lodForDistance(dist, crowd).level;
+      if (level === cm.lodLevel) return;
+      cm.lodLevel = level;
+      setChibiDetail(parts, level === 0);
+      applyLod(parts.root, detail, dist, crowd);
+    },
+  };
+  return cm;
+}
+
+/** Mũ/phụ kiện nghề nghiệp bằng khối đơn giản, gắn vào slot sẵn của chibi. */
+function buildProp(
+  engine: Engine, parts: ChibiParts, kind: PropKind, shirt: RGB, detail: Entity[],
+): void {
+  const head = parts.hatSlot;
+  const body = parts.accSlot;
+  switch (kind) {
+    case "none": return;
+    case "non-la":
+      cone(head, engine, "nonla", 0.44, 0.2, 0, 0.34, 0, [0.92, 0.82, 0.55], 18);
+      return;
+    case "mu-luoi":
+      ball(head, engine, "cap", 0.29, 0, 0.2, -0.01, shirt, 0.7);
+      box(head, engine, "visor", 0.3, 0.03, 0.22, 0, 0.22, 0.32, shirt);
+      return;
+    case "mu-bao-hiem":
+      ball(head, engine, "helmet", 0.31, 0, 0.16, -0.01, [0.98, 0.8, 0.2], 0.85);
+      detail.push(box(head, engine, "helmetStripe", 0.1, 0.05, 0.5, 0, 0.38, 0, [0.9, 0.3, 0.25], 0.6, false));
+      return;
+    case "mu-bao-ve":
+    case "mu-cong-an": {
+      const c: RGB = kind === "mu-cong-an" ? [0.3, 0.5, 0.3] : [0.2, 0.35, 0.65];
+      cyl(head, engine, "kepi", 0.27, 0.29, 0.16, 0, 0.32, 0, c, 14);
+      box(head, engine, "kepiVisor", 0.34, 0.03, 0.2, 0, 0.26, 0.3, DARK);
+      detail.push(ball(head, engine, "badge", 0.05, 0, 0.34, 0.27, [0.98, 0.8, 0.25], 1, false, 8));
+      return;
+    }
+    case "mu-dau-bep":
+      cyl(head, engine, "chefBand", 0.28, 0.28, 0.14, 0, 0.3, 0, WHITE, 14);
+      ball(head, engine, "chefTop", 0.3, 0, 0.48, 0, WHITE, 0.9);
+      return;
+    case "khan-ran":
+      box(body, engine, "scarf", 0.36, 0.13, 0.36, 0, 0.93, 0, [0.25, 0.25, 0.3]);
+      detail.push(box(body, engine, "scarfTail", 0.14, 0.3, 0.04, 0.14, 0.72, 0.17, [0.9, 0.9, 0.88], 0.85, false));
+      return;
+    case "no-toc":
+      detail.push(box(head, engine, "bowL", 0.14, 0.09, 0.05, 0.16, 0.34, 0.1, [0.95, 0.4, 0.55], 0.85, false));
+      detail.push(box(head, engine, "bowR", 0.14, 0.09, 0.05, 0.3, 0.34, 0.1, [0.95, 0.4, 0.55], 0.85, false));
+      return;
+    case "tap-de":
+      box(body, engine, "apron", 0.4, 0.46, 0.04, 0, 0.62, 0.17, [0.95, 0.9, 0.8]);
+      detail.push(box(body, engine, "apronPocket", 0.2, 0.14, 0.05, 0, 0.5, 0.18, shirt, 0.85, false));
+      return;
+    case "ao-phan-quang":
+      box(body, engine, "vest", 0.48, 0.42, 0.32, 0, 0.68, 0, [0.98, 0.6, 0.15]);
+      detail.push(box(body, engine, "vestStripe", 0.49, 0.07, 0.33, 0, 0.68, 0, [0.85, 0.88, 0.9], 0.4, false));
+      return;
+    case "ca-vat":
+      detail.push(box(body, engine, "tie", 0.09, 0.34, 0.03, 0, 0.72, 0.16, [0.85, 0.2, 0.25], 0.7, false));
+      box(body, engine, "briefcase", 0.42, 0.32, 0.12, 0.42, 0.32, 0.05, [0.4, 0.26, 0.16], 0.6);
+      return;
+    case "ba-lo":
+      box(body, engine, "backpack", 0.4, 0.48, 0.2, 0, 0.68, -0.26, shirt);
+      detail.push(box(body, engine, "backpackPocket", 0.26, 0.22, 0.05, 0, 0.6, -0.37, WHITE, 0.85, false));
+      return;
+    case "cap-sach":
+      box(body, engine, "schoolbag", 0.4, 0.34, 0.14, 0.42, 0.36, 0.02, [0.45, 0.3, 0.2], 0.7);
+      return;
+    case "tui-xach":
+      box(body, engine, "handbag", 0.34, 0.28, 0.13, 0.42, 0.4, 0.04, [0.75, 0.45, 0.3], 0.6);
+      detail.push(box(body, engine, "handbagStrap", 0.04, 0.3, 0.04, 0.42, 0.66, 0.04, [0.5, 0.32, 0.2], 0.7, false));
+      return;
+    case "thung-giao-hang":
+      box(body, engine, "deliveryBox", 0.52, 0.52, 0.42, 0, 0.78, -0.38, [0.2, 0.7, 0.4]);
+      detail.push(box(body, engine, "deliveryStripe", 0.53, 0.1, 0.43, 0, 0.92, -0.38, WHITE, 0.7, false));
+      return;
+    case "gay-chong": {
+      const cane = cyl(body, engine, "cane", 0.025, 0.025, 0.95, 0.42, 0.48, 0.1, [0.5, 0.35, 0.2], 8);
+      cane.transform.setRotation(8, 0, 6);
+      return;
+    }
+    case "kinh":
+      detail.push(box(parts.glassesSlot, engine, "lensL", 0.13, 0.1, 0.03, -0.1, 0.08, 0.26, DARK, 0.3, false));
+      detail.push(box(parts.glassesSlot, engine, "lensR", 0.13, 0.1, 0.03, 0.1, 0.08, 0.26, DARK, 0.3, false));
+      detail.push(box(parts.glassesSlot, engine, "bridge", 0.08, 0.025, 0.03, 0, 0.1, 0.26, DARK, 0.3, false));
+      return;
+    case "dai-lung-nghe":
+      box(body, engine, "belt", 0.48, 0.1, 0.32, 0, 0.46, 0, [0.3, 0.22, 0.15]);
+      detail.push(box(body, engine, "beltPouch", 0.16, 0.16, 0.08, 0.28, 0.4, 0.1, [0.55, 0.4, 0.25], 0.8, false));
+      return;
+  }
+}
+
+// ---------------- Xe ----------------
+
+export interface VehicleModel {
+  root: Entity;
+  def: VehicleModelDef;
+  paint: string;
+  plate: string;
+  wheels: Entity[];
+  detail: Entity[];
+  /** Điểm gắn người lái (local, xe đầu +X) — main gắn player parts vào đây. */
+  seat: { x: number; y: number; z: number };
+  lodLevel: number;
+  spinWheels(distance: number): void;
+  setLod(dist: number, crowd?: number): void;
+}
+
+function wheel(
+  parent: Entity, engine: Engine, x: number, z: number, r: number, w = 0.09,
+): Entity {
+  const pivot = parent.createChild("Wheel");
+  pivot.transform.setPosition(x, r, z);
+  const tire = cyl(pivot, engine, "tire", r, r, w, 0, 0, 0, TIRE, 16);
+  tire.transform.setRotation(90, 0, 0);
+  const hub = cyl(pivot, engine, "hub", r * 0.45, r * 0.45, w + 0.02, 0, 0, 0, CHROME, 10);
+  hub.transform.setRotation(90, 0, 0);
+  return pivot;
+}
+
+/** Người lái/ngồi đơn giản cho traffic (không phải nhân vật chính):
+ *  thân + đầu + mũ bảo hiểm, ~5 khối, tắt theo LOD xa cùng detail xe. */
+function simpleRider(
+  engine: Engine, parent: Entity, x: number, y: number, z: number,
+  shirt: RGB, helmet: RGB, detail: Entity[],
+): void {
+  const g = parent.createChild("Rider");
+  g.transform.setPosition(x, y, z);
+  box(g, engine, "riderBody", 0.34, 0.5, 0.3, 0, 0.28, 0, shirt);
+  ball(g, engine, "riderHead", 0.2, 0.04, 0.72, 0, [0.97, 0.79, 0.63]);
+  ball(g, engine, "riderHelmet", 0.22, 0.03, 0.8, 0, helmet, 0.78);
+  const armL = box(g, engine, "riderArmL", 0.42, 0.11, 0.11, 0.22, 0.42, 0.2, shirt);
+  armL.transform.setRotation(0, -18, -24);
+  const armR = box(g, engine, "riderArmR", 0.42, 0.11, 0.11, 0.22, 0.42, -0.2, shirt);
+  armR.transform.setRotation(0, 18, -24);
+  detail.push(g);
+}
+
+export interface VehicleBuildOpts {
+  paint?: string;
+  plate?: string;
+  /** Thêm người lái đơn giản (traffic). Xe người chơi: false, gắn player thật. */
+  rider?: boolean;
+  riderShirt?: RGB;
+}
+
+/** Dựng xe procedural theo catalog. Phân khối lớn: bản procedural này là
+ *  fallback/LOD xa — bản chính là GLB (glb-models.ts). Biển số: khối trắng
+ *  + vạch màu (chữ biển hiện ở UI/viewer, không vẽ text lên mesh). */
+export function buildVehicleModel(
+  engine: Engine, parent: Entity, modelId: string, opts: VehicleBuildOpts = {},
+): VehicleModel {
+  const def = VEHICLE_BY_ID[modelId] ?? VEHICLE_BY_ID["xe-so"];
+  const paint = opts.paint ?? def.paint;
+  const c = hexToRgb(paint);
+  const [L, W, H] = def.dims;
+  const root = parent.createChild(`Vehicle-${def.id}`);
+  const wheels: Entity[] = [];
+  const detail: Entity[] = [];
+  let seat = { x: -0.1, y: 0.75, z: 0 };
+  const plate = opts.plate ?? "";
+  const addPlate = (x: number, y: number, wdt: number): void => {
+    detail.push(box(root, engine, "plate", 0.03, 0.16, wdt, x, y, 0, WHITE, 0.5, false));
+    detail.push(box(root, engine, "plateStripe", 0.035, 0.05, wdt * 0.8, x, y, 0, [0.15, 0.3, 0.7], 0.5, false));
+  };
+  const headlight = (x: number, y: number, z: number): void => {
+    detail.push(ball(root, engine, "headlight", 0.09, x, y, z, [1, 0.95, 0.75], 1, false, 10));
+  };
+  const taillight = (x: number, y: number, z: number): void => {
+    detail.push(box(root, engine, "taillight", 0.04, 0.09, 0.16, x, y, z, [0.9, 0.15, 0.15], 0.4, false));
+  };
+
+  if (def.kind === "carry") {
+    // Gánh hàng: đòn tre + 2 thúng, không bánh.
+    const pole = cyl(root, engine, "pole", 0.035, 0.035, L, 0, 1.02, 0, [0.72, 0.55, 0.35], 8);
+    pole.transform.setRotation(0, 0, 90);
+    for (const dx of [-L / 2 + 0.22, L / 2 - 0.22]) {
+      cyl(root, engine, "basket", 0.3, 0.22, 0.34, dx, 0.62, 0, [0.82, 0.64, 0.4], 12);
+      ball(root, engine, "goods", 0.24, dx, 0.82, 0, [0.98, 0.7, 0.25], 0.7);
+      detail.push(cyl(root, engine, "rope", 0.015, 0.015, 0.26, dx, 0.9, 0, DARK, 6, false));
+    }
+    seat = { x: 0, y: 0, z: 0 };
+  } else if (def.kind === "bike") {
+    wheels.push(wheel(root, engine, L / 2 - 0.35, 0, def.wheelR, 0.05));
+    wheels.push(wheel(root, engine, -L / 2 + 0.35, 0, def.wheelR, 0.05));
+    const frame = box(root, engine, "frame", L * 0.62, 0.07, 0.07, 0, 0.62, 0, c, 0.45);
+    frame.transform.setRotation(0, 0, 7);
+    box(root, engine, "seat", 0.34, 0.07, 0.24, -0.32, 0.92, 0, DARK);
+    const bar = cyl(root, engine, "handlebar", 0.025, 0.025, 0.5, 0.48, 1.0, 0, CHROME, 8);
+    bar.transform.setRotation(90, 0, 0);
+    box(root, engine, "frontBasket", 0.36, 0.3, 0.42, 0.68, 0.78, 0, [0.82, 0.64, 0.4]);
+    box(root, engine, "rearCrate", 0.44, 0.36, 0.5, -0.62, 0.72, 0, [0.9, 0.6, 0.3]);
+    ball(root, engine, "crateGoods", 0.2, -0.62, 0.95, 0, [0.4, 0.85, 0.45], 0.7);
+    seat = { x: -0.3, y: 0.95, z: 0 };
+  } else if (def.kind === "ba-gac") {
+    wheels.push(wheel(root, engine, L / 2 - 0.35, 0, def.wheelR));
+    wheels.push(wheel(root, engine, -L / 2 + 0.4, W / 2 - 0.15, def.wheelR));
+    wheels.push(wheel(root, engine, -L / 2 + 0.4, -W / 2 + 0.15, def.wheelR));
+    box(root, engine, "cargoBed", L * 0.58, 0.5, W, -L * 0.18, 0.62, 0, [0.72, 0.55, 0.35]);
+    ball(root, engine, "vegPile", 0.42, -L * 0.18, 0.95, 0, [0.4, 0.8, 0.4], 0.6);
+    box(root, engine, "cab", 0.7, 0.55, 0.7, L * 0.32, 0.62, 0, c, 0.5);
+    headlight(L / 2 - 0.02, 0.72, 0);
+    addPlate(-L / 2 - 0.02, 0.45, 0.4);
+    seat = { x: L * 0.3, y: 0.9, z: 0 };
+  } else if (["cub", "dream", "moto-so", "moto-ga", "moto-con", "bigbike"].includes(def.kind)) {
+    const big = def.kind === "bigbike" || def.kind === "moto-con";
+    wheels.push(wheel(root, engine, L / 2 - 0.34, 0, def.wheelR, big ? 0.13 : 0.09));
+    wheels.push(wheel(root, engine, -L / 2 + 0.34, 0, def.wheelR, big ? 0.15 : 0.09));
+    // Thân xe: yếm trước + sàn/bình xăng + đuôi.
+    const shield = box(root, engine, "frontShield", 0.16, 0.62, W * 0.82, L * 0.34, 0.68, 0,
+      def.kind === "cub" ? WHITE : c, 0.4);
+    shield.transform.setRotation(0, 0, -14);
+    box(root, engine, "body", L * 0.62, 0.34, W * 0.78, -L * 0.05, 0.55, 0, c, 0.4);
+    if (def.kind === "moto-ga") box(root, engine, "floorboard", 0.55, 0.07, W * 0.7, L * 0.18, 0.34, 0, DARK);
+    if (big) {
+      const tank = ball(root, engine, "tank", 0.3, L * 0.12, 0.82, 0, c, 0.75);
+      tank.transform.setScale(1.5, 0.75, 0.9);
+      const tail = box(root, engine, "tail", 0.55, 0.16, W * 0.6, -L * 0.36, 0.86, 0, c, 0.4);
+      tail.transform.setRotation(0, 0, 16);
+      detail.push(box(root, engine, "fairingStripe", 0.7, 0.08, W * 0.8, L * 0.05, 0.62, 0, WHITE, 0.4, false));
+    }
+    box(root, engine, "seat", L * 0.42, 0.13, W * 0.66, -L * 0.14, 0.82, 0, DARK, 0.7);
+    const barPost = box(root, engine, "handlePost", 0.07, 0.42, 0.07, L * 0.36, 0.95, 0, CHROME, 0.4);
+    barPost.transform.setRotation(0, 0, -16);
+    const bar = cyl(root, engine, "handlebar", 0.025, 0.025, W * 0.95, L * 0.4, 1.12, 0, DARK, 8);
+    bar.transform.setRotation(90, 0, 0);
+    detail.push(ball(root, engine, "mirrorL", 0.07, L * 0.4, 1.26, W * 0.48, CHROME, 1, false, 8));
+    detail.push(ball(root, engine, "mirrorR", 0.07, L * 0.4, 1.26, -W * 0.48, CHROME, 1, false, 8));
+    // Ống pô + thùng hàng sau (xe chở hàng phố Việt).
+    const exhaust = cyl(root, engine, "exhaust", 0.06, 0.07, 0.62, -L * 0.28, 0.34, W * 0.42, CHROME, 10);
+    exhaust.transform.setRotation(0, 0, 90);
+    if (def.kind !== "bigbike") {
+      box(root, engine, "deliveryCrate", 0.44, 0.4, 0.5, -L * 0.42, 0.98, 0,
+        def.kind === "moto-ga" ? [0.2, 0.7, 0.4] : [0.9, 0.6, 0.3]);
+    }
+    headlight(L * 0.44, 0.92, 0);
+    taillight(-L / 2 + 0.02, 0.72, 0);
+    addPlate(-L / 2 - 0.02, 0.5, 0.34);
+    seat = { x: -L * 0.08, y: 0.88, z: 0 };
+  } else {
+    // Ô tô / bán tải / taxi / buýt / tải: thân hộp + cabin kính + 4 bánh.
+    const isBus = def.kind === "xe-buyt";
+    const isTruck = def.kind === "xe-tai";
+    const isPickup = def.kind === "ban-tai";
+    const sport = def.kind === "car-sieu";
+    const wheelX = L * (isBus ? 0.36 : 0.34);
+    for (const dx of [wheelX, -wheelX]) {
+      wheels.push(wheel(root, engine, dx, W / 2 - 0.12, def.wheelR, 0.2));
+      wheels.push(wheel(root, engine, dx, -W / 2 + 0.12, def.wheelR, 0.2));
+    }
+    if (isBus) {
+      box(root, engine, "busBody", L, H * 0.82, W, 0, H * 0.55, 0, c, 0.5);
+      box(root, engine, "busGlass", L * 0.94, H * 0.3, W + 0.04, 0, H * 0.72, 0, GLASS, 0.25);
+      box(root, engine, "busStripe", L, 0.22, W + 0.04, 0, H * 0.34, 0, WHITE, 0.5);
+      detail.push(box(root, engine, "busDoor", 0.9, H * 0.62, 0.05, L * 0.36, H * 0.42, W / 2 + 0.02, GLASS, 0.3, false));
+    } else if (isTruck) {
+      box(root, engine, "cab", L * 0.26, H * 0.62, W * 0.92, L * 0.35, H * 0.42, 0, c, 0.45);
+      box(root, engine, "cabGlass", L * 0.2, H * 0.26, W * 0.94, L * 0.38, H * 0.62, 0, GLASS, 0.25);
+      box(root, engine, "cargoBox", L * 0.62, H * 0.78, W, -L * 0.16, H * 0.55, 0, WHITE, 0.6);
+      detail.push(box(root, engine, "cargoStripe", L * 0.62, 0.3, W + 0.04, -L * 0.16, H * 0.62, 0, [0.2, 0.7, 0.4], 0.5, false));
+    } else {
+      const bodyH = sport ? H * 0.52 : H * 0.48;
+      box(root, engine, "carBody", L, bodyH, W, 0, def.wheelR + bodyH / 2 - 0.08, 0, c, 0.35);
+      const cabinL = isPickup ? L * 0.34 : L * (sport ? 0.42 : 0.52);
+      const cabinX = isPickup ? L * 0.18 : -L * 0.03;
+      const cabin = box(root, engine, "cabin", cabinL, H * 0.42, W * 0.88,
+        cabinX, def.wheelR + bodyH + H * 0.18, 0, GLASS, 0.2);
+      if (sport) cabin.transform.setRotation(0, 0, -4);
+      box(root, engine, "roof", cabinL * 0.92, 0.07, W * 0.84,
+        cabinX, def.wheelR + bodyH + H * 0.4, 0, c, 0.35);
+      if (isPickup) {
+        box(root, engine, "bedWalls", L * 0.42, 0.42, W * 0.96, -L * 0.27, def.wheelR + bodyH + 0.1, 0, c, 0.45);
+        box(root, engine, "bedCargo", L * 0.36, 0.4, W * 0.8, -L * 0.27, def.wheelR + bodyH + 0.42, 0, [0.82, 0.64, 0.4]);
+      }
+      if (def.kind === "taxi") {
+        detail.push(box(root, engine, "taxiSign", 0.55, 0.18, 0.3, cabinX,
+          def.wheelR + bodyH + H * 0.4 + 0.14, 0, [1, 0.9, 0.3], 0.4, false));
+        box(root, engine, "taxiStripe", L, 0.16, W + 0.03, 0, def.wheelR + 0.32, 0, DARK, 0.5);
+      }
+      if (sport) {
+        const wing = box(root, engine, "spoiler", 0.4, 0.06, W * 0.92, -L * 0.46, H * 0.82, 0, DARK, 0.4);
+        wing.transform.setRotation(0, 0, 10);
+        detail.push(box(root, engine, "sportStripe", L * 0.9, 0.05, 0.34, 0, def.wheelR + bodyH + 0.02, 0, WHITE, 0.4, false));
+      }
+      if (def.kind === "car-sang") {
+        detail.push(box(root, engine, "grille", 0.05, 0.3, W * 0.55, L / 2 + 0.01, def.wheelR + 0.3, 0, CHROME, 0.3, false));
+      }
+    }
+    headlight(L / 2 + 0.02, def.wheelR + 0.42, W * 0.34);
+    headlight(L / 2 + 0.02, def.wheelR + 0.42, -W * 0.34);
+    taillight(-L / 2 - 0.02, def.wheelR + 0.45, W * 0.34);
+    taillight(-L / 2 - 0.02, def.wheelR + 0.45, -W * 0.34);
+    addPlate(L / 2 + 0.03, def.wheelR + 0.18, 0.5);
+    addPlate(-L / 2 - 0.03, def.wheelR + 0.2, 0.5);
+    seat = { x: L * 0.12, y: def.wheelR + 0.55, z: W * 0.22 };
+  }
+
+  if (opts.rider && def.kind !== "carry") {
+    simpleRider(engine, root, seat.x, seat.y, seat.z,
+      opts.riderShirt ?? [0.35, 0.6, 0.9], [0.95, 0.8, 0.2], detail);
+  }
+
+  const vm: VehicleModel = {
+    root, def, paint, plate, wheels, detail, seat, lodLevel: 0,
+    spinWheels(distance: number): void {
+      if (def.wheelR <= 0) return;
+      const deg = (distance / def.wheelR) * (180 / Math.PI);
+      for (const w of wheels) w.transform.rotate(0, 0, -deg);
+    },
+    setLod(dist: number, crowd = 0): void {
+      const level = lodForDistance(dist, crowd).level;
+      if (level === vm.lodLevel) return;
+      vm.lodLevel = level;
+      applyLod(root, detail, dist, crowd);
+    },
+  };
+  return vm;
+}
+
+// ---------------- Nhà ----------------
+
+export interface HouseDecorItem { kind: string; x: number; y: number; rot?: number }
+export interface HouseBuildOpts {
+  wallColor?: string;
+  floorColor?: string;
+  roofColor?: string;
+  yard?: string[];
+  decor?: HouseDecorItem[];
+  /** true: mặt trước mở thấp để thấy nội thất (sân xem nhà); false: mặt tiền kín. */
+  interior?: boolean;
+}
+
+export interface HouseModel {
+  root: Entity;
+  def: HouseModelDef;
+  detail: Entity[];
+  interiorGroup: Entity;
+  lodLevel: number;
+  setLod(dist: number, crowd?: number): void;
+}
+
+const FURNITURE_STYLE: Record<string, { size: [number, number, number]; color: RGB }> = {
+  giuong: { size: [1.5, 0.45, 2.1], color: [0.55, 0.7, 0.95] },
+  ban: { size: [1.4, 0.75, 0.9], color: [0.72, 0.52, 0.35] },
+  ghe: { size: [0.45, 0.85, 0.45], color: [0.9, 0.55, 0.3] },
+  tu: { size: [1.2, 2.0, 0.55], color: [0.6, 0.42, 0.28] },
+  bep: { size: [1.6, 0.9, 0.65], color: [0.9, 0.9, 0.92] },
+  tivi: { size: [1.5, 0.9, 0.1], color: [0.15, 0.18, 0.25] },
+  cay: { size: [0.4, 0.8, 0.4], color: [0.35, 0.75, 0.4] },
+  "be-ca": { size: [1.1, 0.9, 0.5], color: [0.5, 0.8, 0.95] },
+  sofa: { size: [2.0, 0.85, 0.9], color: [0.85, 0.45, 0.5] },
+  den: { size: [0.35, 1.5, 0.35], color: [0.98, 0.8, 0.4] },
+  tranh: { size: [1.0, 0.8, 0.06], color: [0.95, 0.7, 0.4] },
+  dan: { size: [1.5, 1.0, 0.65], color: [0.2, 0.18, 0.22] },
+  "ban-tho": { size: [1.2, 1.1, 0.5], color: [0.55, 0.3, 0.18] },
+  quat: { size: [0.5, 1.4, 0.5], color: [0.85, 0.88, 0.9] },
+  "may-lanh": { size: [1.0, 0.35, 0.25], color: [0.95, 0.95, 0.97] },
+  "tu-lanh": { size: [0.8, 1.8, 0.7], color: [0.8, 0.88, 0.92] },
+};
+
+/** Dựng nhà 3D theo bậc + màu sơn + sân + nội thất cơ bản (lưới 12×8 của
+ *  house.html: x 0..11, y 0..7). Nhà hàng xóm dùng cùng hàm với tier/màu/
+ *  decor thật của họ nên hiện đúng bậc. */
+export function buildHouseModel(
+  engine: Engine, parent: Entity, tierId: string, opts: HouseBuildOpts = {},
+): HouseModel {
+  const def = HOUSE_BY_ID[tierId] ?? HOUSE_BY_ID["nha-cap-4"];
+  const wall = hexToRgb(opts.wallColor ?? def.wall);
+  const floorC = hexToRgb(opts.floorColor ?? def.floor);
+  const roofC = hexToRgb(opts.roofColor ?? def.roofColor);
+  const [W, D, floorH] = def.dims;
+  const root = parent.createChild(`House-${def.id}`);
+  const detail: Entity[] = [];
+  const interiorGroup = root.createChild("Interior");
+  const totalH = floorH * def.floors;
+
+  // Sàn + sân trước.
+  box(root, engine, "yardGround", W + 4, 0.12, D + 5, 0, -0.06, 1.2, [0.55, 0.8, 0.45]);
+  box(root, engine, "floorSlab", W, 0.18, D, 0, 0.09, 0, floorC);
+  // Tường sau + 2 bên (mặt trước tùy interior).
+  box(root, engine, "wallBack", W, totalH, 0.22, 0, totalH / 2, -D / 2, wall);
+  box(root, engine, "wallL", 0.22, totalH, D, -W / 2, totalH / 2, 0, wall);
+  box(root, engine, "wallR", 0.22, totalH, D, W / 2, totalH / 2, 0, wall);
+  for (let f = 1; f < def.floors; f++) {
+    box(root, engine, "floorSlabUp", W - 0.2, 0.14, D - 0.2, 0, f * floorH, 0, floorC);
+  }
+  if (opts.interior) {
+    // Mặt trước mở: lan can thấp + cột góc, thấy nội thất từ sân.
+    box(root, engine, "frontRail", W, 0.85, 0.18, 0, 0.42, D / 2, wall);
+    for (const dx of [-W / 2 + 0.15, W / 2 - 0.15]) {
+      box(root, engine, "frontPillar", 0.3, totalH, 0.3, dx, totalH / 2, D / 2, wall);
+    }
+    if (def.floors > 1) box(root, engine, "frontBeam", W, 0.35, 0.22, 0, floorH, D / 2, wall);
+  } else {
+    box(root, engine, "wallFront", W, totalH, 0.22, 0, totalH / 2, D / 2, wall);
+    box(root, engine, "door", 1.05, 2.15, 0.1, -W * 0.22, 1.08, D / 2 + 0.12, [0.5, 0.35, 0.22], 0.6);
+    detail.push(ball(root, engine, "doorKnob", 0.055, -W * 0.22 + 0.38, 1.05, D / 2 + 0.2, [0.98, 0.8, 0.25], 1, false, 8));
+    for (let f = 0; f < def.floors; f++) {
+      for (const dx of [W * 0.24, -W * 0.38]) {
+        if (f === 0 && dx < 0) continue;
+        const y = f * floorH + floorH * 0.58;
+        box(root, engine, "window", 1.05, 1.15, 0.09, dx, y, D / 2 + 0.12, GLASS, 0.25);
+        detail.push(box(root, engine, "windowFrame", 1.18, 0.09, 0.1, dx, y + 0.62, D / 2 + 0.12, WHITE, 0.7, false));
+      }
+      if (f > 0) box(root, engine, "balcony", W * 0.7, 0.1, 0.85, 0, f * floorH + 0.12, D / 2 + 0.45, WHITE);
+    }
+  }
+  // Mái theo phong cách bậc nhà.
+  const roofY = totalH + 0.15;
+  if (def.roof === "ngoi" || def.roof === "cong" || def.roof === "co-trang") {
+    const slabL = box(root, engine, "roofL", W + 1.0, 0.16, D * 0.62, 0, roofY + D * 0.14, -D * 0.24, roofC, 0.8);
+    slabL.transform.setRotation(24, 0, 0);
+    const slabR = box(root, engine, "roofR", W + 1.0, 0.16, D * 0.62, 0, roofY + D * 0.14, D * 0.24, roofC, 0.8);
+    slabR.transform.setRotation(-24, 0, 0);
+    cyl(root, engine, "roofRidge", 0.14, 0.14, W + 1.0, 0, roofY + D * 0.28, 0, roofC, 10)
+      .transform.setRotation(0, 0, 90);
+    if (def.roof !== "ngoi") {
+      for (const dx of [-W / 2 - 0.4, W / 2 + 0.4]) {
+        const tip = cone(root, engine, "roofTip", 0.22, 0.7, dx, roofY + D * 0.3, 0, [0.98, 0.8, 0.25], 8);
+        tip.transform.setRotation(0, 0, dx < 0 ? 35 : -35);
+      }
+    }
+  } else if (def.roof === "kinh") {
+    box(root, engine, "glassRoof", W + 0.5, 0.14, D + 0.5, 0, roofY + 0.25, 0, GLASS, 0.2);
+    box(root, engine, "roofEdge", W + 0.7, 0.18, 0.3, 0, roofY + 0.1, D / 2 + 0.2, roofC, 0.5);
+  } else {
+    box(root, engine, "flatRoof", W + 0.6, 0.22, D + 0.6, 0, roofY, 0, roofC, 0.8);
+    detail.push(box(root, engine, "waterTank", 0.9, 0.8, 0.9, W * 0.3, roofY + 0.5, -D * 0.25, CHROME, 0.5, false));
+  }
+  // Cầu thang đơn giản khi nhiều tầng (thấy trong chế độ interior).
+  if (def.floors > 1) {
+    for (let i = 0; i < 7; i++) {
+      box(interiorGroup, engine, "stair", 0.95, 0.14, 0.42,
+        W / 2 - 0.75, 0.3 + i * (floorH / 7), -D / 2 + 0.7 + i * 0.44, floorC);
+    }
+  }
+  // Nội thất: decor thật (lưới 12×8) hoặc mẫu theo bậc.
+  const decor: HouseDecorItem[] = opts.decor && opts.decor.length > 0
+    ? opts.decor
+    : def.interior.map((kind, i) => ({ kind, x: 1 + (i % 4) * 3, y: 1 + Math.floor(i / 4) * 3 }));
+  for (const item of decor.slice(0, 40)) {
+    const st = FURNITURE_STYLE[item.kind];
+    if (!st) continue;
+    const gx = -W / 2 + 0.8 + (Math.max(0, Math.min(11, item.x)) / 11) * (W - 1.6);
+    const gz = -D / 2 + 0.8 + (Math.max(0, Math.min(7, item.y)) / 7) * (D - 1.6);
+    const e = box(interiorGroup, engine, `furn-${item.kind}`,
+      st.size[0], st.size[1], st.size[2], gx, st.size[1] / 2 + 0.18, gz, st.color, 0.8);
+    if (item.rot) e.transform.setRotation(0, item.rot * 90, 0);
+    if (item.kind === "cay") ball(interiorGroup, engine, "plantTop", 0.34, gx, 1.05, gz, [0.3, 0.75, 0.38], 0.9);
+    if (item.kind === "den") detail.push(ball(interiorGroup, engine, "lampGlow", 0.16, gx, 1.6, gz, [1, 0.9, 0.6], 1, false, 10));
+  }
+  interiorGroup.isActive = opts.interior !== false || decor.length > 0;
+  // Sân: cổng/rào/đèn/cây/gara/hồ bơi/sân thượng/chuồng thú.
+  const yard = opts.yard ?? def.yard;
+  const frontZ = D / 2 + 2.6;
+  for (const kind of yard) {
+    if (kind === "rao") {
+      for (let x = -W / 2 - 1.6; x <= W / 2 + 1.6; x += 0.85) {
+        if (Math.abs(x) < 1.1) continue;
+        detail.push(box(root, engine, "fencePost", 0.09, 0.95, 0.09, x, 0.48, frontZ, WHITE, 0.8, false));
+      }
+      box(root, engine, "fenceRail", W + 3.4, 0.08, 0.06, 0, 0.82, frontZ, WHITE, 0.8);
+    } else if (kind === "cong") {
+      for (const dx of [-1.05, 1.05]) box(root, engine, "gatePost", 0.28, 1.7, 0.28, dx, 0.85, frontZ, wall);
+      box(root, engine, "gateL", 0.95, 1.25, 0.07, -0.52, 0.72, frontZ, [0.35, 0.4, 0.48], 0.45);
+      box(root, engine, "gateR", 0.95, 1.25, 0.07, 0.52, 0.72, frontZ, [0.35, 0.4, 0.48], 0.45);
+    } else if (kind === "cay-san") {
+      cyl(root, engine, "treeTrunk", 0.13, 0.18, 1.7, -W / 2 - 1.2, 0.85, frontZ - 1.4, [0.45, 0.32, 0.22], 8);
+      ball(root, engine, "treeTop", 1.05, -W / 2 - 1.2, 2.5, frontZ - 1.4, [0.32, 0.72, 0.38], 0.9);
+      ball(root, engine, "treeTop2", 0.7, -W / 2 - 0.6, 2.1, frontZ - 1.2, [0.4, 0.8, 0.42], 0.9);
+    } else if (kind === "den-san") {
+      cyl(root, engine, "yardLampPost", 0.05, 0.07, 2.1, W / 2 + 1.3, 1.05, frontZ - 0.8, DARK, 8);
+      detail.push(ball(root, engine, "yardLamp", 0.2, W / 2 + 1.3, 2.25, frontZ - 0.8, [1, 0.85, 0.55], 1.1, false, 12));
+    } else if (kind === "gara") {
+      box(root, engine, "garage", 3.4, 2.5, 4.6, W / 2 + 2.4, 1.25, 0.4, wall);
+      box(root, engine, "garageDoor", 2.7, 2.0, 0.1, W / 2 + 2.4, 1.0, 2.75, [0.55, 0.6, 0.66], 0.5);
+      box(root, engine, "garageRoof", 3.8, 0.18, 5.0, W / 2 + 2.4, 2.6, 0.4, roofC, 0.8);
+    } else if (kind === "ho-boi") {
+      box(root, engine, "poolEdge", 4.2, 0.35, 2.6, W * 0.22, 0.18, frontZ - 1.5, WHITE, 0.6);
+      box(root, engine, "poolWater", 3.9, 0.3, 2.3, W * 0.22, 0.3, frontZ - 1.5, [0.35, 0.75, 0.95], 0.25);
+    } else if (kind === "san-thuong") {
+      box(root, engine, "terrace", W * 0.7, 0.14, 2.2, 0, totalH + 0.45, D / 2 - 0.8, floorC);
+      detail.push(ball(root, engine, "terracePlant", 0.4, -W * 0.28, totalH + 0.95, D / 2 - 0.8, [0.35, 0.75, 0.4], 0.85, false, 10));
+    } else if (kind === "chuong-thu") {
+      box(root, engine, "petHouse", 0.95, 0.75, 0.9, -W / 2 - 1.1, 0.38, D / 2 + 0.6, [0.85, 0.6, 0.35]);
+      const petRoof = cone(root, engine, "petRoof", 0.75, 0.45, -W / 2 - 1.1, 0.98, D / 2 + 0.6, roofC, 4);
+      petRoof.transform.setRotation(0, 45, 0);
+    }
+  }
+
+  const hm: HouseModel = {
+    root, def, detail, interiorGroup, lodLevel: 0,
+    setLod(dist: number, crowd = 0): void {
+      const level = lodForDistance(dist, crowd).level;
+      if (level === hm.lodLevel) return;
+      hm.lodLevel = level;
+      applyLod(root, detail, dist, crowd);
+    },
+  };
+  return hm;
+}
+
+// ---------------- Giao thông + lái xe (logic thuần + entity) ----------------
+
+export interface TrafficLane { z: number; dir: 1 | -1; speed: number }
+export interface TrafficCar {
+  model: VehicleModel;
+  x: number; lane: TrafficLane; speed: number;
+}
+
+/** Dòng xe đa dạng chạy 2 làn phố: model/màu/biển theo seed, LOD theo
+ *  khoảng cách camera, không cấp phát mới trong update. */
+export class TrafficSystem {
+  cars: TrafficCar[] = [];
+  constructor(
+    private engine: Engine, private parent: Entity,
+    lanes: TrafficLane[] = [
+      { z: 5.6, dir: 1, speed: 6.5 }, { z: 8.8, dir: -1, speed: 7.5 },
+    ],
+    count = 10, private bounds = 38, seed: string | number = "traffic",
+  ) {
+    for (let i = 0; i < count; i++) {
+      const lane = lanes[i % lanes.length];
+      const v = trafficVehicle(`${seed}:${i}`);
+      // Buýt/tải chỉ làn ngoài (xa vỉa hè) để không che gian hàng.
+      const model = buildVehicleModel(engine, parent, v.modelId, {
+        paint: v.paint, plate: v.plate,
+        rider: !["xe-buyt", "xe-tai-giao-hang", "taxi", "ban-tai", "oto-nho", "oto-sang", "oto-the-thao"].includes(v.modelId),
+        riderShirt: [0.3 + (i % 5) * 0.13, 0.55, 0.9 - (i % 4) * 0.15],
+      });
+      const x = -bounds + (i * (bounds * 2)) / Math.max(1, count) + (i % 3);
+      model.root.transform.setPosition(x, 0, lane.z);
+      model.root.transform.setRotation(0, lane.dir > 0 ? 0 : 180, 0);
+      this.cars.push({ model, x, lane, speed: lane.speed * (0.8 + (i % 4) * 0.12) });
+    }
+  }
+  update(dt: number, camX: number, crowd = 0): void {
+    for (const car of this.cars) {
+      const step = car.speed * car.lane.dir * dt;
+      car.x += step;
+      if (car.x > this.bounds + 6) car.x = -this.bounds - 6;
+      if (car.x < -this.bounds - 6) car.x = this.bounds + 6;
+      const dist = Math.abs(car.x - camX);
+      car.model.setLod(dist, crowd);
+      if (car.model.lodLevel < 2) {
+        car.model.root.transform.setPosition(car.x, Math.abs(Math.sin(car.x * 2.2)) * 0.015, car.lane.z);
+        car.model.spinWheels(Math.abs(step));
+      }
+    }
+  }
+  /** Xe gần điểm nhất trong bán kính (va chạm/còi cảnh báo khi lái/đi bộ). */
+  nearest(x: number, z: number, radius: number): TrafficCar | null {
+    let best: TrafficCar | null = null;
+    let bestD = radius;
+    for (const car of this.cars) {
+      const d = Math.hypot(car.x - x, car.lane.z - z);
+      if (d < bestD) { bestD = d; best = car; }
+    }
+    return best;
+  }
+  dispose(): void {
+    for (const car of this.cars) car.model.root.destroy();
+    this.cars = [];
+    void this.engine; void this.parent;
+  }
+}
+
+export interface DriveInput { throttle: number; steer: number } // -1..1
+export interface DriveState {
+  mounted: boolean;
+  x: number; z: number; yawDeg: number;
+  speed: number;          // m/s, âm = lùi
+  distance: number;       // tổng quãng đã lái (m) — báo server vehDrive
+  cargo: number;          // món đang chở
+  crashed: boolean;       // vừa đâm trong frame này
+}
+
+/** Động học lái xe gắn phố index: lên/xuống xe, ga/phanh/lùi, lái theo
+ *  joystick/WASD/click (main quy về throttle/steer), kẹp biên phố, chở hàng
+ *  theo sức chứa catalog. Tiền/xăng/độ bền vẫn server validate (vehDrive). */
+export class DriveController {
+  state: DriveState = {
+    mounted: false, x: 0, z: 5.6, yawDeg: 0, speed: 0, distance: 0, cargo: 0, crashed: false,
+  };
+  constructor(
+    public modelId: string,
+    private bounds = { minX: -29, maxX: 29, minZ: 3.9, maxZ: 10.6 },
+  ) {}
+  get def(): VehicleModelDef { return VEHICLE_BY_ID[this.modelId] ?? VEHICLE_BY_ID["xe-so"]; }
+  get maxSpeed(): number { return 2.2 * this.def.speedMul; }
+  mount(x: number, z: number): void {
+    this.state.mounted = true;
+    this.state.x = x; this.state.z = z; this.state.speed = 0;
+  }
+  dismount(): { x: number; z: number } {
+    this.state.mounted = false;
+    this.state.speed = 0;
+    return { x: this.state.x, z: this.state.z - 1.1 }; // bước xuống phía vỉa hè
+  }
+  loadCargo(qty: number): boolean {
+    if (qty < 0 || this.state.cargo + qty > this.def.cargo) return false;
+    this.state.cargo += qty;
+    return true;
+  }
+  step(dt: number, input: DriveInput, traffic?: TrafficSystem): DriveState {
+    const s = this.state;
+    s.crashed = false;
+    if (!s.mounted) return s;
+    const throttle = Math.max(-1, Math.min(1, input.throttle));
+    const steer = Math.max(-1, Math.min(1, input.steer));
+    if (throttle > 0) s.speed = Math.min(this.maxSpeed, s.speed + throttle * 4.5 * dt);
+    else if (throttle < 0) s.speed = Math.max(-this.maxSpeed * 0.3, s.speed + throttle * 7 * dt);
+    else s.speed *= Math.max(0, 1 - 1.4 * dt); // thả ga: trôi chậm lại
+    if (Math.abs(s.speed) > 0.05) {
+      const turn = steer * 55 * Math.min(1, Math.abs(s.speed) / 3) * Math.sign(s.speed);
+      s.yawDeg = ((s.yawDeg + turn * dt) % 360 + 360) % 360;
+      const rad = (s.yawDeg * Math.PI) / 180;
+      const step = s.speed * dt;
+      s.x += Math.cos(rad) * step;
+      s.z -= Math.sin(rad) * step;
+      s.distance += Math.abs(step);
+    }
+    // Va chạm biên lòng đường: dừng + báo crash (main trừ tiền theo luật cũ).
+    if (s.x < this.bounds.minX || s.x > this.bounds.maxX ||
+        s.z < this.bounds.minZ || s.z > this.bounds.maxZ) {
+      s.x = Math.max(this.bounds.minX, Math.min(this.bounds.maxX, s.x));
+      s.z = Math.max(this.bounds.minZ, Math.min(this.bounds.maxZ, s.z));
+      if (Math.abs(s.speed) > 2.5) s.crashed = true;
+      s.speed = 0;
+    }
+    if (traffic && Math.abs(s.speed) > 0.5) {
+      const hit = traffic.nearest(s.x, s.z, Math.max(1.1, this.def.dims[0] * 0.42));
+      if (hit) { s.crashed = true; s.speed = 0; }
+    }
+    return s;
+  }
+}
+
+export { CHARACTER_BY_ID, HOUSE_BY_ID, VEHICLE_BY_ID };

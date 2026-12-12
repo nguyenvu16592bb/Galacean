@@ -15,8 +15,12 @@ import { store, online, fmt, esc, toast, renderNav, pageHref, connectOnline,
 import { nearestRemoteAt } from "./interact-core.js";
 import { buildAura } from "../dist/world/aura.js";
 import { GOOD_BY_ID } from "../dist/data/catalog.js";
-import { buildChibi, applyFashion, setAnim, updateAnim, box, ball, cyl, cone }
+import { applyFashion, setAnim, updateAnim, box, ball, cyl, cone }
   from "../dist/world/character.js";
+import { NpcModelBag, decodeOutfit, outfitFromLegacyChar, sanitizeOutfit }
+  from "../dist/world/model-catalog.js";
+import { TrafficSystem, buildCharacterModel, buildHouseModel, buildVehicleModel }
+  from "../dist/world/model-builder.js";
 import { buildArea, setupSkyAndLight, updateEnvironment } from "../dist/world/scene.js";
 import { buildColliders, moveWithCollision, nearestFreePoint, steerTarget, ACTOR_RADIUS }
   from "../dist/world/collision.js";
@@ -178,6 +182,11 @@ const remotes = new Map();
 const customers = [];
 const npcs = [];
 let police = null;
+let traffic = null;
+const npcBag = new NpcModelBag(`district-${window.__districtId}`);
+const customerBag = new NpcModelBag(`district-customer-${window.__districtId}`);
+const myOutfit = () => store.s.outfit ? sanitizeOutfit(store.s.outfit)
+  : outfitFromLegacyChar(store.s.appearance.gender === "nam" ? 1 : 0);
 let spread = false;
 let raoAt = -99;
 let fineAt = -99;
@@ -396,12 +405,35 @@ async function boot() {
   camera.farClipPlane = 180;
   world = buildArea(engine, scene, D.area, store.district(), SLOT_XS, store.s.stallTier, -1);
   world.sun = lights.sun; world.sunEntity = lights.sunEntity; world.skyMat = lights.skyMat;
+  // Model đồng bộ index: traffic đa dạng thay xe máy cũ + nhà theo bậc +
+  // xe đậu vỉa hè (nhà mình đúng bậc/màu nếu đã mua, còn lại nhà mẫu khu).
+  for (const bike of world.motorbikes) bike.e.isActive = false;
+  traffic = new TrafficSystem(engine, world.root,
+    [{ z: 5.6, dir: 1, speed: 6.5 }, { z: 8.8, dir: -1, speed: 7.5 }],
+    9, 38, `district-${D.id}`);
+  const myHouse = store.s.houseMirror;
+  const houseTiers = [myHouse?.tier ?? "nha-cap-4", "nha-pho", "san-vuon"];
+  houseTiers.forEach((tier, i) => {
+    const h = buildHouseModel(engine, world.root, tier, {
+      interior: false,
+      wallColor: i === 0 ? myHouse?.wallColor : undefined,
+      roofColor: i === 0 ? myHouse?.roofColor : undefined,
+      yard: i === 0 ? myHouse?.yard : undefined,
+    });
+    h.root.transform.setPosition(-15 + i * 13.5, 0, -8.2);
+    h.root.transform.setScale(0.58, 0.58, 0.58);
+  });
+  ["xe-ga", "oto-nho", "ban-tai"].forEach((id, i) => {
+    const v = buildVehicleModel(engine, world.root, id, { plate: `59-X1 200.0${i}` });
+    v.root.transform.setPosition(12.5 + i * 5.2, 0, 3.1);
+    v.root.transform.setRotation(0, 18, 0);
+  });
   colliders = buildColliders(D.area, SLOT_XS, store.s.stallTier, -1)
     .concat(buildThemeProps(scene));
 
   let h = 0;
   for (const c of online.sessionId) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const parts = buildChibi(engine, scene.createRootEntity("PlayerRoot"), store.s.appearance);
+  const parts = buildCharacterModel(engine, scene.createRootEntity("PlayerRoot"), myOutfit()).parts;
   applyFashion(engine, parts, store.s.fashionEquipped, store.s.appearance.shirt);
   me = mkActor(parts, { x: -1.6 + (h % 3) * 1.7, z: 1.8 }, store.s.name);
   me.label = makeLabel(titleLabelHtml(store.s.name, store.s.level, myTitle().id));
@@ -410,10 +442,7 @@ async function boot() {
 
   // NPC hàng xóm riêng của khu.
   D.npcs.forEach((n, i) => {
-    const p = buildChibi(engine, scene.createRootEntity("NpcRoot"),
-      { gender: i % 2 ? "nu" : "nam", face: i % 3, hairStyle: i % 2 ? 0 : 2,
-        hairColor: [0.2, 0.15, 0.1], skin: [0.98, 0.8, 0.65], shirt: n.shirt,
-        pants: [0.35, 0.4, 0.55] });
+    const p = buildCharacterModel(engine, scene.createRootEntity("NpcRoot"), npcBag.next()).parts;
     const actor = mkActor(p, { x: -14 + i * 13, z: 0.2 + (i % 2) * 1.6 }, n.name);
     actor.def = n;
     actor.wanderAt = 0;
@@ -422,9 +451,8 @@ async function boot() {
     npcs.push(actor);
   });
   // Công an tuần tra khu.
-  const policeParts = buildChibi(engine, scene.createRootEntity("PoliceRoot"),
-    { gender: "nam", face: 1, hairStyle: 2, hairColor: [0.1, 0.1, 0.1],
-      skin: [0.95, 0.75, 0.58], shirt: [0.2, 0.35, 0.65], pants: [0.15, 0.2, 0.4] });
+  const policeParts = buildCharacterModel(engine, scene.createRootEntity("PoliceRoot"),
+    { modelId: "cong-an", shirt: -1, hair: -1, hat: "" }).parts;
   police = mkActor(policeParts, { x: -20, z: 3.4 }, "Công an khu");
   police.label = makeLabel("👮 Công an");
   police.parts.root.transform.setPosition(police.pos.x, 0, police.pos.z);
@@ -451,7 +479,7 @@ function spawnCustomer() {
   const goodId = D.hotGoods[Math.floor(Math.random() * D.hotGoods.length)];
   const good = GOOD_BY_ID[goodId];
   const fromLeft = Math.random() < 0.5;
-  const parts = buildChibi(engine, scene.createRootEntity("CustomerRoot"), randomAppearance());
+  const parts = buildCharacterModel(engine, scene.createRootEntity("CustomerRoot"), customerBag.next()).parts;
   const actor = mkActor(parts, { x: fromLeft ? -16 : 16, z: 1.8 }, CUSTOMER_NAMES[Math.floor(Math.random() * CUSTOMER_NAMES.length)]);
   actor.good = good;
   actor.state = "walk-in";
@@ -911,8 +939,9 @@ function syncRemotes(dt) {
     let r = remotes.get(p.id);
     if (!r) {
       const scene = engine.sceneManager.activeScene;
-      const parts = buildChibi(engine, scene.createRootEntity("RemoteRoot"),
-        remoteAppearance(p.id, p.char));
+      const outfit = p.outfit ? decodeOutfit(p.outfit) : outfitFromLegacyChar(p.char);
+      if (outfit.modelId === "glb-nam-chinh") outfit.modelId = "nam-ban-hang";
+      const parts = buildCharacterModel(engine, scene.createRootEntity("RemoteRoot"), outfit).parts;
       r = mkActor(parts, { x: p.x, z: p.z }, p.name);
       r.target = { x: p.x, z: p.z };
       r.label = makeLabel(titleLabelHtml(p.name, p.level ?? 1, p.titleId));
@@ -955,6 +984,7 @@ function update(rawDt) {
   const dt = Math.min(rawDt, 0.1);
   time += dt;
   if (world) updateEnvironment(world, dt, time, false);
+  traffic?.update(dt, camX, remotes.size + customers.length);
   if (!me) return;
   const input = inputVector();
   const manual = Math.hypot(input.x, input.z) > 0.12;
@@ -1228,5 +1258,6 @@ window.__mapgame = {
     police: police ? { x: police.pos.x, z: police.pos.z } : null,
     playersHere: playersHere().length,
     remotes: [...remotes.values()].map((r) => ({ name: r.name, x: r.pos.x, z: r.pos.z })),
+    outfit: myOutfit(), traffic: traffic?.cars.map((c) => c.model.def.id) ?? [],
   }),
 };
