@@ -6,59 +6,109 @@
  */
 import { Color, MeshRenderer, PBRMaterial, PrimitiveMesh } from "@galacean/engine";
 import { FASHION } from "../data/config.js";
-export function mat(engine, c, rough = 0.85) {
+// Cache material + geometry dùng chung: trước đây mỗi khối (mắt, tay, thùng,
+// lá cây...) tạo PBRMaterial + PrimitiveMesh riêng — 32 người online là hàng
+// nghìn material/buffer trùng nhau, đổi state GPU liên tục. Nay cùng màu/
+// cùng kích thước dùng chung 1 material + 1 mesh (transform vẫn riêng).
+// Cache theo TỪNG engine: trang có 2 canvas/engine (viewer nhà/xe + phố)
+// mà dùng chung material/mesh của engine này sang engine kia sẽ hỏng
+// render (mất dải giữa model — đo thật ở model-preview). Trong 1 engine
+// vẫn dùng chung như cũ nên không mất tối ưu draw call của perf.
+const matCaches = new WeakMap();
+function matCacheFor(engine) {
+    let m = matCaches.get(engine);
+    if (!m) {
+        m = new Map();
+        matCaches.set(engine, m);
+    }
+    return m;
+}
+export function mat(engine, c, rough = 0.85, cache = true) {
+    const key = `${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)}|${rough}`;
+    const matCache = matCacheFor(engine);
+    if (cache) {
+        const hit = matCache.get(key);
+        if (hit)
+            return hit;
+    }
     const m = new PBRMaterial(engine);
     m.baseColor = new Color(Math.pow(c[0], 1.45), Math.pow(c[1], 1.45), Math.pow(c[2], 1.45), 1);
     m.roughness = rough;
     m.metallic = 0;
+    if (cache)
+        matCache.set(key, m);
     return m;
 }
-export function box(parent, engine, name, sx, sy, sz, x, y, z, c, rough = 0.85) {
+const meshCaches = new WeakMap();
+function prim(engine, key, make) {
+    let cache = meshCaches.get(engine);
+    if (!cache) {
+        cache = new Map();
+        meshCaches.set(engine, cache);
+    }
+    let m = cache.get(key);
+    if (!m) {
+        m = make();
+        cache.set(key, m);
+    }
+    return m;
+}
+const q = (v) => Math.round(v * 1000);
+export function box(parent, engine, name, sx, sy, sz, x, y, z, c, rough = 0.85, shadow = true) {
     const e = parent.createChild(name);
     const r = e.addComponent(MeshRenderer);
-    r.mesh = PrimitiveMesh.createCuboid(engine, sx, sy, sz);
+    r.mesh = prim(engine, `b${q(sx)},${q(sy)},${q(sz)}`, () => PrimitiveMesh.createCuboid(engine, sx, sy, sz));
     r.setMaterial(mat(engine, c, rough));
-    r.castShadows = true;
-    r.receiveShadows = true;
+    r.castShadows = shadow;
+    r.receiveShadows = shadow;
     e.transform.setPosition(x, y, z);
     return e;
 }
-export function ball(parent, engine, name, radius, x, y, z, c, sy = 1) {
+export function ball(parent, engine, name, radius, x, y, z, c, sy = 1, shadow = true, seg = 14) {
     const e = parent.createChild(name);
     const r = e.addComponent(MeshRenderer);
-    r.mesh = PrimitiveMesh.createSphere(engine, radius, 18);
+    r.mesh = prim(engine, `s${q(radius)},${seg}`, () => PrimitiveMesh.createSphere(engine, radius, seg));
     r.setMaterial(mat(engine, c, 0.7));
-    r.castShadows = true;
-    r.receiveShadows = true;
+    r.castShadows = shadow;
+    r.receiveShadows = shadow;
     e.transform.setPosition(x, y, z);
     e.transform.setScale(1, sy, 1);
     return e;
 }
-export function cyl(parent, engine, name, rTop, rBot, h, x, y, z, c, seg = 14) {
+export function cyl(parent, engine, name, rTop, rBot, h, x, y, z, c, seg = 12, shadow = true) {
     const e = parent.createChild(name);
     const r = e.addComponent(MeshRenderer);
-    r.mesh = PrimitiveMesh.createCylinder(engine, rTop, rBot, h, seg);
+    r.mesh = prim(engine, `c${q(rTop)},${q(rBot)},${q(h)},${seg}`, () => PrimitiveMesh.createCylinder(engine, rTop, rBot, h, seg));
     r.setMaterial(mat(engine, c, 0.8));
-    r.castShadows = true;
-    r.receiveShadows = true;
+    r.castShadows = shadow;
+    r.receiveShadows = shadow;
     e.transform.setPosition(x, y, z);
     return e;
 }
-export function cone(parent, engine, name, radius, h, x, y, z, c, seg = 16) {
+export function cone(parent, engine, name, radius, h, x, y, z, c, seg = 14, shadow = true) {
     const e = parent.createChild(name);
     const r = e.addComponent(MeshRenderer);
-    r.mesh = PrimitiveMesh.createCone(engine, radius, h, seg);
+    r.mesh = prim(engine, `k${q(radius)},${q(h)},${seg}`, () => PrimitiveMesh.createCone(engine, radius, h, seg));
     r.setMaterial(mat(engine, c, 0.8));
-    r.castShadows = true;
-    r.receiveShadows = true;
+    r.castShadows = shadow;
+    r.receiveShadows = shadow;
     e.transform.setPosition(x, y, z);
     return e;
+}
+/** Bật/tắt chi tiết nhỏ theo LOD (chỉ chạm entity khi trạng thái đổi). */
+export function setChibiDetail(parts, on) {
+    if (parts.detailOn === on)
+        return;
+    parts.detailOn = on;
+    for (const e of parts.detail)
+        e.isActive = on;
 }
 /** Dựng 1 nhân vật chibi cao ~1.35m, đầu to. Gốc root ở mặt đất. */
 export function buildChibi(engine, parent, app, scale = 1) {
     const root = parent.createChild("Chibi");
     root.transform.setScale(scale, scale, scale);
     const body = root.createChild("Body");
+    const detail = [];
     // Chân (pivot ở hông y=0.42)
     const mkLeg = (side) => {
         const pivot = body.createChild(side < 0 ? "LegL" : "LegR");
@@ -72,14 +122,14 @@ export function buildChibi(engine, parent, app, scale = 1) {
     const legR = mkLeg(1);
     // Thân áo
     const shirtMesh = box(body, engine, "Shirt", 0.46, 0.5, 0.3, 0, 0.67, 0, app.shirt);
-    box(body, engine, "Belt", 0.47, 0.08, 0.31, 0, 0.45, 0, [0.35, 0.25, 0.18]);
+    detail.push(box(body, engine, "Belt", 0.47, 0.08, 0.31, 0, 0.45, 0, [0.35, 0.25, 0.18], 0.85, false));
     // Tay (pivot ở vai y=0.86)
     const mkArm = (side) => {
         const pivot = body.createChild(side < 0 ? "ArmL" : "ArmR");
         pivot.transform.setPosition(side * 0.3, 0.86, 0);
         box(pivot, engine, "sleeve", 0.14, 0.2, 0.15, 0, -0.08, 0, app.shirt);
         box(pivot, engine, "arm", 0.12, 0.3, 0.13, 0, -0.3, 0, app.skin);
-        ball(pivot, engine, "hand", 0.075, 0, -0.47, 0, app.skin);
+        detail.push(ball(pivot, engine, "hand", 0.075, 0, -0.47, 0, app.skin, 1, false, 10));
         return pivot;
     };
     const armL = mkArm(-1);
@@ -87,16 +137,16 @@ export function buildChibi(engine, parent, app, scale = 1) {
     // Đầu to
     const head = body.createChild("Head");
     head.transform.setPosition(0, 1.14, 0);
-    ball(head, engine, "skull", 0.27, 0, 0.05, 0, app.skin, 1.05);
+    ball(head, engine, "skull", 0.27, 0, 0.05, 0, app.skin, 1.05, true, 16);
     // Mắt + má + miệng theo khuôn mặt
     const eyeC = app.face === 2 ? [0.35, 0.2, 0.5] : [0.12, 0.1, 0.12];
-    ball(head, engine, "eyeL", 0.032, -0.1, 0.08, 0.245, eyeC);
-    ball(head, engine, "eyeR", 0.032, 0.1, 0.08, 0.245, eyeC);
+    detail.push(ball(head, engine, "eyeL", 0.032, -0.1, 0.08, 0.245, eyeC, 1, false, 8));
+    detail.push(ball(head, engine, "eyeR", 0.032, 0.1, 0.08, 0.245, eyeC, 1, false, 8));
     if (app.face !== 1) {
-        ball(head, engine, "cheekL", 0.045, -0.17, -0.03, 0.21, [0.98, 0.62, 0.6], 0.6);
-        ball(head, engine, "cheekR", 0.045, 0.17, -0.03, 0.21, [0.98, 0.62, 0.6], 0.6);
+        detail.push(ball(head, engine, "cheekL", 0.045, -0.17, -0.03, 0.21, [0.98, 0.62, 0.6], 0.6, false, 8));
+        detail.push(ball(head, engine, "cheekR", 0.045, 0.17, -0.03, 0.21, [0.98, 0.62, 0.6], 0.6, false, 8));
     }
-    box(head, engine, "mouth", 0.09, 0.025, 0.02, 0, -0.08, 0.26, [0.75, 0.35, 0.35]);
+    detail.push(box(head, engine, "mouth", 0.09, 0.025, 0.02, 0, -0.08, 0.26, [0.75, 0.35, 0.35], 0.85, false));
     // Tóc theo kiểu
     if (app.hairStyle === 0) {
         // Tóc dài (nữ) / phủ sau đầu
@@ -112,7 +162,7 @@ export function buildChibi(engine, parent, app, scale = 1) {
         cone(head, engine, "spike", 0.09, 0.22, 0.05, 0.38, 0, app.hairColor, 8);
     }
     if (app.gender === "nu")
-        box(head, engine, "bow", 0.12, 0.06, 0.04, 0.18, 0.3, 0.12, [0.95, 0.4, 0.55]);
+        detail.push(box(head, engine, "bow", 0.12, 0.06, 0.04, 0.18, 0.3, 0.12, [0.95, 0.4, 0.55], 0.85, false));
     const hatSlot = head.createChild("HatSlot");
     const glassesSlot = head.createChild("GlassesSlot");
     const accSlot = body.createChild("AccSlot");
@@ -122,6 +172,7 @@ export function buildChibi(engine, parent, app, scale = 1) {
         root, body, head, armL, armR, legL, legR,
         hatSlot, glassesSlot, accSlot, shirtMesh, shoeL, shoeR,
         state: "Idle", stateUntil: 0, phase: Math.random() * 6,
+        detail, detailOn: true,
     };
 }
 function clearChildren(e) {
@@ -157,9 +208,9 @@ export function applyFashion(engine, parts, equipped, baseShirt) {
             }
         }
         else if (slot === "glasses") {
-            box(parts.glassesSlot, engine, "lensL", 0.13, 0.1, 0.03, -0.1, 0.08, 0.26, f.color, 0.3);
-            box(parts.glassesSlot, engine, "lensR", 0.13, 0.1, 0.03, 0.1, 0.08, 0.26, f.color, 0.3);
-            box(parts.glassesSlot, engine, "bridge", 0.08, 0.025, 0.03, 0, 0.1, 0.26, f.color, 0.3);
+            box(parts.glassesSlot, engine, "lensL", 0.13, 0.1, 0.03, -0.1, 0.08, 0.26, f.color, 0.3, false);
+            box(parts.glassesSlot, engine, "lensR", 0.13, 0.1, 0.03, 0.1, 0.08, 0.26, f.color, 0.3, false);
+            box(parts.glassesSlot, engine, "bridge", 0.08, 0.025, 0.03, 0, 0.1, 0.26, f.color, 0.3, false);
         }
         else if (slot === "top") {
             setMeshColor(parts.shirtMesh, engine, f.color);
@@ -172,7 +223,7 @@ export function applyFashion(engine, parts, equipped, baseShirt) {
             if (f.id === "ba-lo")
                 box(parts.accSlot, engine, "backpack", 0.4, 0.48, 0.2, 0, 0.68, -0.26, f.color);
             else if (f.id === "dong-ho")
-                box(parts.accSlot, engine, "watch", 0.1, 0.06, 0.14, 0.3, 0.45, 0, f.color, 0.35);
+                box(parts.accSlot, engine, "watch", 0.1, 0.06, 0.14, 0.3, 0.45, 0, f.color, 0.35, false);
             else
                 box(parts.accSlot, engine, "scarf", 0.34, 0.12, 0.34, 0, 0.93, 0, f.color);
         }

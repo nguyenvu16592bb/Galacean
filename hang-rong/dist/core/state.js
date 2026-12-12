@@ -17,6 +17,7 @@ function randomToken() {
 export function defaultState() {
     return {
         version: 1, created: false, name: "Người bán rong",
+        outfit: { modelId: "nu-ban-hang", shirt: -1, hair: -1, hat: "" },
         appearance: {
             gender: "nu", face: 0, hairStyle: 0,
             hairColor: [0.22, 0.15, 0.1], skin: [0.98, 0.8, 0.65],
@@ -29,7 +30,7 @@ export function defaultState() {
         stallSlot: -1, stallTier: 0, decors: [], businessType: "Ăn uống vỉa hè",
         districtId: "khu1", unlockedDistricts: ["khu1"],
         fashionOwned: [], fashionEquipped: {},
-        level: 1, xp: 0, selectedTitle: "", titleRewardsClaimed: [], auraOn: true, auraOthers: 2,
+        level: 1, xp: 0, selectedTitle: "", titleRewardsClaimed: [], auraOn: true, auraOthers: 2, vfxOn: true, vfxLevel: 2, vfxOthers: 2,
         potential: { str: 0, vit: 0, agi: 0, int: 0, luk: 0 }, bossKills: {}, bossBestMs: {}, reputation: 10, health: 50,
         day: 1, weather: "nang", marketMul: {},
         today: { revenue: 0, purchase: 0, operating: 0, served: 0, items: 0, rao: 0, lost: 0 },

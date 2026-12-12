@@ -9,6 +9,7 @@ import { BALANCE } from "../dist/data/config.js";
 import { OnlineClient } from "../dist/net/online.js";
 import { MAX_LEVEL, equippedTitle, titleById, titleForLevel, titleTier } from "../dist/data/titles.js";
 import { GOOD_BY_ID } from "../dist/data/catalog.js";
+import { encodeOutfit, outfitFromLegacyChar, sanitizeOutfit } from "../dist/world/model-catalog.js";
 
 export { MAX_LEVEL, equippedTitle, titleById, titleForLevel, titleTier };
 
@@ -224,6 +225,9 @@ export function connectOnline(area, hooks = {}) {
     }).catch(() => {});
   };
   online.helloProfile = { level: store.s.level, xp: store.s.xp, selectedTitle: store.s.selectedTitle ?? "" };
+  online.outfitCode = encodeOutfit(store.s.outfit
+    ? sanitizeOutfit(store.s.outfit)
+    : outfitFromLegacyChar(store.s.appearance.gender === "nam" ? 1 : 0));
   online.connect(url, store.s.name, store.s.appearance.gender === "nu" ? 0 : 1, store.s.token);
   return true;
 }

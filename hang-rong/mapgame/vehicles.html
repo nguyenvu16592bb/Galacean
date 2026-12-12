@@ -76,6 +76,16 @@
   </div>
 
   <div class="mg-card">
+    <h2>🔄 Showroom 3D — xoay/zoom xem xe</h2>
+    <canvas id="viewer-canvas" style="display:block;width:100%;height:320px;touch-action:none;border-radius:16px;border:3px solid #1971c2;background:#87bfe8"></canvas>
+    <div class="mg-row" style="margin-top:8px">
+      <select id="viewer-select" aria-label="Chọn xe xem 3D" style="padding:8px;border-radius:10px;font-weight:700"></select>
+      <span class="mg-pill" id="viewer-label">Đang tải model…</span>
+    </div>
+    <p class="mg-muted">Kéo để xoay, lăn/chụm để zoom. Phân khối lớn là GLB thật, xe còn lại procedural low-poly.</p>
+  </div>
+
+  <div class="mg-card">
     <h2>🏪 Showroom / gara của tôi</h2>
     <div id="veh-list">Đang tải…</div>
   </div>
@@ -89,6 +99,7 @@
 <script type="module">
 import { store, online, fmt, esc, toast, renderNav, connectOnline, refreshCash } from "./common.js";
 import { syncSave } from "./save-core.js";
+import { createModelViewer } from "./model-viewer-core.js";
 
 renderNav("vehicles");
 let catalog = [], vehicles = [], listings = [], activeUid = "";
@@ -110,7 +121,39 @@ async function act(action, payload = {}) {
   }
   return res;
 }
+let viewer = null;
+let viewerModelId = "";
+async function initViewer() {
+  try {
+    viewer = await createModelViewer(document.getElementById("viewer-canvas"), {});
+    await showViewerVehicle(activeVeh()?.modelId ?? "xe-ga");
+  } catch (e) {
+    document.getElementById("viewer-label").textContent = "⚠️ Viewer 3D chưa tải được trên host này.";
+    console.warn("viewer xe:", e);
+  }
+}
+async function showViewerVehicle(modelId) {
+  if (!viewer || !modelId) return;
+  viewerModelId = modelId;
+  const owned = vehicles.find((v) => v.modelId === modelId);
+  const res = await viewer.showVehicle(modelId, {
+    paint: owned?.color, plate: owned?.plate ?? "59-X1 123.45",
+  });
+  document.getElementById("viewer-label").textContent = viewer.state().label;
+  const sel = document.getElementById("viewer-select");
+  if (sel.value !== modelId) sel.value = modelId;
+  return res;
+}
+document.getElementById("viewer-select").onchange = (e) => void showViewerVehicle(e.target.value);
+void initViewer();
+
 function render() {
+  const sel = document.getElementById("viewer-select");
+  if (catalog.length && sel.options.length !== catalog.length) {
+    sel.innerHTML = catalog.map((m) =>
+      `<option value="${m.id}">${m.emoji} ${esc(m.name)}${m.glb ? " (GLB)" : ""}</option>`).join("");
+    if (viewerModelId) sel.value = viewerModelId;
+  }
   document.getElementById("my-pill").textContent =
     `Lv${store.s.level} · 💰 ${fmt(store.s.cash)} · ${vehicles.length} xe`;
   const owned = new Map(vehicles.map((v) => [v.modelId, v]));
@@ -382,7 +425,7 @@ window.__mapgame = {
   state: () => ({ catalog: catalog.map((m) => m.id), vehicles, listings: listings.length,
     activeUid, cash: store.s.cash, level: store.s.level, online: online.connected,
     drive: { mounted: drive.mounted, dist: drive.dist, speed: drive.speed, crashes: drive.crashes },
-    glb: { ...glbState } }),
+    glb: { ...glbState }, viewer: viewer?.state() ?? null, viewerModelId }),
   act, refresh: () => act("vehState"),
   buy: (modelId) => act("vehBuy", { modelId }),
   mount: () => document.getElementById("btn-mount").click(),

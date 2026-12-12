@@ -47,6 +47,7 @@ export interface GameApi {
   previewTitle(id: string): void;
   allocPotential(key: string): Promise<void>;
   auraSettingsChanged(): void;
+  vfxSettingsChanged(): void;
   questProgress(metric: string): number;
   achievementProgress(metric: string): number;
 }
@@ -475,6 +476,16 @@ export class UI {
         <button class="chip${(s.auraOthers ?? 2) === 2 ? " sel" : ""}" data-act="aura-others" data-id="2">Đầy đủ</button>
         <button class="chip${(s.auraOthers ?? 2) === 1 ? " sel" : ""}" data-act="aura-others" data-id="1">Giảm hạt</button>
         <button class="chip${(s.auraOthers ?? 2) === 0 ? " sel" : ""}" data-act="aura-others" data-id="0">Tắt</button></div></div>
+      <div class="card"><b>💥 Hiệu ứng VFX (kinh công/combo/lên cấp…)</b><div class="chip-row" style="margin-top:8px">
+        <button class="chip${s.vfxOn !== false ? " sel" : ""}" data-act="vfx-self">${s.vfxOn !== false ? "💥 VFX của mình: Bật" : "🚫 VFX của mình: Tắt"}</button></div>
+        <p class="muted" style="margin:8px 0 4px">Mức hạt (máy yếu/đông người tự giảm thêm):</p><div class="chip-row">
+        <button class="chip${(s.vfxLevel ?? 2) === 2 ? " sel" : ""}" data-act="vfx-level" data-id="2">Đầy đủ</button>
+        <button class="chip${(s.vfxLevel ?? 2) === 1 ? " sel" : ""}" data-act="vfx-level" data-id="1">Giảm hạt</button>
+        <button class="chip${(s.vfxLevel ?? 2) === 0 ? " sel" : ""}" data-act="vfx-level" data-id="0">Tối thiểu</button></div>
+        <p class="muted" style="margin:8px 0 4px">Hiệu ứng của người chơi khác:</p><div class="chip-row">
+        <button class="chip${(s.vfxOthers ?? 2) === 2 ? " sel" : ""}" data-act="vfx-others" data-id="2">Đầy đủ</button>
+        <button class="chip${(s.vfxOthers ?? 2) === 1 ? " sel" : ""}" data-act="vfx-others" data-id="1">Chỉ hiệu ứng lớn</button>
+        <button class="chip${(s.vfxOthers ?? 2) === 0 ? " sel" : ""}" data-act="vfx-others" data-id="0">Tắt</button></div></div>
       <div class="card"><b>Giao diện</b><div class="chip-row" style="margin-top:8px">
         <button class="chip" data-act="dark">🌙 Chế độ tối panel</button>
         <button class="chip" data-act="font-dec">A− Chữ nhỏ</button>
@@ -806,6 +817,9 @@ export class UI {
       case "title-preview": api.previewTitle(id); this.closePanel(); return;
       case "aura-self": this.store.s.auraOn = this.store.s.auraOn === false; this.store.save(); api.auraSettingsChanged(); break;
       case "aura-others": this.store.s.auraOthers = Number(id); this.store.save(); api.auraSettingsChanged(); break;
+      case "vfx-self": this.store.s.vfxOn = this.store.s.vfxOn === false; this.store.save(); api.vfxSettingsChanged(); break;
+      case "vfx-level": this.store.s.vfxLevel = Number(id); this.store.save(); api.vfxSettingsChanged(); break;
+      case "vfx-others": this.store.s.vfxOthers = Number(id); this.store.save(); api.vfxSettingsChanged(); break;
       case "claim-ach": await api.claimAchievement(id); break;
       case "neighbor": await api.neighborAction(id, sub); break;
       case "battle-npc": await api.battleNpc(id); break;
