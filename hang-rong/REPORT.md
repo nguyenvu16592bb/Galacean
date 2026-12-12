@@ -123,3 +123,17 @@ chưa kiểm điện thoại thật, chưa có host công khai cho server.**
 - Mapgame: `index.html` NGOÀI = trang chủ/khu phố; `mapgame/` chỉ home/shop/battle + common.css/js, KHÔNG có mapgame/index.html (404 đã kiểm). Probe-mapgame 44 PASS / 2 FAIL (tab B hook chậm nhịp; check đỡ đòn kỳ vọng sai — HP vẫn giảm 75→65,2 theo server). Shop mua/bán, battle NPC KO+thưởng, PvP 2 tab cùng context KO+thưởng 30.000đ đúng 1 lần, mobile 390px tràn 0.
 - Map 3D từ ảnh user: `assets/models/ong-chu-cho-lon-map.glb` 681.396 B + `.fbx` 313.276 B (đều <1MB), dựng procedural low-poly theo bố cục ảnh (nhà nâu, sân vườn cổng gỗ, nhà trắng 3 tầng, gara, cột điện, tạp hóa mái đỏ thùng trái cây, nhà gạch đỏ, vỉa hè/đường/cống, skyline xa), nạp làm map chính khu phố + collider khớp + fallback procedural. Kiểm: Khronos Validator + Blender import/render + headless desktop/mobile (đội map báo cáo), tsc 0 lỗi, SW cache hangrong-v6, GLB/FBX tải qua link công khai 200 đúng dung lượng.
 - go test + go vet PASS sau sửa kho khởi đầu. Chưa đẩy GitHub, chưa kiểm điện thoại thật của user. Host Pinggy hết hạn ~60 phút/lần mở; host bền cần VPS/Render/Fly.
+
+## Đẩy GitHub (2026-12-12 ~14:51, user duyệt)
+
+- Repo `nguyenvu16592bb/Galacean` branch `main`, thư mục `hang-rong/`.
+  Head trước `9d26b4b2` → `e059c081` (76 file text: client/mapgame/src/dist/
+  vendor/server-go source/tests/docs) → `43e868ba` (vendor engine-core).
+- Link chơi Pages: https://nguyenvu16592bb.github.io/Galacean/hang-rong/
+  Pages là host tĩnh: tự vào offline chơi đơn đầy đủ (HUD báo Offline);
+  online cần server Go host riêng + `?ws=wss://<host>/ws`.
+- Binary (GLB map/nhân vật, WebP, icon PNG) không đi qua snapshot push
+  (chỉ UTF-8 text) — cần upload qua GitHub web UI; thiếu GLB map thì game
+  fallback map procedural cũ + toast báo.
+- Loại trừ khi đẩy: `.host/`, `shots/`, `node_modules/`, FBX nhân vật
+  6,3MB, file gốc nặng.
