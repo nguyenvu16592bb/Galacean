@@ -108,15 +108,15 @@ type shpListing struct {
 }
 
 type shpAuction struct {
-	ID       string `json:"id"`
-	Seller   string `json:"seller"`
-	ItemID   string `json:"itemId"`
-	Qty      int    `json:"qty"` // đã khóa
-	Start    int64  `json:"start"`
-	BestBid  int64  `json:"bestBid"`
-	BestBy   string `json:"bestBy"`
-	EndsAt   int64  `json:"endsAt"`
-	Settled  bool   `json:"settled"`
+	ID      string `json:"id"`
+	Seller  string `json:"seller"`
+	ItemID  string `json:"itemId"`
+	Qty     int    `json:"qty"` // đã khóa
+	Start   int64  `json:"start"`
+	BestBid int64  `json:"bestBid"`
+	BestBy  string `json:"bestBy"`
+	EndsAt  int64  `json:"endsAt"`
+	Settled bool   `json:"settled"`
 }
 
 type shpTrade struct {
@@ -135,12 +135,12 @@ type shpTrade struct {
 }
 
 type shpReview struct {
-	From   string `json:"from"`
-	To     string `json:"to"`
-	Stars  int    `json:"stars"`
-	Text   string `json:"text"`
-	TxID   string `json:"txId"`
-	TS     int64  `json:"ts"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Stars int    `json:"stars"`
+	Text  string `json:"text"`
+	TxID  string `json:"txId"`
+	TS    int64  `json:"ts"`
 }
 
 type shpNotify struct {
@@ -153,21 +153,21 @@ type shpNotify struct {
 }
 
 type shpStore struct {
-	Shops       map[string]*shpShop     `json:"shops"`
-	Ledger      []*shpLedger            `json:"ledger"`
-	TxIDs       map[string]bool         `json:"txIds"`
-	Orders      []*shpOrder             `json:"orders"`
-	Listings    map[string]*shpListing  `json:"listings"`
-	Auctions    map[string]*shpAuction  `json:"auctions"`
-	Trades      map[string]*shpTrade    `json:"trades"`
-	Reviews     []*shpReview            `json:"reviews"`
-	Notifies    map[string][]*shpNotify `json:"notifies"`
-	PriceHist   map[string][]int64      `json:"priceHist"`
-	Vouchers    map[string]int          `json:"vouchers"` // name -> % giảm dùng 1 lần
-	Loyalty     map[string]int          `json:"loyalty"`
-	FlashUntil  map[string]int64        `json:"flashUntil"` // owner -> ms
-	ManipFlags  []string                `json:"manipFlags"`
-	Audit       []string                `json:"audit"`
+	Shops      map[string]*shpShop     `json:"shops"`
+	Ledger     []*shpLedger            `json:"ledger"`
+	TxIDs      map[string]bool         `json:"txIds"`
+	Orders     []*shpOrder             `json:"orders"`
+	Listings   map[string]*shpListing  `json:"listings"`
+	Auctions   map[string]*shpAuction  `json:"auctions"`
+	Trades     map[string]*shpTrade    `json:"trades"`
+	Reviews    []*shpReview            `json:"reviews"`
+	Notifies   map[string][]*shpNotify `json:"notifies"`
+	PriceHist  map[string][]int64      `json:"priceHist"`
+	Vouchers   map[string]int          `json:"vouchers"` // name -> % giảm dùng 1 lần
+	Loyalty    map[string]int          `json:"loyalty"`
+	FlashUntil map[string]int64        `json:"flashUntil"` // owner -> ms
+	ManipFlags []string                `json:"manipFlags"`
+	Audit      []string                `json:"audit"`
 }
 
 var (
@@ -194,16 +194,36 @@ func shpLoadLocked() *shpStore {
 	if raw, err := os.ReadFile(shpFile); err == nil {
 		_ = json.Unmarshal(raw, shpData)
 	}
-	if shpData.Shops == nil { shpData.Shops = map[string]*shpShop{} }
-	if shpData.TxIDs == nil { shpData.TxIDs = map[string]bool{} }
-	if shpData.Listings == nil { shpData.Listings = map[string]*shpListing{} }
-	if shpData.Auctions == nil { shpData.Auctions = map[string]*shpAuction{} }
-	if shpData.Trades == nil { shpData.Trades = map[string]*shpTrade{} }
-	if shpData.Notifies == nil { shpData.Notifies = map[string][]*shpNotify{} }
-	if shpData.PriceHist == nil { shpData.PriceHist = map[string][]int64{} }
-	if shpData.Vouchers == nil { shpData.Vouchers = map[string]int{} }
-	if shpData.Loyalty == nil { shpData.Loyalty = map[string]int{} }
-	if shpData.FlashUntil == nil { shpData.FlashUntil = map[string]int64{} }
+	if shpData.Shops == nil {
+		shpData.Shops = map[string]*shpShop{}
+	}
+	if shpData.TxIDs == nil {
+		shpData.TxIDs = map[string]bool{}
+	}
+	if shpData.Listings == nil {
+		shpData.Listings = map[string]*shpListing{}
+	}
+	if shpData.Auctions == nil {
+		shpData.Auctions = map[string]*shpAuction{}
+	}
+	if shpData.Trades == nil {
+		shpData.Trades = map[string]*shpTrade{}
+	}
+	if shpData.Notifies == nil {
+		shpData.Notifies = map[string][]*shpNotify{}
+	}
+	if shpData.PriceHist == nil {
+		shpData.PriceHist = map[string][]int64{}
+	}
+	if shpData.Vouchers == nil {
+		shpData.Vouchers = map[string]int{}
+	}
+	if shpData.Loyalty == nil {
+		shpData.Loyalty = map[string]int{}
+	}
+	if shpData.FlashUntil == nil {
+		shpData.FlashUntil = map[string]int64{}
+	}
 	return shpData
 }
 
@@ -457,16 +477,16 @@ func (h *hub) shopProLocked(p *player, msg clientMsg, now time.Time) (map[string
 		// Nearby/Friend/Popular/Recommended/Featured/Best Deals.
 		mode := msg.Channel
 		type entry struct {
-			Owner string `json:"owner"`
-			Shop  string `json:"shop"`
-			Item  string `json:"itemId"`
-			Qty   int    `json:"qty"`
-			Price int64  `json:"price"`
-			Base  int64  `json:"basePrice"`
-			Dist  string `json:"district"`
-			Sales int64  `json:"sales"`
-			Feat  bool   `json:"featured"`
-			Online bool `json:"online"`
+			Owner  string `json:"owner"`
+			Shop   string `json:"shop"`
+			Item   string `json:"itemId"`
+			Qty    int    `json:"qty"`
+			Price  int64  `json:"price"`
+			Base   int64  `json:"basePrice"`
+			Dist   string `json:"district"`
+			Sales  int64  `json:"sales"`
+			Feat   bool   `json:"featured"`
+			Online bool   `json:"online"`
 		}
 		var out []entry
 		for _, shop := range st.Shops {
@@ -559,8 +579,8 @@ func (h *hub) shopProLocked(p *player, msg clientMsg, now time.Time) (map[string
 			fmt.Sprintf("%s mua %s x%d, bạn nhận %dđ", myName, msg.ItemID, msg.Qty, total), now)
 		shpSaveLocked()
 		return okReply(msg.Action, map[string]any{"cash": me.Cash, "total": total,
-			"order": order}), h.shpPushNameLocked(msg.Target,
-			map[string]any{"event": "SHOP_SALE", "from": myName, "total": total})
+				"order": order}), h.shpPushNameLocked(msg.Target,
+				map[string]any{"event": "SHOP_SALE", "from": myName, "total": total})
 
 	case "shpNpcCustomer":
 		// Khách NPC mua ở shop mình: server quyết loại khách + món + trả tiền

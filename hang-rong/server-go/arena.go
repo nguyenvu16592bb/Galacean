@@ -88,43 +88,43 @@ var arenaNpcNames = []string{
 }
 
 type arenaFighter struct {
-	p           *player
-	stats       battleStats
-	hp, maxHp   float64
-	stamina     float64
-	combo       int
-	team        int // -1 = không đội (ffa/duel/survival), 0/1 đội, pve=0
-	ko          int
-	deaths      int
-	assists     int
-	score       int
-	streak      int
-	bestStreak  int
-	dmgDealt    float64
-	dead        bool
-	eliminated  bool
-	respawnAt   time.Time
-	guardUntil  time.Time
-	dodgeUntil  time.Time
-	lastMoveAt  map[string]time.Time
-	lastGuardAt map[string]time.Time
-	shield      float64
-	shieldUntil time.Time
-	speedUntil  time.Time
-	weaponUntil time.Time
-	weaponKind  string
-	comboScore  int
-	comboMoves  map[string]int
-	comboLastAt time.Time
-	bestCombo   int
-	rage        float64
+	p             *player
+	stats         battleStats
+	hp, maxHp     float64
+	stamina       float64
+	combo         int
+	team          int // -1 = không đội (ffa/duel/survival), 0/1 đội, pve=0
+	ko            int
+	deaths        int
+	assists       int
+	score         int
+	streak        int
+	bestStreak    int
+	dmgDealt      float64
+	dead          bool
+	eliminated    bool
+	respawnAt     time.Time
+	guardUntil    time.Time
+	dodgeUntil    time.Time
+	lastMoveAt    map[string]time.Time
+	lastGuardAt   map[string]time.Time
+	shield        float64
+	shieldUntil   time.Time
+	speedUntil    time.Time
+	weaponUntil   time.Time
+	weaponKind    string
+	comboScore    int
+	comboMoves    map[string]int
+	comboLastAt   time.Time
+	bestCombo     int
+	rage          float64
 	launchedUntil time.Time
 	stunnedUntil  time.Time
 	guardStartAt  time.Time
 	counterUntil  time.Time
 	teamCombo     int
-	lastHurtBy  map[string]time.Time
-	joinedAt    time.Time
+	lastHurtBy    map[string]time.Time
+	joinedAt      time.Time
 }
 
 type arenaNPC struct {
@@ -155,34 +155,34 @@ type arenaBarrel struct {
 }
 
 type arenaRoom struct {
-	code       string
-	mode       string
-	private    bool
-	password   string
-	hostID     string
-	fighters   map[string]*arenaFighter
-	order      []string
-	phase      string // waiting | fighting | finished
-	created    time.Time
-	started    time.Time
-	lastTick   time.Time
-	feed       []string
-	npcs       []*arenaNPC
-	wave       int
-	startWave  int
-	bossLevel  int
-	bossPhase  int
+	code          string
+	mode          string
+	private       bool
+	password      string
+	hostID        string
+	fighters      map[string]*arenaFighter
+	order         []string
+	phase         string // waiting | fighting | finished
+	created       time.Time
+	started       time.Time
+	lastTick      time.Time
+	feed          []string
+	npcs          []*arenaNPC
+	wave          int
+	startWave     int
+	bossLevel     int
+	bossPhase     int
 	bossStartedAt time.Time
-	waveState  string // fighting | between | ""
-	betweenAt  time.Time
-	waveDmg    map[string]float64
-	items      []*arenaItem
-	barrels    []*arenaBarrel
-	teamScore  [2]int
-	winnerID   string
-	winnerTeam int
-	rewarded   map[string]bool
-	npcSeq     int
+	waveState     string // fighting | between | ""
+	betweenAt     time.Time
+	waveDmg       map[string]float64
+	items         []*arenaItem
+	barrels       []*arenaBarrel
+	teamScore     [2]int
+	winnerID      string
+	winnerTeam    int
+	rewarded      map[string]bool
+	npcSeq        int
 }
 
 type arenaSavedScore struct {
@@ -1376,7 +1376,7 @@ func (h *hub) arenaStateForLocked(r *arenaRoom, me *arenaFighter, last map[strin
 				"weapon": now.Before(f.weaponUntil),
 				"shield": f.shield > 0 && now.Before(f.shieldUntil),
 			},
-			"host": f.p.id == r.hostID,
+			"host":  f.p.id == r.hostID,
 			"level": clampLevel(f.p.account.Level), "titleId": equippedTitleID(f.p.account),
 		}
 	}

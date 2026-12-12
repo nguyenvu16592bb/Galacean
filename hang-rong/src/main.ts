@@ -60,6 +60,12 @@ import {
   guildFlagKey, labelLodFor, nameplateKey, sanitizeGuildSummary,
 } from "./world/guild-flag.js";
 import type { GuildFlagHandle, GuildSummary } from "./world/guild-flag.js";
+import { PET_BY_ID, PET_OUTFITS, evoName } from "./world/pet-catalog.js";
+import { buildPetFromCode } from "./world/pet-builder.js";
+import type { PetModel } from "./world/pet-builder.js";
+import { buildStreetProps } from "./world/street-props.js";
+import type { ParkedVehicle, StreetProps } from "./world/street-props.js";
+import { VEHICLE_BY_ID } from "./world/model-catalog.js";
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 const SLOT_XS = [-20, -12, -4, 4, 12, 20];
@@ -120,6 +126,10 @@ interface RemoteActor {
   cartParts: Entity[];
   vehicleCode: string; // mã xe remote đang lái (presence)
   vehicleRoot: Entity | null;
+  petCode: string; // mã thú cưng remote (presence pet)
+  pet: PetModel | null;
+  petLabel: HTMLElement | null;
+  petX: number; petZ: number; petYaw: number;
 }
 
 /** Module auto-save dùng chung với mapgame (mapgame/save-core.js). */
@@ -290,6 +300,14 @@ class Game {
   invPromise: Promise<InventoryApi | null> | null = null;
   guildApi: GuildApi | null = null;
   guildPromise: Promise<GuildApi | null> | null = null;
+  streetProps: StreetProps | null = null;
+  myPet: PetModel | null = null;
+  myPetCode = "";
+  myPetLabel: HTMLElement | null = null;
+  myPetPos = { x: 0, z: 0 };
+  myPetYaw = 0;
+  petBonuses: Record<string, number> = {};
+  petCatalogCache: Record<string, unknown> | null = null;
   myGuild: GuildSummary | null = null;
   myFlag: GuildFlagHandle | null = null;
   myFlagKey = "";
@@ -939,6 +957,7 @@ class Game {
     });
     this.buildNpcs();
     this.buildTraffic();
+    this.buildStreetProps();
   }
 
   /** Giao thông đa dạng 2 làn (xe máy/ô tô/taxi/bán tải/buýt/tải...),
@@ -953,6 +972,19 @@ class Game {
       [{ z: 5.6, dir: 1, speed: 6.5 }, { z: 8.8, dir: -1, speed: 7.5 }],
       count, 38, `street-${store.s.districtId}`);
     this.testHooks.traffic = this.traffic.cars.map((c) => c.model.def.id);
+  }
+
+  /** Xe đậu dọc phố + cây/đèn/biển hiệu/thùng rác/ghế đá (street-props),
+   *  collider xe đậu gộp vào hệ va chạm, không chắn sạp/lối đi. */
+  buildStreetProps(): void {
+    if (this.streetProps) { this.streetProps.dispose(); this.streetProps = null; }
+    if (!this.world || this.area !== "street") return;
+    this.streetProps = buildStreetProps(this.engine, this.world.root,
+      `street-${store.s.districtId}`, this.quality);
+    for (const c of this.streetProps.colliders) {
+      this.colliders.push({ kind: "circle", x: c.x, z: c.z, r: c.r, label: c.label });
+    }
+    this.testHooks.parked = this.streetProps.parked.map((v) => v.modelId);
   }
 
   buildPlayer(): void {
@@ -1438,6 +1470,7 @@ class Game {
       ["btn-guild-pro", "🏮 Bang hội", () => {
         void this.guild().then((api) => api?.open());
       }],
+      ["btn-pet-pro", "🐾 Thú cưng", () => { void this.openPetPanel(); }],
       ["btn-street-pro", "🥊 Đường phố", () => {
         if (!online.connected) {
           ui.toast("🥊 Đánh nhau đường phố cần online — chạm vào du côn trên phố để thách đấu", 3600);
@@ -1942,6 +1975,12 @@ class Game {
             } },
            { label: "Thôi" }]);
       };
+    } else if (this.area === "street" && this.streetProps?.parked.some((v) =>
+      nearActor(v.x, v.z, Math.max(1.6, (VEHICLE_BY_ID[v.modelId]?.dims[0] ?? 2) * 0.55)))) {
+      const v = this.streetProps.parked.find((x) =>
+        nearActor(x.x, x.z, Math.max(1.6, (VEHICLE_BY_ID[x.modelId]?.dims[0] ?? 2) * 0.55)))!;
+      dest = { x: v.x, z: v.z + (v.z < 7 ? -1.5 : 1.5) };
+      interact = () => { void this.openParkedVehicle(v); };
     } else {
       const npc = this.npcs.find((n) => {
         const p = n.parts.root.transform.position;
@@ -2097,6 +2136,7 @@ class Game {
         this.myGuild = this.guildByName.get(store.s.name) ?? null;
         this.refreshMyGuild();
       });
+      void this.refreshMyPet();
       this.qg.setLevel(store.s.level);
       this.streetHud?.setLevel(store.s.level);
       this.streetRefreshAt = 0;
@@ -2703,6 +2743,232 @@ class Game {
    */
   /** Lên/xuống xe ngay trên phố index: xe đang dùng từ gara (vehicleMirror
    *  đồng bộ từ vehicles.html/server). Chưa có xe -> hướng sang gara mua. */
+  // ---------- Thú cưng 1-200 (pet_pro.go, server validate) ----------
+  async petSend(action: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown> | null> {
+    if (!online.connected) { ui.toast("🐾 Thú cưng cần online — server giữ cấp/tiền/chỉ số", 3600); return null; }
+    const res = await online.social(action, { payload });
+    if (!res) { ui.toast("⚠️ Server không trả lời, thử lại nhé", 2600); return null; }
+    if (res.ok === false) {
+      const labels: Record<string, string> = {
+        insufficient_cash: "💸 Không đủ tiền", level_too_low: "🔒 Cấp chưa đủ",
+        pet_slots_full: "🐾 Đã đủ 6 thú cưng", cooldown: "⏳ Chờ một chút rồi chăm tiếp",
+        starter_claimed: "🐾 Đã nhận thú khởi đầu rồi", max_level: "👑 Thú đã cấp 200 tối đa",
+        already_unlocked: "✅ Kỹ năng đã mở", species_not_allowed: "🚫 Loài này không học được kỹ năng đó",
+        invalid_name: "✏️ Tên thú chưa hợp lệ", rate_limit: "⏳ Thao tác quá nhanh",
+      };
+      ui.toast(labels[String(res.reason ?? "")] ?? `Không được: ${String(res.reason ?? "")}`, 3200);
+      return res;
+    }
+    if (typeof res.cash === "number") { store.s.cash = res.cash; this.refreshHud(); }
+    if (res.bonuses && typeof res.bonuses === "object") {
+      this.petBonuses = res.bonuses as Record<string, number>;
+    }
+    if (typeof res.presence === "string") this.setMyPetCode(res.presence);
+    return res;
+  }
+
+  /** Dựng/gỡ thú đi theo của mình theo mã presence server trả. */
+  setMyPetCode(code: string): void {
+    if (code === this.myPetCode && (code === "" || this.myPet)) return;
+    this.myPetCode = code;
+    if (this.myPet) { this.myPet.dispose(); this.myPet = null; }
+    if (this.myPetLabel) { this.myPetLabel.remove(); this.myPetLabel = null; }
+    if (!code) return;
+    const scene = this.engine.sceneManager.activeScene;
+    const { pet, instance } = buildPetFromCode(this.engine,
+      scene.createRootEntity("MyPet"), code, this.quality > 0);
+    this.myPet = pet;
+    this.myPetPos = { x: this.playerPos.x - 0.9, z: this.playerPos.z + 0.5 };
+    pet.root.transform.setPosition(this.myPetPos.x, 0, this.myPetPos.z);
+    const def = PET_BY_ID[instance.speciesId];
+    this.myPetLabel = this.makeLabel(
+      `${def?.emoji ?? "🐾"} ${instance.name || def?.name || "Thú cưng"} Lv${instance.level}`);
+    this.testHooks.myPet = code;
+  }
+
+  async refreshMyPet(): Promise<void> {
+    const res = await this.petSend("petState");
+    if (res?.ok && typeof res.presence === "string") this.setMyPetCode(res.presence);
+  }
+
+  /** Thú đi theo: bám sau lưng lệch trái, chạy đuổi khi xa, bay theo kinh công. */
+  updateMyPet(dt: number): void {
+    if (!this.myPet) return;
+    const back = 0.95;
+    const tx = this.playerPos.x - Math.sin(this.playerYaw) * back - Math.cos(this.playerYaw) * 0.55;
+    const tz = this.playerPos.z - Math.cos(this.playerYaw) * back + Math.sin(this.playerYaw) * 0.55;
+    const dx = tx - this.myPetPos.x;
+    const dz = tz - this.myPetPos.z;
+    const dist = Math.hypot(dx, dz);
+    let speed = 0;
+    if (dist > 6) { this.myPetPos = { x: tx, z: tz }; }
+    else if (dist > 0.12) {
+      speed = Math.min(6.5, dist * 3.2);
+      this.myPetPos.x += (dx / dist) * Math.min(dist, speed * dt);
+      this.myPetPos.z += (dz / dist) * Math.min(dist, speed * dt);
+      const wantYaw = Math.atan2(dx, dz);
+      let d = wantYaw - this.myPetYaw;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      this.myPetYaw += d * Math.min(1, dt * 10);
+    }
+    const flying = this.qg.y > 0.3;
+    const py = flying ? this.qg.y : 0;
+    this.myPet.root.transform.setPosition(this.myPetPos.x, py, this.myPetPos.z);
+    this.myPet.root.transform.setRotation(0, (this.myPetYaw * 180) / Math.PI, 0);
+    this.myPet.setDetail(this.quality > 0);
+    this.myPet.update(dt, this.time, speed, flying);
+    if (this.myPetLabel) {
+      this.myPetLabel.dataset.wx = String(this.myPetPos.x);
+      this.myPetLabel.dataset.wy = String(1.05 + py);
+      this.myPetLabel.dataset.wz = String(this.myPetPos.z);
+    }
+  }
+
+  /** Bảng thú cưng: danh sách của tôi + cửa hàng loài/trứng + chăm sóc. */
+  async openPetPanel(): Promise<void> {
+    if (!online.connected) { ui.toast("🐾 Thú cưng cần online — server giữ cấp/tiền/chỉ số", 3600); return; }
+    if (!this.petCatalogCache) {
+      const cat = await this.petSend("petCatalog");
+      if (cat?.catalog) this.petCatalogCache = cat.catalog as Record<string, unknown>;
+    }
+    const res = await this.petSend("petState");
+    if (!res?.ok) return;
+    this.renderPetPanel(res);
+  }
+
+  renderPetPanel(state: Record<string, unknown>): void {
+    const pets = (state.pets as Array<Record<string, unknown>>) ?? [];
+    const bonuses = (state.bonuses as Record<string, number>) ?? {};
+    const cat = this.petCatalogCache ?? {};
+    const species = (cat.species as Array<Record<string, unknown>>) ?? [];
+    const eggs = (cat.eggs as Array<Record<string, unknown>>) ?? [];
+    const bar = (v: number, color: string): string =>
+      `<span style="display:inline-block;width:64px;height:8px;background:#e9e2d0;border-radius:4px;vertical-align:middle">` +
+      `<i style="display:block;height:100%;width:${Math.max(0, Math.min(100, v))}%;background:${color};border-radius:4px"></i></span>`;
+    let html = `<div style="text-align:left;max-height:58dvh;overflow-y:auto;padding-right:4px">`;
+    html += `<p>💰 ${fmt(store.s.cash)} · Thú đi theo hỗ trợ: ⚔️+${Math.round(bonuses.atk ?? 0)} ` +
+      `🛡️+${Math.round(bonuses.def ?? 0)} 🏃×${(bonuses.speedMul ?? 1).toFixed(2)} ` +
+      `🧺 nhặt đồ +${Math.round(bonuses.pickup ?? 0)}% · 💵 +${Math.round(bonuses.moneyPct ?? 0)}%</p>`;
+    if (!pets.length) {
+      html += `<p><b>Chưa có thú cưng.</b> Nhận miễn phí 1 bé khởi đầu:</p><p>` +
+        ["cho-co", "meo-muop", "chim-se"].map((id) =>
+          `<button class="btn ghost" data-pet-act="starter" data-id="${id}">${PET_BY_ID[id].emoji} ${PET_BY_ID[id].name}</button>`).join(" ") + `</p>`;
+    }
+    for (const pet of pets) {
+      const id = String(pet.id);
+      html += `<div style="border:2px solid ${pet.active ? "#37b24d" : "#e5d5bd"};border-radius:14px;padding:9px;margin:8px 0">` +
+        `<b>${String(pet.emoji)} ${esc(String(pet.name))}</b> · ${esc(String(pet.speciesName))} · ` +
+        `Lv${Number(pet.level)}/200 · ${evoName(Number(pet.evoStage))}${pet.active ? " · 🐾 đang đi theo" : ""}<br>` +
+        `EXP ${bar(Number(pet.xpPct ?? 0), "#7048e8")} ${Number(pet.xp)}/${Number(pet.xpNeed) || "MAX"}<br>` +
+        `🍖 ${bar(Number(pet.hunger), "#f08c00")} 😊 ${bar(Number(pet.happy), "#e8590c")} 🛁 ${bar(Number(pet.clean), "#1971c2")}<br>` +
+        `<small>Kỹ năng: ${esc(String(pet.supportName ?? ""))}${Array.isArray(pet.skills) && pet.skills.length ? " · " + (pet.skills as string[]).join(", ") : ""}</small><br>` +
+        `<button class="btn ghost" data-pet-act="feed" data-id="${id}">🍖 Cho ăn ${fmt(Number(pet.feedCost ?? 0))}</button> ` +
+        `<button class="btn ghost" data-pet-act="play" data-id="${id}">🎾 Chơi</button> ` +
+        `<button class="btn ghost" data-pet-act="bath" data-id="${id}">🛁 Tắm</button> ` +
+        `<button class="btn ghost" data-pet-act="train" data-id="${id}">🏋️ Luyện ${fmt(Number(pet.trainCost ?? 0))}</button><br>` +
+        `<button class="btn ghost" data-pet-act="active" data-id="${pet.active ? "" : id}">${pet.active ? "🏠 Cất thú" : "🐾 Đi theo"}</button> ` +
+        `<button class="btn ghost" data-pet-act="rename" data-id="${id}">✏️ Đặt tên</button> ` +
+        `<button class="btn ghost" data-pet-act="outfit" data-id="${id}">🎀 Trang phục</button> ` +
+        `<button class="btn ghost" data-pet-act="skill" data-id="${id}">⭐ Kỹ năng</button> ` +
+        `<button class="btn ghost" data-pet-act="release" data-id="${id}">🕊️ Thả</button></div>`;
+    }
+    html += `<h3>🥚 Ấp trứng (may rủi, bỏ qua cấp loài)</h3><p>` + eggs.map((e) =>
+      `<button class="btn ghost" data-pet-act="egg" data-id="${String(e.id)}">${String(e.emoji ?? "🥚")} ${esc(String(e.name))} · ${fmt(Number(e.price))}</button>`).join(" ") + `</p>`;
+    html += `<h3>🏪 Mua thú cưng (${pets.length}/${Number(state.maxPets ?? 6)})</h3>`;
+    for (const sp of species) {
+      const locked = store.s.level < Number(sp.levelReq);
+      html += `<div style="display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px dashed #e5d5bd">` +
+        `<span>${String(sp.emoji)} <b>${esc(String(sp.name))}</b> <small>${esc(String(sp.supportName ?? ""))}${locked ? ` · 🔒 Lv${Number(sp.levelReq)}` : ""}</small></span>` +
+        `<button class="btn ghost" data-pet-act="buy" data-id="${String(sp.id)}" ${locked ? "disabled" : ""}>${fmt(Number(sp.price))}</button></div>`;
+    }
+    html += `</div>`;
+    ui.modal("🐾 Thú cưng cấp 1–200", html, [{ label: "Đóng" }]);
+    const body = $("modal-body");
+    body.querySelectorAll("[data-pet-act]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const el = b as HTMLElement;
+        void this.petPanelAction(el.dataset.petAct!, el.dataset.id ?? "", state);
+      });
+    });
+  }
+
+  async petPanelAction(act: string, id: string, state: Record<string, unknown>): Promise<void> {
+    const txId = `pet-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    let res: Record<string, unknown> | null = null;
+    if (act === "starter") res = await this.petSend("petStarter", { species: id });
+    else if (act === "buy") res = await this.petSend("petBuy", { species: id, txId });
+    else if (act === "egg") res = await this.petSend("petEgg", { egg: id, txId });
+    else if (act === "feed") res = await this.petSend("petFeed", { petId: id });
+    else if (act === "play") res = await this.petSend("petPlay", { petId: id });
+    else if (act === "bath") res = await this.petSend("petBath", { petId: id });
+    else if (act === "train") res = await this.petSend("petTrain", { petId: id, txId });
+    else if (act === "active") res = await this.petSend("petSetActive", { petId: id });
+    else if (act === "rename") {
+      const name = window.prompt("Đặt tên cho thú cưng (tối đa 16 ký tự):", "");
+      if (!name) return;
+      res = await this.petSend("petRename", { petId: id, name });
+    } else if (act === "outfit") {
+      const pick = window.prompt(
+        "Trang phục: " + PET_OUTFITS.map((o) => `${o.id} (${o.name})`).join(", "), "no");
+      if (!pick) return;
+      res = await this.petSend("petOutfit", { petId: id, outfit: pick.trim() });
+    } else if (act === "skill") {
+      const skills = ((this.petCatalogCache?.skills as Array<Record<string, unknown>>) ?? [])
+        .map((sk) => `${String(sk.id)} (Lv${Number(sk.levelReq)}, ${fmt(Number(sk.cost))})`).join(", ");
+      const pick = window.prompt("Kỹ năng mở khóa: " + skills, "");
+      if (!pick) return;
+      res = await this.petSend("petSkill", { petId: id, skill: pick.trim() });
+    } else if (act === "release") {
+      if (!window.confirm("Thả thú cưng này? Không hoàn tiền.")) return;
+      res = await this.petSend("petRelease", { petId: id });
+    }
+    if (res?.ok) {
+      const pet = res.pet as Record<string, unknown> | undefined;
+      if (res.leveledUp) ui.toast(`🎉 ${String(pet?.name ?? "Thú cưng")} lên cấp ${Number(pet?.level)}!`, 4200);
+      if (res.evolved) { ui.toast(`✨ Tiến hóa: ${evoName(Number(pet?.evoStage ?? 0))}!`, 5200); this.confetti(); }
+      if (act === "egg" && pet) ui.toast(`🥚 Nở ra ${String(pet.emoji)} ${String(pet.speciesName)}!`, 5200);
+      audio.happy();
+      this.renderPetPanel(res);
+    } else if (res) {
+      this.renderPetPanel(state);
+    }
+  }
+
+  /** Chạm xe đậu dọc phố: xem thông tin, mua/lái thử nếu đủ điều kiện. */
+  async openParkedVehicle(v: ParkedVehicle): Promise<void> {
+    const def = VEHICLE_BY_ID[v.modelId];
+    if (!def) return;
+    let priceLine = def.purchasable ? "" : "Xe giao thông của phố — chưa bán cho người chơi.";
+    let catalog: Array<Record<string, unknown>> = [];
+    if (online.connected && def.purchasable) {
+      const res = await online.social("vehState", { payload: {} });
+      catalog = (res?.catalog as Array<Record<string, unknown>>) ?? [];
+      const row = catalog.find((c) => c.id === v.modelId);
+      if (row) priceLine = `Giá mua ${fmt(Number(row.price))} · thuê ${fmt(Number(row.rentPerDay))}/ngày · cần Lv${Number(row.levelReq)}`;
+    }
+    const owned = ((store.s.vehicleMirror ?? []) as Array<Record<string, unknown>>)
+      .some((x) => x.modelId === v.modelId);
+    const buttons: Array<{ label: string; primary?: boolean; fn?: () => void }> = [];
+    if (def.purchasable && online.connected) {
+      buttons.push({ label: "🛒 Mua xe này", primary: true, fn: () => {
+        void online.social("vehBuy", { payload: { modelId: v.modelId } }).then((res) => {
+          if (res?.ok) {
+            store.s.vehicleMirror = res.vehicles as never;
+            if (typeof res.cash === "number") store.s.cash = res.cash;
+            store.save(); this.refreshHud();
+            ui.toast(`🎉 Đã mua ${def.name}! Bấm LÊN XE để lái.`, 5200);
+          } else ui.toast(`Chưa mua được: ${String(res?.reason ?? "lỗi")}`, 3600);
+        });
+      } });
+    }
+    if (owned) buttons.push({ label: "🏍️ Lái xe của mình", fn: () => { void this.toggleDrive(); } });
+    buttons.push({ label: "Đóng" });
+    ui.modal(`${def.emoji} ${def.name}`,
+      `${esc(def.desc)}<br>Biển số ${esc(v.plate)} · chở ${def.cargo} món · tốc độ ×${def.speedMul}<br>${esc(priceLine)}`,
+      buttons);
+  }
+
   async toggleDrive(): Promise<void> {
     if (this.drive?.state.mounted) {
       const pos = this.drive.dismount();
@@ -2966,7 +3232,8 @@ class Game {
       if (this.destMarker) this.destMarker.isActive = false;
     }
     let moveVec = { x: input.x, z: input.z };
-    let speedBase = input.run ? 4.6 : 2.9;
+    let speedBase = (input.run ? 4.6 : 2.9) *
+      Math.max(1, Math.min(1.4, this.petBonuses.speedMul ?? 1));
     if (!manual && !stunned && this.moveTarget) {
       const dist = Math.hypot(this.moveTarget.x - this.playerPos.x, this.moveTarget.z - this.playerPos.z);
       this.moveTargetT += dt;
@@ -3155,6 +3422,7 @@ class Game {
       if (this.customers.length < 9) this.spawnCustomer();
     }
 
+    this.updateMyPet(dt);
     this.updateCustomers(dt);
     this.updateNpcs(dt);
     this.updatePolice(dt);
@@ -3460,6 +3728,7 @@ class Game {
           samples: [{ t: now, x: rp.x, z: rp.z, yaw: rp.yaw, y: rp.y ?? 0, qg: rp.qg ?? 0 }],
           speedSm: 0, lod: 0, phase: this.remotes.size % 4, cartParts,
           vehicleCode: "", vehicleRoot: null,
+          petCode: "", pet: null, petLabel: null, petX: rp.x, petZ: rp.z, petYaw: 0,
           flag: null, flagKey: "", guildName: "",
         };
         parts.root.transform.setPosition(rp.x, 0, rp.z);
@@ -3529,6 +3798,49 @@ class Game {
         }
       }
 
+      // Thú cưng remote (presence pet): dựng/gỡ theo mã, đi theo chủ.
+      const petCode = rp.pet ?? "";
+      if (petCode !== actor.petCode) {
+        actor.petCode = petCode;
+        if (actor.pet) { actor.pet.dispose(); actor.pet = null; }
+        if (actor.petLabel) { actor.petLabel.remove(); actor.petLabel = null; }
+        if (petCode) {
+          const built = buildPetFromCode(this.engine,
+            scene.createRootEntity(`RemotePet-${id}`), petCode, true);
+          actor.pet = built.pet;
+          actor.petX = nx - 0.9; actor.petZ = nz + 0.5;
+          const pdef = PET_BY_ID[built.instance.speciesId];
+          actor.petLabel = this.makeLabel(
+            `${pdef?.emoji ?? "🐾"} ${built.instance.name || pdef?.name || ""} Lv${built.instance.level}`);
+        }
+      }
+      if (actor.pet) {
+        const ptx = nx - Math.sin(nyaw) * 0.95 - Math.cos(nyaw) * 0.55;
+        const ptz = nz - Math.cos(nyaw) * 0.95 + Math.sin(nyaw) * 0.55;
+        const pdx = ptx - actor.petX;
+        const pdz = ptz - actor.petZ;
+        const pdist = Math.hypot(pdx, pdz);
+        let pspeed = 0;
+        if (pdist > 6) { actor.petX = ptx; actor.petZ = ptz; }
+        else if (pdist > 0.12) {
+          pspeed = Math.min(6.5, pdist * 3.2);
+          actor.petX += (pdx / pdist) * Math.min(pdist, pspeed * dt);
+          actor.petZ += (pdz / pdist) * Math.min(pdist, pspeed * dt);
+          actor.petYaw = Math.atan2(pdx, pdz);
+        }
+        actor.pet.root.transform.setPosition(actor.petX, remoteY, actor.petZ);
+        actor.pet.root.transform.setRotation(0, (actor.petYaw * 180) / Math.PI, 0);
+        actor.pet.setDetail(actor.lod === 0);
+        if (actor.lod === 0 || (this.frame + actor.phase) % 2 === 0) {
+          actor.pet.update(dt, this.time + actor.phase, pspeed, remoteY > 0.3);
+        }
+        if (actor.petLabel) {
+          actor.petLabel.dataset.wx = String(actor.petX);
+          actor.petLabel.dataset.wy = String(1.05 + remoteY);
+          actor.petLabel.dataset.wz = String(actor.petZ);
+          actor.petLabel.style.display = actor.lod < 2 ? "block" : "none";
+        }
+      }
       // LOD theo khung hình + khoảng cách tới camera (có hysteresis 1.5m).
       const adx = Math.abs(nx - this.camX);
       const distP = Math.hypot(nx - this.playerPos.x, nz - this.playerPos.z);
@@ -3636,6 +3948,8 @@ class Game {
       if (!rp || (rp.area && rp.area !== this.area)) {
         actor.aura?.destroy();
         actor.flag?.destroy();
+        actor.pet?.dispose();
+        actor.petLabel?.remove();
         actor.parts.root.destroy();
         actor.label.remove();
         this.remotes.delete(id);
@@ -4400,6 +4714,10 @@ class Game {
         chatOpen: game.chatOpen, chatUnread: game.chatUnread,
         lod: { ...game.lodCounts },
         npcMinDist: game.npcMinPairDist(),
+        parked: game.streetProps?.parked.map((v) => v.modelId) ?? [],
+        myPet: game.myPetCode || null,
+        remotePets: [...game.remotes.values()].filter((r) => r.pet).length,
+        characterModels: CHARACTER_MODELS.length,
       }),
       spawnCustomer: (kind?: CustomerKind, item?: string) => {
         const c = game.spawnCustomer(kind, item);

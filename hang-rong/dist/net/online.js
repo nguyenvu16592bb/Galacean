@@ -365,6 +365,7 @@ export class OnlineClient {
                 cur.qg = p.qg;
                 cur.guildSummary = p.guildSummary;
                 cur.invPresence = p.invPresence;
+                cur.pet = p.pet;
             }
             else {
                 this.players.set(p.id, p);

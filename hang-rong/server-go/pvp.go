@@ -450,7 +450,7 @@ func (h *hub) pvpAddNpcLocked(r *pvpRoom, now time.Time) {
 	}
 	npc := &pvpFighter{npcName: "Bao Cát", x: 3, z: 1, yaw: -math.Pi / 2,
 		stats: battleStats{Damage: 14, Defense: 8, Health: hp},
-		hp: hp, maxHp: hp, energy: 50, stamina: 100, team: -1, state: "idle",
+		hp:    hp, maxHp: hp, energy: 50, stamina: 100, team: -1, state: "idle",
 		cooldowns: map[string]time.Time{}, lastHurtBy: map[string]time.Time{}, lastInputAt: now}
 	r.fighters[npc.id()] = npc
 	r.order = append(r.order, npc.id())
@@ -1133,7 +1133,7 @@ func (h *hub) pvpStateLocked(r *pvpRoom, now time.Time) map[string]any {
 		"winnerId": r.winnerID, "winnerTeam": r.winnerTeam,
 		"zoneR": math.Round(r.zoneR*10) / 10, "matchId": r.matchID,
 		"countdownMs": math.Max(0, float64(r.countdownAt.Sub(now).Milliseconds())),
-		"replay": r.replay,
+		"replay":      r.replay,
 	}
 }
 

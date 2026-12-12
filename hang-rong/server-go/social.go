@@ -354,6 +354,8 @@ var readOnlyActions = map[string]bool{
 	"gdSummary": true, "gdPresence": true, "gdRankings": true,
 	"gdChatList": true, "gdNotifyList": true, "gdHistory": true,
 	"gdTerritories": true, "gdWars": true, "gdContribHistory": true,
+	// Thú cưng (pet*): catalog/state chỉ đọc (decay tính lại được).
+	"petCatalog": true, "petState": true,
 }
 
 // socialLocked xử lý 1 action dưới hub.mu, trả reply + các push.
@@ -398,6 +400,8 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 		reply, pushes = h.inventoryLocked(p, msg, now)
 	case strings.HasPrefix(msg.Action, "gd"):
 		reply, pushes = h.guildLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "pet"):
+		reply, pushes = h.petLocked(p, msg, now)
 	default:
 		reply, pushes = h.socialLegacyLocked(p, msg, now)
 	}
@@ -423,7 +427,7 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 
 // savePushActions: action ghi làm đổi dữ liệu nhân vật bền vững.
 func savePushActions(action string) bool {
-	for _, prefix := range []string{"save", "veh", "hou", "shp", "nb", "inv", "gd"} {
+	for _, prefix := range []string{"save", "veh", "hou", "shp", "nb", "inv", "gd", "pet"} {
 		if strings.HasPrefix(action, prefix) {
 			return true
 		}

@@ -8,7 +8,7 @@ import "math"
 
 type levelRow struct {
 	Level, XPNeed, XPTotal, HP, Energy, ATK, DEF, Stamina, Reputation, Potential int
-	Crit, Accuracy, Evasion, Speed                                              float64
+	Crit, Accuracy, Evasion, Speed                                               float64
 }
 
 var levelTable [200]levelRow

@@ -125,6 +125,7 @@ type playerJSON struct {
 	// Bang hội + trang bị đang mặc (omitempty khi không bang/chưa mặc).
 	GuildSummary map[string]any `json:"guildSummary,omitempty"`
 	InvPresence  map[string]any `json:"invPresence,omitempty"`
+	Pet          string         `json:"pet,omitempty"` // mã thú đi theo (pet_pro.go)
 }
 
 type policeJSON struct {
@@ -333,6 +334,8 @@ type account struct {
 	Vehicles         []vehicleState  `json:"vehicles"`
 	ActiveVehicle    string          `json:"activeVehicle"`
 	House            *houseState     `json:"house,omitempty"`
+	Pets             []petState      `json:"pets,omitempty"` // thú cưng (pet_pro.go)
+	ActivePet        string          `json:"activePet,omitempty"`
 	SaveLog          []saveLogEntry  `json:"saveLog"`
 	Reports          int             `json:"reports"`
 	RatingsReceived  []rating        `json:"ratingsReceived"`
@@ -447,6 +450,7 @@ func (h *hub) playerJSONLocked(p *player) playerJSON {
 	if p.account != nil {
 		j.GuildSummary = h.gdPresenceSummaryLocked(p.account)
 		j.InvPresence = h.invPresenceForLocked(p.account)
+		j.Pet = petPresenceCode(p.account)
 	}
 	return j
 }

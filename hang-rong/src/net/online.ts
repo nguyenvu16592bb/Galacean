@@ -14,6 +14,7 @@ export interface RemotePlayer {
   y?: number; qg?: number; // kinh công: độ cao + mode (server kẹp, omitempty)
   guildSummary?: Record<string, unknown>; // bang hội + cờ (guild_pro.go)
   invPresence?: Record<string, unknown>; // trang bị đang mặc (inventory_pro.go)
+  pet?: string; // mã thú cưng đi theo "species|level|evo|outfit|name" (pet_pro.go)
 }
 export interface AccountInfo {
   cash: number; inventory: Record<string, number>;
@@ -367,7 +368,7 @@ export class OnlineClient {
         cur.spread = p.spread; cur.revenue = p.revenue; cur.area = p.area;
         cur.level = p.level; cur.titleId = p.titleId;
         cur.y = p.y; cur.qg = p.qg;
-        cur.guildSummary = p.guildSummary; cur.invPresence = p.invPresence;
+        cur.guildSummary = p.guildSummary; cur.invPresence = p.invPresence; cur.pet = p.pet;
       } else {
         this.players.set(p.id, p);
       }

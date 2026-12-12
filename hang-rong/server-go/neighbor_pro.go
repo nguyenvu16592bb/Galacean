@@ -164,23 +164,23 @@ type nbEvent struct {
 }
 
 type nbStore struct {
-	Houses      map[string]*nbHouse       `json:"houses"` // owner -> house
-	Neighbors   map[string][]string       `json:"neighbors"`
-	Requests    map[string][]string       `json:"requests"` // to -> [from]
-	Relation    map[string]int            `json:"relation"`
-	Notifies    map[string][]*nbNotify    `json:"notifies"`
-	Board       []*nbBoardPost            `json:"board"`
-	Events      []*nbEvent                `json:"events"`
-	Buildings   map[string]map[string]int64 `json:"buildings"` // district -> building -> quỹ
-	HelpDay     map[string]string         `json:"helpDay"`   // "a|b|task" -> ngày
-	RewardDay   map[string]int64          `json:"rewardDay"` // name|ngày -> đã nhận
-	Streak      map[string]int            `json:"streak"`
-	LastActive  map[string]string         `json:"lastActive"`
-	HelpCount   map[string]int            `json:"helpCount"`
-	ShopSales   map[string]int64          `json:"shopSales"`
-	QuestDone   map[string]bool           `json:"questDone"`
-	Mailbox     map[string][]string       `json:"mailbox"`
-	Audit       []string                  `json:"audit"`
+	Houses     map[string]*nbHouse         `json:"houses"` // owner -> house
+	Neighbors  map[string][]string         `json:"neighbors"`
+	Requests   map[string][]string         `json:"requests"` // to -> [from]
+	Relation   map[string]int              `json:"relation"`
+	Notifies   map[string][]*nbNotify      `json:"notifies"`
+	Board      []*nbBoardPost              `json:"board"`
+	Events     []*nbEvent                  `json:"events"`
+	Buildings  map[string]map[string]int64 `json:"buildings"` // district -> building -> quỹ
+	HelpDay    map[string]string           `json:"helpDay"`   // "a|b|task" -> ngày
+	RewardDay  map[string]int64            `json:"rewardDay"` // name|ngày -> đã nhận
+	Streak     map[string]int              `json:"streak"`
+	LastActive map[string]string           `json:"lastActive"`
+	HelpCount  map[string]int              `json:"helpCount"`
+	ShopSales  map[string]int64            `json:"shopSales"`
+	QuestDone  map[string]bool             `json:"questDone"`
+	Mailbox    map[string][]string         `json:"mailbox"`
+	Audit      []string                    `json:"audit"`
 }
 
 var (
@@ -200,7 +200,7 @@ func nbLoadLocked() *nbStore {
 	nbData = &nbStore{
 		Houses: map[string]*nbHouse{}, Neighbors: map[string][]string{},
 		Requests: map[string][]string{}, Relation: map[string]int{},
-		Notifies: map[string][]*nbNotify{},
+		Notifies:  map[string][]*nbNotify{},
 		Buildings: map[string]map[string]int64{}, HelpDay: map[string]string{},
 		RewardDay: map[string]int64{}, Streak: map[string]int{},
 		LastActive: map[string]string{}, HelpCount: map[string]int{},
@@ -210,20 +210,48 @@ func nbLoadLocked() *nbStore {
 	if raw, err := os.ReadFile(nbFile); err == nil {
 		_ = json.Unmarshal(raw, nbData)
 	}
-	if nbData.Houses == nil { nbData.Houses = map[string]*nbHouse{} }
-	if nbData.Neighbors == nil { nbData.Neighbors = map[string][]string{} }
-	if nbData.Requests == nil { nbData.Requests = map[string][]string{} }
-	if nbData.Relation == nil { nbData.Relation = map[string]int{} }
-	if nbData.Notifies == nil { nbData.Notifies = map[string][]*nbNotify{} }
-	if nbData.Buildings == nil { nbData.Buildings = map[string]map[string]int64{} }
-	if nbData.HelpDay == nil { nbData.HelpDay = map[string]string{} }
-	if nbData.RewardDay == nil { nbData.RewardDay = map[string]int64{} }
-	if nbData.Streak == nil { nbData.Streak = map[string]int{} }
-	if nbData.LastActive == nil { nbData.LastActive = map[string]string{} }
-	if nbData.HelpCount == nil { nbData.HelpCount = map[string]int{} }
-	if nbData.ShopSales == nil { nbData.ShopSales = map[string]int64{} }
-	if nbData.QuestDone == nil { nbData.QuestDone = map[string]bool{} }
-	if nbData.Mailbox == nil { nbData.Mailbox = map[string][]string{} }
+	if nbData.Houses == nil {
+		nbData.Houses = map[string]*nbHouse{}
+	}
+	if nbData.Neighbors == nil {
+		nbData.Neighbors = map[string][]string{}
+	}
+	if nbData.Requests == nil {
+		nbData.Requests = map[string][]string{}
+	}
+	if nbData.Relation == nil {
+		nbData.Relation = map[string]int{}
+	}
+	if nbData.Notifies == nil {
+		nbData.Notifies = map[string][]*nbNotify{}
+	}
+	if nbData.Buildings == nil {
+		nbData.Buildings = map[string]map[string]int64{}
+	}
+	if nbData.HelpDay == nil {
+		nbData.HelpDay = map[string]string{}
+	}
+	if nbData.RewardDay == nil {
+		nbData.RewardDay = map[string]int64{}
+	}
+	if nbData.Streak == nil {
+		nbData.Streak = map[string]int{}
+	}
+	if nbData.LastActive == nil {
+		nbData.LastActive = map[string]string{}
+	}
+	if nbData.HelpCount == nil {
+		nbData.HelpCount = map[string]int{}
+	}
+	if nbData.ShopSales == nil {
+		nbData.ShopSales = map[string]int64{}
+	}
+	if nbData.QuestDone == nil {
+		nbData.QuestDone = map[string]bool{}
+	}
+	if nbData.Mailbox == nil {
+		nbData.Mailbox = map[string][]string{}
+	}
 	return nbData
 }
 
@@ -399,8 +427,8 @@ func (h *hub) neighborLocked(p *player, msg clientMsg, now time.Time) (map[strin
 		st.Houses[myName] = house
 		nbSaveLocked()
 		return okReply(msg.Action, map[string]any{"house": h.nbHouseViewLocked(st, house),
-			"cash": me.Cash}), h.nbPushDistrictLocked(st, district,
-			map[string]any{"event": "NEIGHBOR_HOUSE_CLAIMED", "owner": myName, "lot": lot})
+				"cash": me.Cash}), h.nbPushDistrictLocked(st, district,
+				map[string]any{"event": "NEIGHBOR_HOUSE_CLAIMED", "owner": myName, "lot": lot})
 
 	case "nbHouseSet":
 		if myHouse == nil {
@@ -486,7 +514,7 @@ func (h *hub) neighborLocked(p *player, msg clientMsg, now time.Time) (map[strin
 			entry := map[string]any{"name": name, "why": why, "online": online,
 				"area": area, "level": acc.Level, "titleId": equippedTitleID(acc),
 				"isNpc": false, "relation": st.Relation[socRelationKey(myName, name)],
-				"tier": nbRelationTier(st.Relation[socRelationKey(myName, name)]),
+				"tier":       nbRelationTier(st.Relation[socRelationKey(myName, name)]),
 				"isNeighbor": containsStr(st.Neighbors[myName], name)}
 			if house != nil {
 				entry["district"] = house.District
@@ -585,8 +613,8 @@ func (h *hub) neighborLocked(p *player, msg clientMsg, now time.Time) (map[strin
 			})
 		}
 		return okReply(msg.Action, map[string]any{"house": h.nbHouseViewLocked(st, house),
-			"shop": shop}), h.nbPushNameLocked(msg.Target,
-			map[string]any{"event": "NEIGHBOR_VISIT", "from": myName})
+				"shop": shop}), h.nbPushNameLocked(msg.Target,
+				map[string]any{"event": "NEIGHBOR_VISIT", "from": myName})
 
 	case "nbShopBuy":
 		// Mua ở gian hàng xóm (kể cả khi chủ offline): giao dịch nguyên tử
@@ -707,7 +735,7 @@ func (h *hub) neighborLocked(p *player, msg clientMsg, now time.Time) (map[strin
 		st.Buildings[district][msg.Text] += amount
 		nbSaveLocked()
 		return okReply(msg.Action, map[string]any{"cash": me.Cash,
-			"fund": st.Buildings[district][msg.Text],
+			"fund":          st.Buildings[district][msg.Text],
 			"districtLevel": nbDistrictLevel(st, district)}), nil
 
 	case "nbEventCreate":

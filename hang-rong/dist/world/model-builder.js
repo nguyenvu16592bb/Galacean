@@ -139,6 +139,108 @@ function buildProp(engine, parts, kind, shirt, detail) {
             box(body, engine, "belt", 0.48, 0.1, 0.32, 0, 0.46, 0, [0.3, 0.22, 0.15]);
             detail.push(box(body, engine, "beltPouch", 0.16, 0.16, 0.08, 0.28, 0.4, 0.1, [0.55, 0.4, 0.25], 0.8, false));
             return;
+        case "dan-guitar": {
+            const gtr = body.createChild("guitar");
+            gtr.transform.setPosition(0.08, 0.62, 0.24);
+            gtr.transform.setRotation(0, 0, -32);
+            const gbody = ball(gtr, engine, "guitarBody", 0.21, -0.12, -0.1, 0, [0.82, 0.55, 0.28], 1.05);
+            gbody.transform.setScale(1, 1.15, 0.42);
+            detail.push(ball(gtr, engine, "guitarHole", 0.07, -0.12, -0.06, 0.09, DARK, 1, false, 10));
+            box(gtr, engine, "guitarNeck", 0.62, 0.06, 0.05, 0.24, 0.1, 0, [0.45, 0.3, 0.18]);
+            detail.push(box(gtr, engine, "guitarHead", 0.14, 0.09, 0.05, 0.58, 0.13, 0, [0.35, 0.22, 0.14], 0.7, false));
+            return;
+        }
+        case "micro": {
+            const mic = cyl(body, engine, "microHandle", 0.03, 0.035, 0.3, 0.42, 0.72, 0.22, DARK, 8);
+            mic.transform.setRotation(18, 0, -22);
+            ball(body, engine, "microHead", 0.09, 0.48, 0.9, 0.27, [0.55, 0.58, 0.65], 1, true, 10);
+            return;
+        }
+        case "mu-the-thao":
+            ball(head, engine, "headbandTop", 0.285, 0, 0.2, -0.01, shirt, 0.55);
+            detail.push(box(head, engine, "headbandStripe", 0.5, 0.07, 0.5, 0, 0.24, 0, WHITE, 0.7, false));
+            return;
+        case "bong-the-thao":
+            ball(body, engine, "ball", 0.17, 0.38, 0.52, 0.2, [0.95, 0.55, 0.2], 1, true, 12);
+            detail.push(box(body, engine, "ballStripe", 0.36, 0.05, 0.36, 0.38, 0.52, 0.2, WHITE, 0.7, false));
+            return;
+        case "gang-tay-vo":
+            ball(body, engine, "gloveL", 0.11, -0.42, 0.52, 0.14, [0.88, 0.2, 0.22], 1, true, 10);
+            ball(body, engine, "gloveR", 0.11, 0.42, 0.52, 0.14, [0.88, 0.2, 0.22], 1, true, 10);
+            box(body, engine, "voBelt", 0.49, 0.09, 0.33, 0, 0.46, 0, DARK);
+            detail.push(box(body, engine, "voCollar", 0.3, 0.2, 0.04, 0, 0.82, 0.16, [0.88, 0.2, 0.22], 0.8, false));
+            return;
+        case "ao-dai": {
+            // Tà áo dài phủ trước/sau từ eo xuống gần gót + cổ cao (màu = màu áo).
+            const front = box(body, engine, "aoDaiFront", 0.4, 0.62, 0.035, 0, 0.34, 0.19, shirt, 0.75);
+            front.transform.setRotation(4, 0, 0);
+            const back = box(body, engine, "aoDaiBack", 0.42, 0.68, 0.035, 0, 0.32, -0.19, shirt, 0.75);
+            back.transform.setRotation(-4, 0, 0);
+            detail.push(cyl(body, engine, "aoDaiCollar", 0.13, 0.15, 0.09, 0, 0.95, 0, shirt, 12, false));
+            detail.push(box(body, engine, "aoDaiTrim", 0.41, 0.05, 0.04, 0, 0.06, 0.21, [0.98, 0.85, 0.4], 0.6, false));
+            return;
+        }
+        case "hop-ve-so":
+            box(body, engine, "ticketBox", 0.44, 0.36, 0.16, 0, 0.58, 0.26, [0.72, 0.5, 0.3], 0.7);
+            detail.push(box(body, engine, "ticketStack", 0.34, 0.06, 0.1, 0, 0.79, 0.26, [0.98, 0.9, 0.6], 0.8, false));
+            detail.push(box(body, engine, "ticketStrap", 0.05, 0.42, 0.03, -0.16, 0.82, 0.2, DARK, 0.8, false));
+            return;
+        case "gio-hoa": {
+            cyl(body, engine, "flowerBasket", 0.24, 0.17, 0.3, 0.44, 0.42, 0.1, [0.82, 0.64, 0.4], 12);
+            const cols = [[0.95, 0.4, 0.55], [0.98, 0.8, 0.25], [0.92, 0.45, 0.7], [0.98, 0.6, 0.25], [0.95, 0.95, 0.92]];
+            cols.forEach((c, i) => {
+                detail.push(ball(body, engine, "flower", 0.075, 0.44 + Math.cos(i * 1.26) * 0.13, 0.62, 0.1 + Math.sin(i * 1.26) * 0.13, c, 1, false, 8));
+            });
+            ball(body, engine, "flowerLeaves", 0.18, 0.44, 0.56, 0.1, [0.35, 0.75, 0.4], 0.6);
+            return;
+        }
+        case "ong-nghe":
+        case "ao-blouse": {
+            box(body, engine, "blouse", 0.49, 0.52, 0.33, 0, 0.66, 0, WHITE, 0.8);
+            const tube = cyl(body, engine, "stethTube", 0.022, 0.022, 0.42, 0.14, 0.68, 0.2, DARK, 6);
+            tube.transform.setRotation(0, 0, 14);
+            detail.push(cyl(body, engine, "stethHead", 0.055, 0.055, 0.03, 0.2, 0.48, 0.21, CHROME, 10, false));
+            detail.push(box(body, engine, "blousePocket", 0.14, 0.14, 0.04, -0.13, 0.56, 0.18, [0.85, 0.9, 0.95], 0.8, false));
+            return;
+        }
+        case "tai-nghe":
+            ball(head, engine, "headphoneBand", 0.3, 0, 0.18, 0, DARK, 0.62);
+            cyl(head, engine, "earCupL", 0.11, 0.11, 0.08, -0.28, 0.02, 0, [0.9, 0.3, 0.3], 12)
+                .transform.setRotation(0, 0, 90);
+            cyl(head, engine, "earCupR", 0.11, 0.11, 0.08, 0.28, 0.02, 0, [0.9, 0.3, 0.3], 12)
+                .transform.setRotation(0, 0, 90);
+            return;
+        case "day-dien": {
+            const coil = cyl(body, engine, "wireCoil", 0.2, 0.2, 0.12, -0.4, 0.62, 0.05, [0.2, 0.2, 0.24], 14);
+            coil.transform.setRotation(0, 0, 90);
+            const coilIn = cyl(body, engine, "wireCoilIn", 0.11, 0.11, 0.14, -0.4, 0.62, 0.05, [0.98, 0.6, 0.15], 12, false);
+            coilIn.transform.setRotation(0, 0, 90);
+            detail.push(coilIn);
+            buildProp(engine, parts, "dai-lung-nghe", shirt, detail);
+            return;
+        }
+        case "luoi-ca": {
+            const net = box(body, engine, "fishNet", 0.5, 0.55, 0.06, -0.3, 0.62, -0.2, [0.75, 0.82, 0.8], 0.9);
+            net.transform.setRotation(0, 18, 10);
+            detail.push(ball(body, engine, "fish", 0.09, -0.3, 0.5, -0.26, [0.65, 0.8, 0.9], 0.7, false, 8));
+            cyl(body, engine, "netFloat", 0.05, 0.05, 0.4, -0.3, 0.92, -0.2, [0.98, 0.6, 0.25], 8)
+                .transform.setRotation(0, 0, 90);
+            return;
+        }
+        case "kim-chi":
+            detail.push(cyl(body, engine, "threadSpool", 0.06, 0.06, 0.12, 0.16, 0.72, 0.2, [0.9, 0.3, 0.4], 10, false));
+            box(body, engine, "measureTape", 0.34, 0.05, 0.03, 0, 0.88, 0.18, [0.98, 0.85, 0.3], 0.8);
+            detail.push(box(body, engine, "fabricRoll", 0.36, 0.1, 0.1, -0.4, 0.45, 0.08, [0.45, 0.75, 0.9], 0.85, false));
+            return;
+        case "khay-keo": {
+            box(body, engine, "candyTray", 0.48, 0.07, 0.34, 0, 0.58, 0.3, [0.72, 0.5, 0.3], 0.7);
+            const cols = [[0.95, 0.4, 0.55], [0.35, 0.8, 0.9], [0.98, 0.8, 0.25], [0.55, 0.9, 0.45], [0.92, 0.45, 0.7], [0.98, 0.6, 0.25]];
+            cols.forEach((c, i) => {
+                detail.push(ball(body, engine, "candy", 0.055, -0.16 + (i % 3) * 0.16, 0.68, 0.22 + Math.floor(i / 3) * 0.16, c, 1, false, 8));
+            });
+            detail.push(box(body, engine, "trayStrap", 0.05, 0.4, 0.03, 0.18, 0.82, 0.18, DARK, 0.8, false));
+            return;
+        }
     }
 }
 function wheel(parent, engine, x, z, r, w = 0.09) {
@@ -222,6 +324,51 @@ export function buildVehicleModel(engine, parent, modelId, opts = {}) {
         addPlate(-L / 2 - 0.02, 0.45, 0.4);
         seat = { x: L * 0.3, y: 0.9, z: 0 };
     }
+    else if (def.kind === "xich-lo") {
+        // Xích lô: ghế khách 2 bánh phía trước (+X), người đạp 1 bánh sau.
+        wheels.push(wheel(root, engine, L * 0.32, W / 2 - 0.12, def.wheelR, 0.05));
+        wheels.push(wheel(root, engine, L * 0.32, -W / 2 + 0.12, def.wheelR, 0.05));
+        wheels.push(wheel(root, engine, -L * 0.42, 0, def.wheelR, 0.05));
+        box(root, engine, "cycloSeat", 0.62, 0.16, W * 0.86, L * 0.3, 0.58, 0, [0.85, 0.3, 0.35], 0.7);
+        box(root, engine, "cycloBack", 0.14, 0.55, W * 0.86, L * 0.08, 0.85, 0, [0.85, 0.3, 0.35], 0.7);
+        box(root, engine, "cycloFoot", 0.4, 0.06, W * 0.8, L * 0.44, 0.28, 0, DARK, 0.6);
+        const canopy = box(root, engine, "cycloCanopy", 0.85, 0.07, W * 0.95, L * 0.24, H - 0.08, 0, c, 0.8);
+        canopy.transform.setRotation(0, 0, -10);
+        for (const dz of [W / 2 - 0.08, -W / 2 + 0.08]) {
+            cyl(root, engine, "canopyPost", 0.025, 0.025, 0.85, L * 0.02, 1.05, dz, CHROME, 6);
+        }
+        box(root, engine, "cycloFrame", L * 0.55, 0.07, 0.07, -L * 0.18, 0.55, 0, c, 0.45);
+        box(root, engine, "cycloSaddle", 0.34, 0.08, 0.26, -L * 0.3, 0.92, 0, DARK, 0.7);
+        const bar = cyl(root, engine, "handlebar", 0.025, 0.025, 0.52, -L * 0.12, 1.02, 0, CHROME, 8);
+        bar.transform.setRotation(90, 0, 0);
+        detail.push(ball(root, engine, "cycloBell", 0.05, -L * 0.12, 1.08, 0.2, [0.98, 0.85, 0.3], 1, false, 8));
+        headlight(L / 2 - 0.02, 0.55, 0);
+        seat = { x: -L * 0.3, y: 0.95, z: 0 };
+    }
+    else if (def.kind === "xe-lam") {
+        // Xe lam: đầu máy 1 bánh trước, thùng khách/hàng 2 bánh sau có mui.
+        wheels.push(wheel(root, engine, L * 0.42, 0, def.wheelR, 0.09));
+        wheels.push(wheel(root, engine, -L * 0.34, W / 2 - 0.14, def.wheelR, 0.1));
+        wheels.push(wheel(root, engine, -L * 0.34, -W / 2 + 0.14, def.wheelR, 0.1));
+        const shield = box(root, engine, "lamShield", 0.16, 0.7, W * 0.55, L * 0.36, 0.72, 0, c, 0.45);
+        shield.transform.setRotation(0, 0, -12);
+        box(root, engine, "lamFloor", L * 0.72, 0.14, W * 0.92, -L * 0.08, 0.48, 0, DARK, 0.7);
+        box(root, engine, "lamBench", 0.5, 0.42, W * 0.85, -L * 0.32, 0.76, 0, [0.85, 0.45, 0.3], 0.7);
+        box(root, engine, "lamDriverSeat", 0.45, 0.14, 0.55, L * 0.14, 0.82, 0, DARK, 0.7);
+        const roof = box(root, engine, "lamRoof", L * 0.62, 0.08, W, -L * 0.16, H - 0.06, 0, [0.92, 0.88, 0.78], 0.85);
+        roof.transform.setRotation(0, 0, 3);
+        for (const dx of [L * 0.1, -L * 0.42]) {
+            for (const dz of [W / 2 - 0.07, -W / 2 + 0.07]) {
+                cyl(root, engine, "lamPost", 0.03, 0.03, H - 0.62, dx, (H + 0.5) / 2, dz, CHROME, 6);
+            }
+        }
+        detail.push(box(root, engine, "lamStripe", L * 0.6, 0.14, W + 0.03, -L * 0.16, 0.62, 0, WHITE, 0.6, false));
+        headlight(L * 0.46, 0.95, 0);
+        taillight(-L / 2 + 0.02, 0.62, W * 0.36);
+        taillight(-L / 2 + 0.02, 0.62, -W * 0.36);
+        addPlate(-L / 2 - 0.02, 0.42, 0.4);
+        seat = { x: L * 0.14, y: 0.88, z: 0 };
+    }
     else if (["cub", "dream", "moto-so", "moto-ga", "moto-con", "bigbike"].includes(def.kind)) {
         const big = def.kind === "bigbike" || def.kind === "moto-con";
         wheels.push(wheel(root, engine, L / 2 - 0.34, 0, def.wheelR, big ? 0.13 : 0.09));
@@ -260,7 +407,10 @@ export function buildVehicleModel(engine, parent, modelId, opts = {}) {
     else {
         // Ô tô / bán tải / taxi / buýt / tải: thân hộp + cabin kính + 4 bánh.
         const isBus = def.kind === "xe-buyt";
-        const isTruck = def.kind === "xe-tai";
+        const isTruck = def.kind === "xe-tai" || def.kind === "xe-rac";
+        const isAmbulance = def.kind === "cuu-thuong";
+        const isPolice = def.kind === "canh-sat";
+        const isIceCream = def.kind === "xe-kem";
         const isPickup = def.kind === "ban-tai";
         const sport = def.kind === "car-sieu";
         const wheelX = L * (isBus ? 0.36 : 0.34);
@@ -275,10 +425,38 @@ export function buildVehicleModel(engine, parent, modelId, opts = {}) {
             detail.push(box(root, engine, "busDoor", 0.9, H * 0.62, 0.05, L * 0.36, H * 0.42, W / 2 + 0.02, GLASS, 0.3, false));
         }
         else if (isTruck) {
+            const garbage = def.kind === "xe-rac";
             box(root, engine, "cab", L * 0.26, H * 0.62, W * 0.92, L * 0.35, H * 0.42, 0, c, 0.45);
             box(root, engine, "cabGlass", L * 0.2, H * 0.26, W * 0.94, L * 0.38, H * 0.62, 0, GLASS, 0.25);
-            box(root, engine, "cargoBox", L * 0.62, H * 0.78, W, -L * 0.16, H * 0.55, 0, WHITE, 0.6);
-            detail.push(box(root, engine, "cargoStripe", L * 0.62, 0.3, W + 0.04, -L * 0.16, H * 0.62, 0, [0.2, 0.7, 0.4], 0.5, false));
+            const cargo = box(root, engine, "cargoBox", L * 0.62, H * 0.78, W, -L * 0.16, H * 0.55, 0, garbage ? [0.25, 0.62, 0.35] : WHITE, 0.6);
+            if (garbage)
+                cargo.transform.setRotation(0, 0, 2);
+            detail.push(box(root, engine, "cargoStripe", L * 0.62, 0.3, W + 0.04, -L * 0.16, H * 0.62, 0, garbage ? [0.98, 0.85, 0.3] : [0.2, 0.7, 0.4], 0.5, false));
+            if (garbage) {
+                detail.push(box(root, engine, "compactorDoor", 0.08, H * 0.6, W * 0.85, -L * 0.48, H * 0.5, 0, [0.18, 0.45, 0.28], 0.6, false));
+                detail.push(ball(root, engine, "trashBag", 0.3, -L * 0.3, H * 0.98, 0.3, [0.2, 0.22, 0.25], 0.8, false, 10));
+            }
+        }
+        else if (isAmbulance || isIceCream) {
+            // Van hộp: cứu thương trắng sọc đỏ / xe kem hồng cửa sổ bán hàng.
+            box(root, engine, "vanBody", L, H * 0.8, W, 0, H * 0.52, 0, c, 0.45);
+            box(root, engine, "vanGlass", L * 0.3, H * 0.3, W * 0.92, L * 0.33, H * 0.66, 0, GLASS, 0.25);
+            if (isAmbulance) {
+                box(root, engine, "ambStripe", L, 0.34, W + 0.04, 0, H * 0.42, 0, [0.9, 0.2, 0.22], 0.5);
+                detail.push(box(root, engine, "crossV", 0.16, 0.62, 0.05, -L * 0.18, H * 0.68, W / 2 + 0.03, [0.9, 0.2, 0.22], 0.5, false));
+                detail.push(box(root, engine, "crossH", 0.5, 0.16, 0.05, -L * 0.18, H * 0.68, W / 2 + 0.03, [0.9, 0.2, 0.22], 0.5, false));
+                detail.push(box(root, engine, "ambLightRed", 0.34, 0.14, 0.3, L * 0.3, H * 0.98, W * 0.22, [0.95, 0.2, 0.2], 0.35, false));
+                detail.push(box(root, engine, "ambLightBlue", 0.34, 0.14, 0.3, L * 0.3, H * 0.98, -W * 0.22, [0.2, 0.45, 0.95], 0.35, false));
+            }
+            else {
+                box(root, engine, "kemStripe", L, 0.3, W + 0.04, 0, H * 0.3, 0, [0.95, 0.45, 0.65], 0.5);
+                detail.push(box(root, engine, "kemWindow", L * 0.44, H * 0.34, 0.05, -L * 0.12, H * 0.62, W / 2 + 0.03, [0.75, 0.92, 0.98], 0.3, false));
+                const awning = box(root, engine, "kemAwning", L * 0.5, 0.05, 0.55, -L * 0.12, H * 0.84, W / 2 + 0.24, [0.95, 0.45, 0.65], 0.8);
+                awning.transform.setRotation(18, 0, 0);
+                const coneSign = cone(root, engine, "kemCone", 0.26, 0.62, L * 0.18, H * 0.98, 0, [0.85, 0.62, 0.38], 12);
+                coneSign.transform.setRotation(0, 0, 180);
+                detail.push(ball(root, engine, "kemScoop", 0.27, L * 0.18, H * 0.98 + 0.42, 0, [0.98, 0.65, 0.8], 1, false, 12));
+            }
         }
         else {
             const bodyH = sport ? H * 0.52 : H * 0.48;
@@ -296,6 +474,11 @@ export function buildVehicleModel(engine, parent, modelId, opts = {}) {
             if (def.kind === "taxi") {
                 detail.push(box(root, engine, "taxiSign", 0.55, 0.18, 0.3, cabinX, def.wheelR + bodyH + H * 0.4 + 0.14, 0, [1, 0.9, 0.3], 0.4, false));
                 box(root, engine, "taxiStripe", L, 0.16, W + 0.03, 0, def.wheelR + 0.32, 0, DARK, 0.5);
+            }
+            if (isPolice) {
+                box(root, engine, "policeStripe", L, 0.3, W + 0.03, 0, def.wheelR + 0.42, 0, [0.15, 0.35, 0.8], 0.45);
+                detail.push(box(root, engine, "policeLightBlue", 0.4, 0.15, 0.34, cabinX, def.wheelR + bodyH + H * 0.4 + 0.14, W * 0.2, [0.2, 0.45, 0.95], 0.35, false));
+                detail.push(box(root, engine, "policeLightRed", 0.4, 0.15, 0.34, cabinX, def.wheelR + bodyH + H * 0.4 + 0.14, -W * 0.2, [0.95, 0.2, 0.2], 0.35, false));
             }
             if (sport) {
                 const wing = box(root, engine, "spoiler", 0.4, 0.06, W * 0.92, -L * 0.46, H * 0.82, 0, DARK, 0.4);
@@ -525,7 +708,8 @@ export class TrafficSystem {
             // Buýt/tải chỉ làn ngoài (xa vỉa hè) để không che gian hàng.
             const model = buildVehicleModel(engine, parent, v.modelId, {
                 paint: v.paint, plate: v.plate,
-                rider: !["xe-buyt", "xe-tai-giao-hang", "taxi", "ban-tai", "oto-nho", "oto-sang", "oto-the-thao"].includes(v.modelId),
+                rider: !["xe-buyt", "xe-tai-giao-hang", "taxi", "ban-tai", "oto-nho", "oto-sang", "oto-the-thao",
+                    "xe-cuu-thuong", "xe-canh-sat", "xe-kem", "xe-cho-rac"].includes(v.modelId),
                 riderShirt: [0.3 + (i % 5) * 0.13, 0.55, 0.9 - (i % 4) * 0.15],
             });
             const x = -bounds + (i * (bounds * 2)) / Math.max(1, count) + (i % 3);

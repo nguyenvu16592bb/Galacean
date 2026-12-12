@@ -651,14 +651,18 @@ export const QG_KEYS = {
 export function createQinggongButtons(container, level, cb) {
     const root = document.createElement("div");
     root.className = "qg-buttons";
-    root.style.cssText = "position:absolute;right:12px;bottom:118px;display:flex;flex-direction:column;gap:8px;z-index:30";
+    root.style.cssText = "position:fixed;right:10px;bottom:calc(172px + env(safe-area-inset-bottom));display:flex;flex-direction:row;flex-wrap:wrap;justify-content:flex-end;gap:7px;z-index:20;width:188px";
     const mk = (label, needLv) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "qg-btn";
-        btn.textContent = level >= needLv ? label : `🔒 Lv${needLv}`;
+        // Nhãn khóa là huy hiệu góc nhỏ trong nút, không đè tên nút/nút khác.
+        btn.innerHTML = level >= needLv ? label
+            : `${label}<span style="position:absolute;top:-4px;right:-4px;background:#e03131;color:#fff;`
+                + `font-size:9px;font-weight:900;line-height:1;padding:3px 5px;border-radius:999px;`
+                + `border:1.5px solid #fff;white-space:nowrap">🔒Lv${needLv}</span>`;
         btn.disabled = level < needLv;
-        btn.style.cssText = "width:58px;height:58px;border-radius:50%;border:2px solid rgba(255,255,255,.65);"
+        btn.style.cssText = "position:relative;overflow:visible;width:54px;height:54px;flex:0 0 auto;padding:2px;line-height:1.12;white-space:normal;border-radius:50%;border:2px solid rgba(255,255,255,.65);"
             + "background:rgba(20,60,90,.55);color:#fff;font-size:12px;font-weight:700;touch-action:none;"
             + (btn.disabled ? "opacity:.45" : "");
         root.appendChild(btn);
@@ -668,7 +672,7 @@ export function createQinggongButtons(container, level, cb) {
     const dashBtn = mk("💨 Lướt", 5);
     const flyBtn = mk("🪽 Kinh công", 35);
     const bar = document.createElement("div");
-    bar.style.cssText = "width:58px;height:6px;border-radius:3px;background:rgba(0,0,0,.45);overflow:hidden";
+    bar.style.cssText = "width:176px;height:6px;flex:0 0 auto;border-radius:3px;background:rgba(0,0,0,.45);overflow:hidden";
     const fill = document.createElement("div");
     fill.style.cssText = "height:100%;width:100%;background:linear-gradient(90deg,#37d67a,#b6f09c)";
     bar.appendChild(fill);

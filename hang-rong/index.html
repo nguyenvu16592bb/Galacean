@@ -107,19 +107,28 @@
     border: 2px solid rgba(255,255,255,.55); touch-action: none; }
   #joy-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; border-radius: 50%;
     background: rgba(255,248,238,.95); box-shadow: 0 4px 12px rgba(0,0,0,.35); transform: translate(-50%,-50%); }
-  #actions { position: fixed; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 20;
-    display: flex; flex-direction: column; align-items: flex-end; gap: 9px; pointer-events: none; }
-  #actions .act-btn { pointer-events: auto; }
-  .act-row { display: flex; gap: 9px; align-items: flex-end; }
+  /* Cụm nút hành động: lưới cố định góc phải dưới, nút kinh công xếp
+     hàng NGANG ngay phía trên (qinggong.ts) — không chồng nhau mobile. */
+  #actions { position: fixed; right: 10px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 20;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+  #actions .act-btn { pointer-events: auto; flex: 0 0 auto; }
+  .act-row { display: flex; gap: 8px; align-items: flex-end; }
   .act-btn { position: relative; overflow: hidden; color: #fff; font-weight: 900; border-radius: 50%;
-    box-shadow: 0 5px 14px rgba(0,0,0,.4); display: flex; flex-direction: column; align-items: center; justify-content: center; }
-  #btn-sell { width: 92px; height: 92px; font-size: 19px; background: radial-gradient(circle at 35% 30%, #ffb347, #e8572a); }
+    box-shadow: 0 5px 14px rgba(0,0,0,.4); display: flex; flex-direction: column; align-items: center; justify-content: center;
+    line-height: 1.12; }
+  .act-btn > span { display: block; max-width: 54px; overflow: hidden; white-space: nowrap; }
+  #btn-sell { width: 84px; height: 84px; font-size: 18px; background: radial-gradient(circle at 35% 30%, #ffb347, #e8572a); }
   #btn-sell:disabled { filter: grayscale(.7) brightness(.8); }
-  .act-small { width: 64px; height: 64px; font-size: 11.5px; background: radial-gradient(circle at 35% 30%, #4cc9b8, #15917f); padding: 4px; text-align: center; }
+  .act-small { width: 60px; height: 60px; font-size: 10.5px; background: radial-gradient(circle at 35% 30%, #4cc9b8, #15917f); padding: 3px; text-align: center; }
+  @media (max-width: 430px) {
+    #joystick { width: 104px; height: 104px; left: 12px; }
+    .act-small { width: 57px; height: 57px; font-size: 10px; }
+    #btn-sell { width: 78px; height: 78px; font-size: 16px; }
+  }
   #btn-rao { background: radial-gradient(circle at 35% 30%, #b197fc, #7048e8); }
   #btn-emote { background: radial-gradient(circle at 35% 30%, #ffd43b, #f08c00); color: #5a3a05; }
   .cd-overlay { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.45); height: 0%; pointer-events: none; }
-  #emote-menu { position: fixed; right: 12px; bottom: calc(196px + env(safe-area-inset-bottom)); z-index: 21;
+  #emote-menu { position: fixed; right: 12px; bottom: calc(268px + env(safe-area-inset-bottom)); z-index: 21;
     background: var(--panel); border-radius: 16px; padding: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.4); display: none; }
   #emote-menu button { font-size: 24px; padding: 6px 8px; background: none; border-radius: 12px; }
 

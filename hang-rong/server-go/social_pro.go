@@ -49,29 +49,29 @@ type socFriendMeta struct {
 }
 
 type socNotify struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"`
-	Text   string `json:"text"`
-	From   string `json:"from"`
-	TS     int64  `json:"ts"`
-	Read   bool   `json:"read"`
-	RefID  string `json:"refId,omitempty"`
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Text  string `json:"text"`
+	From  string `json:"from"`
+	TS    int64  `json:"ts"`
+	Read  bool   `json:"read"`
+	RefID string `json:"refId,omitempty"`
 }
 
 type socChatMsg struct {
-	ID        string   `json:"id"`
-	Channel   string   `json:"channel"` // world|area|guild|party|group|dm|trade|help|event|system|couple
-	From      string   `json:"from"`
-	To        string   `json:"to,omitempty"` // dm/party/group/guild key
-	Text      string   `json:"text"`
-	Sticker   string   `json:"sticker,omitempty"`
-	ReplyTo   string   `json:"replyTo,omitempty"`
-	Mentions  []string `json:"mentions,omitempty"`
-	TS        int64    `json:"ts"`
-	Recalled  bool     `json:"recalled,omitempty"`
-	ReadBy    []string `json:"readBy,omitempty"`
-	Level     int      `json:"level"`
-	TitleID   string   `json:"titleId"`
+	ID       string   `json:"id"`
+	Channel  string   `json:"channel"` // world|area|guild|party|group|dm|trade|help|event|system|couple
+	From     string   `json:"from"`
+	To       string   `json:"to,omitempty"` // dm/party/group/guild key
+	Text     string   `json:"text"`
+	Sticker  string   `json:"sticker,omitempty"`
+	ReplyTo  string   `json:"replyTo,omitempty"`
+	Mentions []string `json:"mentions,omitempty"`
+	TS       int64    `json:"ts"`
+	Recalled bool     `json:"recalled,omitempty"`
+	ReadBy   []string `json:"readBy,omitempty"`
+	Level    int      `json:"level"`
+	TitleID  string   `json:"titleId"`
 }
 
 type socGroup struct {
@@ -93,7 +93,7 @@ type socVisit struct {
 	ID     string `json:"id"`
 	From   string `json:"from"`
 	To     string `json:"to"`
-	Place  string `json:"place"` // home|stall|cafe|garden|guild
+	Place  string `json:"place"`  // home|stall|cafe|garden|guild
 	Status string `json:"status"` // pending|accepted|declined
 	TS     int64  `json:"ts"`
 }
@@ -117,12 +117,12 @@ type socEvent struct {
 }
 
 type socFeedPost struct {
-	ID       string              `json:"id"`
-	From     string              `json:"from"`
-	Text     string              `json:"text"`
-	TS       int64               `json:"ts"`
-	Likes    []string            `json:"likes"`
-	Comments []socFeedComment    `json:"comments"`
+	ID       string           `json:"id"`
+	From     string           `json:"from"`
+	Text     string           `json:"text"`
+	TS       int64            `json:"ts"`
+	Likes    []string         `json:"likes"`
+	Comments []socFeedComment `json:"comments"`
 }
 
 type socFeedComment struct {
@@ -147,28 +147,28 @@ type socGuildPro struct {
 }
 
 type socStore struct {
-	Profiles    map[string]*socProfile              `json:"profiles"`
-	FriendMeta  map[string]map[string]*socFriendMeta `json:"friendMeta"`
-	Notifies    map[string][]*socNotify             `json:"notifies"`
-	Chats       []*socChatMsg                       `json:"chats"`
-	Groups      map[string]*socGroup                `json:"groups"`
-	Parties     map[string]*socParty                `json:"parties"`
-	Visits      []*socVisit                         `json:"visits"`
-	DuoEmotes   []*socDuoEmote                      `json:"duoEmotes"`
-	Events      []*socEvent                         `json:"events"`
-	Feed        []*socFeedPost                      `json:"feed"`
-	Reports     []*socReport                        `json:"reports"`
-	GuildPro    map[string]*socGuildPro             `json:"guildPro"`
-	Relation    map[string]int                      `json:"relation"` // "a|b" sorted -> điểm thân thiết
-	GiftIDs     map[string]bool                     `json:"giftIds"`  // idempotency quà
-	MutedUntil  map[string]int64                    `json:"mutedUntil"`
-	Audit       []string                            `json:"audit"`
+	Profiles   map[string]*socProfile               `json:"profiles"`
+	FriendMeta map[string]map[string]*socFriendMeta `json:"friendMeta"`
+	Notifies   map[string][]*socNotify              `json:"notifies"`
+	Chats      []*socChatMsg                        `json:"chats"`
+	Groups     map[string]*socGroup                 `json:"groups"`
+	Parties    map[string]*socParty                 `json:"parties"`
+	Visits     []*socVisit                          `json:"visits"`
+	DuoEmotes  []*socDuoEmote                       `json:"duoEmotes"`
+	Events     []*socEvent                          `json:"events"`
+	Feed       []*socFeedPost                       `json:"feed"`
+	Reports    []*socReport                         `json:"reports"`
+	GuildPro   map[string]*socGuildPro              `json:"guildPro"`
+	Relation   map[string]int                       `json:"relation"` // "a|b" sorted -> điểm thân thiết
+	GiftIDs    map[string]bool                      `json:"giftIds"`  // idempotency quà
+	MutedUntil map[string]int64                     `json:"mutedUntil"`
+	Audit      []string                             `json:"audit"`
 }
 
 var (
-	socMu    sync.Mutex
-	socData  *socStore
-	socFile  string
+	socMu     sync.Mutex
+	socData   *socStore
+	socFile   string
 	socChatAt = map[string][]time.Time{}
 )
 
@@ -189,15 +189,33 @@ func socLoadLocked() *socStore {
 	if raw, err := os.ReadFile(socFile); err == nil {
 		_ = json.Unmarshal(raw, socData)
 	}
-	if socData.Profiles == nil { socData.Profiles = map[string]*socProfile{} }
-	if socData.FriendMeta == nil { socData.FriendMeta = map[string]map[string]*socFriendMeta{} }
-	if socData.Notifies == nil { socData.Notifies = map[string][]*socNotify{} }
-	if socData.Groups == nil { socData.Groups = map[string]*socGroup{} }
-	if socData.Parties == nil { socData.Parties = map[string]*socParty{} }
-	if socData.GuildPro == nil { socData.GuildPro = map[string]*socGuildPro{} }
-	if socData.Relation == nil { socData.Relation = map[string]int{} }
-	if socData.GiftIDs == nil { socData.GiftIDs = map[string]bool{} }
-	if socData.MutedUntil == nil { socData.MutedUntil = map[string]int64{} }
+	if socData.Profiles == nil {
+		socData.Profiles = map[string]*socProfile{}
+	}
+	if socData.FriendMeta == nil {
+		socData.FriendMeta = map[string]map[string]*socFriendMeta{}
+	}
+	if socData.Notifies == nil {
+		socData.Notifies = map[string][]*socNotify{}
+	}
+	if socData.Groups == nil {
+		socData.Groups = map[string]*socGroup{}
+	}
+	if socData.Parties == nil {
+		socData.Parties = map[string]*socParty{}
+	}
+	if socData.GuildPro == nil {
+		socData.GuildPro = map[string]*socGuildPro{}
+	}
+	if socData.Relation == nil {
+		socData.Relation = map[string]int{}
+	}
+	if socData.GiftIDs == nil {
+		socData.GiftIDs = map[string]bool{}
+	}
+	if socData.MutedUntil == nil {
+		socData.MutedUntil = map[string]int64{}
+	}
 	return socData
 }
 
@@ -669,7 +687,7 @@ func (h *hub) socialProLocked(p *player, msg clientMsg, now time.Time) (map[stri
 			myName+" tặng bạn quà!", msg.TxID, now)
 		socSaveLocked()
 		return okReply(msg.Action, map[string]any{"cash": me.Cash,
-			"relation": st.Relation[socRelationKey(myName, msg.Target)]}),
+				"relation": st.Relation[socRelationKey(myName, msg.Target)]}),
 			h.socPushToNameLocked(msg.Target, map[string]any{"event": "SOCIAL_GIFT", "from": myName})
 
 	case "socVisitRequest":

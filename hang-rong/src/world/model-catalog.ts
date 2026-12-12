@@ -60,7 +60,13 @@ export type PropKind =
   | "none" | "non-la" | "mu-luoi" | "mu-bao-hiem" | "mu-bao-ve" | "mu-cong-an"
   | "mu-dau-bep" | "khan-ran" | "no-toc"
   | "tap-de" | "ao-phan-quang" | "ca-vat" | "ba-lo" | "cap-sach" | "tui-xach"
-  | "thung-giao-hang" | "gay-chong" | "kinh" | "dai-lung-nghe";
+  | "thung-giao-hang" | "gay-chong" | "kinh" | "dai-lung-nghe"
+  // Thể loại mới 2026-12-13 (ca sĩ/vận động viên/võ sư/bác sĩ/DJ…):
+  // server-go/model_catalog.go outfitHatIDs PHẢI bổ sung các id này,
+  // nếu không sanitizeOutfit phía server sẽ xóa mũ/phụ kiện khi chọn.
+  | "dan-guitar" | "micro" | "mu-the-thao" | "bong-the-thao" | "gang-tay-vo"
+  | "ao-dai" | "hop-ve-so" | "gio-hoa" | "ong-nghe" | "ao-blouse"
+  | "tai-nghe" | "day-dien" | "luoi-ca" | "kim-chi" | "khay-keo";
 
 export interface CharacterModelDef {
   id: string;
@@ -206,6 +212,95 @@ export const CHARACTER_MODELS: CharacterModelDef[] = [
     profession: "Y tế", scale: 0.99, bodyWidth: 0.95,
     appearance: app("nu", 0, 1, HAIR_PALETTE[1], SKIN_PALETTE[0], [0.92, 0.97, 0.98], [0.6, 0.85, 0.9]),
     hat: "none", accessory: "tui-xach", unlockLevel: 0, desc: "Đồng phục trắng xanh, tóc búi." },
+  // --- Thể loại mới 2026-12-13 (16 model) ---
+  // LƯU Ý SERVER: characterModelIDs trong server-go/model_catalog.go chưa có
+  // các id dưới đây (kèm cấp mở khóa) + outfitHatIDs chưa có prop mới +
+  // legacyCharFromOutfit chưa có các id nữ mới. Chưa bổ sung phía server thì
+  // charSelect các model này bị "model_not_found"/sanitize về mặc định.
+  // Danh sách id chính xác: xem NEW_CHARACTER_MODEL_IDS cuối mảng này.
+  { id: "ca-si-duong-pho", name: "Ca sĩ đường phố", emoji: "🎸", gender: "nam", age: "truong-thanh",
+    profession: "Ca sĩ", scale: 1, bodyWidth: 0.96,
+    appearance: app("nam", 2, 2, HAIR_PALETTE[6], SKIN_PALETTE[1], [0.3, 0.32, 0.4], PANTS_PALETTE[1]),
+    hat: "none", accessory: "dan-guitar", unlockLevel: 5, desc: "Đàn guitar đeo chéo, hát rong vỉa hè." },
+  { id: "ca-si-nu", name: "Ca sĩ nữ", emoji: "🎤", gender: "nu", age: "truong-thanh",
+    profession: "Ca sĩ", scale: 0.98, bodyWidth: 0.92,
+    appearance: app("nu", 2, 0, HAIR_PALETTE[7], SKIN_PALETTE[0], [0.92, 0.3, 0.55], PANTS_PALETTE[5]),
+    hat: "no-toc", accessory: "micro", unlockLevel: 5, desc: "Tóc tím, váy hồng, cầm micro biểu diễn." },
+  { id: "van-dong-vien", name: "Vận động viên nam", emoji: "🏃", gender: "nam", age: "truong-thanh",
+    profession: "Vận động viên", scale: 1.03, bodyWidth: 1.02,
+    appearance: app("nam", 1, 2, HAIR_PALETTE[0], SKIN_PALETTE[2], [0.9, 0.25, 0.25], [0.95, 0.95, 0.92]),
+    hat: "mu-the-thao", accessory: "bong-the-thao", unlockLevel: 0, desc: "Áo đỏ số áo, băng đô, ôm bóng." },
+  { id: "van-dong-vien-nu", name: "Vận động viên nữ", emoji: "🏸", gender: "nu", age: "truong-thanh",
+    profession: "Vận động viên", scale: 1, bodyWidth: 0.94,
+    appearance: app("nu", 0, 1, HAIR_PALETTE[1], SKIN_PALETTE[1], [0.2, 0.75, 0.75], [0.25, 0.3, 0.55]),
+    hat: "mu-the-thao", accessory: "bong-the-thao", unlockLevel: 0, desc: "Tóc búi cao, băng đô xanh ngọc, ôm bóng." },
+  { id: "vo-su", name: "Võ sư", emoji: "🥋", gender: "nam", age: "trung-nien",
+    profession: "Võ sư", scale: 1.02, bodyWidth: 1.08,
+    appearance: app("nam", 1, 2, HAIR_PALETTE[4], SKIN_PALETTE[2], [0.96, 0.96, 0.94], [0.96, 0.96, 0.94]),
+    hat: "none", accessory: "gang-tay-vo", unlockLevel: 10, desc: "Võ phục trắng, đai đen, găng tay đỏ." },
+  { id: "thay-giao", name: "Thầy giáo", emoji: "👨‍🏫", gender: "nam", age: "trung-nien",
+    profession: "Giáo viên", scale: 1.01, bodyWidth: 0.98,
+    appearance: app("nam", 0, 2, HAIR_PALETTE[1], SKIN_PALETTE[1], [0.75, 0.85, 0.98], PANTS_PALETTE[1]),
+    hat: "kinh", accessory: "cap-sach", unlockLevel: 0, desc: "Sơ mi, kính cận, cặp sách giáo án." },
+  { id: "co-giao", name: "Cô giáo áo dài", emoji: "👩‍🏫", gender: "nu", age: "truong-thanh",
+    profession: "Giáo viên", scale: 0.99, bodyWidth: 0.94,
+    appearance: app("nu", 0, 0, HAIR_PALETTE[1], SKIN_PALETTE[0], [0.35, 0.6, 0.95], [0.95, 0.95, 0.92]),
+    hat: "none", accessory: "ao-dai", unlockLevel: 0, desc: "Áo dài xanh, tà dài thướt tha đi dạy." },
+  { id: "bac-si", name: "Bác sĩ", emoji: "👨‍⚕️", gender: "nam", age: "truong-thanh",
+    profession: "Bác sĩ", scale: 1.01, bodyWidth: 0.98,
+    appearance: app("nam", 0, 2, HAIR_PALETTE[0], SKIN_PALETTE[1], [0.97, 0.97, 0.95], [0.35, 0.55, 0.75]),
+    hat: "none", accessory: "ong-nghe", unlockLevel: 15, desc: "Áo blouse trắng, ống nghe đeo cổ." },
+  { id: "tho-dien", name: "Thợ điện", emoji: "⚡", gender: "nam", age: "truong-thanh",
+    profession: "Thợ điện", scale: 1.01, bodyWidth: 1.04,
+    appearance: app("nam", 1, 2, HAIR_PALETTE[0], SKIN_PALETTE[3], [0.25, 0.45, 0.75], PANTS_PALETTE[1]),
+    hat: "mu-bao-hiem", accessory: "day-dien", unlockLevel: 0, desc: "Mũ bảo hộ, cuộn dây điện đeo vai, đai đồ nghề." },
+  { id: "ngu-dan", name: "Ngư dân", emoji: "🎣", gender: "nam", age: "trung-nien",
+    profession: "Ngư dân", scale: 1, bodyWidth: 1.04,
+    appearance: app("nam", 1, 2, HAIR_PALETTE[1], SKIN_PALETTE[4], [0.2, 0.6, 0.65], PANTS_PALETTE[2]),
+    hat: "non-la", accessory: "luoi-ca", unlockLevel: 0, desc: "Nón lá, lưới cá vắt vai, da rám nắng." },
+  { id: "tho-may", name: "Thợ may", emoji: "🧵", gender: "nu", age: "trung-nien",
+    profession: "Thợ may", scale: 0.98, bodyWidth: 0.98,
+    appearance: app("nu", 0, 1, HAIR_PALETTE[2], SKIN_PALETTE[1], [0.55, 0.4, 0.9], PANTS_PALETTE[5]),
+    hat: "kinh", accessory: "kim-chi", unlockLevel: 0, desc: "Kính lão, thước dây + cuộn chỉ trước ngực." },
+  { id: "ban-hoa", name: "Chị bán hoa", emoji: "💐", gender: "nu", age: "truong-thanh",
+    profession: "Bán hoa", scale: 0.99, bodyWidth: 0.96,
+    appearance: app("nu", 0, 0, HAIR_PALETTE[1], SKIN_PALETTE[0], [0.98, 0.75, 0.85], PANTS_PALETTE[4]),
+    hat: "non-la", accessory: "gio-hoa", unlockLevel: 0, desc: "Giỏ hoa đủ màu xách tay đi bán dạo." },
+  { id: "ban-ve-so", name: "Chú bán vé số", emoji: "🎟️", gender: "nam", age: "trung-nien",
+    profession: "Bán vé số", scale: 0.98, bodyWidth: 0.94,
+    appearance: app("nam", 1, 2, HAIR_PALETTE[4], SKIN_PALETTE[3], [0.85, 0.8, 0.65], PANTS_PALETTE[2]),
+    hat: "mu-luoi", accessory: "hop-ve-so", unlockLevel: 0, desc: "Hộp vé số đeo trước ngực, xấp vé trên tay." },
+  { id: "dj", name: "DJ phố", emoji: "🎧", gender: "nam", age: "truong-thanh",
+    profession: "DJ", scale: 1, bodyWidth: 0.96,
+    appearance: app("nam", 2, 2, HAIR_PALETTE[7], SKIN_PALETTE[1], [0.18, 0.18, 0.24], [0.25, 0.25, 0.32]),
+    hat: "tai-nghe", accessory: "kinh", unlockLevel: 10, desc: "Tai nghe chụp tai, kính đen, đồ đen chất phố." },
+  { id: "dau-bep-nu", name: "Đầu bếp nữ", emoji: "👩‍🍳", gender: "nu", age: "truong-thanh",
+    profession: "Đầu bếp", scale: 0.99, bodyWidth: 1.02,
+    appearance: app("nu", 0, 1, HAIR_PALETTE[1], SKIN_PALETTE[0], [0.97, 0.97, 0.95], [0.45, 0.3, 0.55]),
+    hat: "mu-dau-bep", accessory: "tap-de", unlockLevel: 0, desc: "Mũ bếp cao, tạp dề hồng đứng bếp quán ăn." },
+  { id: "cu-ba-ao-dai", name: "Cụ bà áo dài", emoji: "👵", gender: "nu", age: "gia",
+    profession: "Về hưu", scale: 0.92, bodyWidth: 0.96,
+    appearance: app("nu", 0, 1, HAIR_PALETTE[5], SKIN_PALETTE[1], [0.45, 0.3, 0.6], [0.95, 0.95, 0.92]),
+    hat: "none", accessory: "ao-dai", unlockLevel: 0, desc: "Áo dài tím than, tóc bạc búi, dáng cụ bà phố cổ." },
+  { id: "em-be-ban-keo", name: "Em bé bán kẹo", emoji: "🍬", gender: "nu", age: "tre",
+    profession: "Bán kẹo", scale: 0.72, bodyWidth: 0.88,
+    appearance: app("nu", 0, 0, HAIR_PALETTE[1], SKIN_PALETTE[0], [0.98, 0.8, 0.25], [0.95, 0.55, 0.75]),
+    hat: "no-toc", accessory: "khay-keo", unlockLevel: 0, desc: "Khay kẹo mút đủ màu đeo trước ngực." },
+];
+
+/** Id nhân vật MỚI 2026-12-13 — server-go/model_catalog.go cần bổ sung
+ *  characterModelIDs (kèm unlockLevel) + outfitHatIDs (prop mới) +
+ *  legacyCharFromOutfit (id nữ) thì người chơi mới chọn/lưu được. */
+export const NEW_CHARACTER_MODEL_IDS: string[] = [
+  "ca-si-duong-pho", "ca-si-nu", "van-dong-vien", "van-dong-vien-nu", "vo-su",
+  "thay-giao", "co-giao", "bac-si", "tho-dien", "ngu-dan", "tho-may",
+  "ban-hoa", "ban-ve-so", "dj", "dau-bep-nu", "cu-ba-ao-dai", "em-be-ban-keo",
+];
+/** PropKind mới 2026-12-13 — server outfitHatIDs cần bổ sung tương tự. */
+export const NEW_PROP_KINDS: PropKind[] = [
+  "dan-guitar", "micro", "mu-the-thao", "bong-the-thao", "gang-tay-vo",
+  "ao-dai", "hop-ve-so", "gio-hoa", "ong-nghe", "ao-blouse",
+  "tai-nghe", "day-dien", "luoi-ca", "kim-chi", "khay-keo",
 ];
 
 export const CHARACTER_BY_ID: Record<string, CharacterModelDef> =
@@ -223,10 +318,11 @@ export interface OutfitSelection {
 
 export const DEFAULT_OUTFIT: OutfitSelection = { modelId: DEFAULT_CHARACTER_ID, shirt: -1, hair: -1, hat: "" };
 
-const PROP_KINDS: PropKind[] = [
+export const PROP_KINDS: PropKind[] = [
   "none", "non-la", "mu-luoi", "mu-bao-hiem", "mu-bao-ve", "mu-cong-an", "mu-dau-bep",
   "khan-ran", "no-toc", "tap-de", "ao-phan-quang", "ca-vat", "ba-lo", "cap-sach",
   "tui-xach", "thung-giao-hang", "gay-chong", "kinh", "dai-lung-nghe",
+  ...NEW_PROP_KINDS,
 ];
 
 /** Chuẩn hóa outfit từ save/presence không tin cậy: id lạ -> mặc định,
@@ -280,7 +376,9 @@ export function legacyCharFromOutfit(o: OutfitSelection): number {
 export type VehicleKind =
   | "carry" | "bike" | "cub" | "dream" | "moto-so" | "moto-ga" | "moto-con"
   | "bigbike" | "car-nho" | "car-sang" | "car-sieu" | "ban-tai" | "taxi"
-  | "xe-buyt" | "xe-tai" | "ba-gac";
+  | "xe-buyt" | "xe-tai" | "ba-gac"
+  // Traffic/đậu phố mới 2026-12-13 (purchasable=false, server chưa bán):
+  | "xe-lam" | "xich-lo" | "cuu-thuong" | "canh-sat" | "xe-kem" | "xe-rac";
 
 export interface VehicleModelDef {
   id: string;
@@ -356,6 +454,31 @@ export const VEHICLE_MODELS: VehicleModelDef[] = [
   { id: "xe-ba-gac", name: "Xe ba gác", emoji: "🛺", kind: "ba-gac", tier: -1, purchasable: false,
     dims: [2.6, 1.3, 1.3], wheelR: 0.3, speedMul: 2.0, cargo: 400, paint: "#2f9e44",
     desc: "Ba gác máy chở rau củ — traffic/NPC." },
+  { id: "xe-lam", name: "Xe lam", emoji: "🛺", kind: "xe-lam", tier: -1, purchasable: false,
+    dims: [3.0, 1.4, 1.8], wheelR: 0.3, speedMul: 2.2, cargo: 350, paint: "#1971c2",
+    desc: "Xe lam 3 bánh chở khách/chở hàng, thùng sau có mui — traffic/đậu phố." },
+  { id: "xich-lo", name: "Xích lô", emoji: "🚲", kind: "xich-lo", tier: -1, purchasable: false,
+    dims: [2.4, 1.2, 1.6], wheelR: 0.34, speedMul: 1.4, cargo: 120, paint: "#2f9e44",
+    desc: "Xích lô đạp ghế khách phía trước, mui xếp — traffic/đậu phố." },
+  { id: "xe-cuu-thuong", name: "Xe cứu thương", emoji: "🚑", kind: "cuu-thuong", tier: -1, purchasable: false,
+    dims: [5.2, 2.0, 2.6], wheelR: 0.38, speedMul: 4.8, cargo: 0, paint: "#f5f5f5",
+    desc: "Cứu thương trắng sọc đỏ + đèn nóc — traffic hiếm/đậu phố." },
+  { id: "xe-canh-sat", name: "Xe cảnh sát", emoji: "🚓", kind: "canh-sat", tier: -1, purchasable: false,
+    dims: [4.5, 1.8, 1.5], wheelR: 0.32, speedMul: 5.0, cargo: 0, paint: "#f5f5f5",
+    desc: "Xe cảnh sát trắng xanh, đèn xanh-đỏ nóc — traffic hiếm/đậu phố." },
+  { id: "xe-kem", name: "Xe kem dạo", emoji: "🍦", kind: "xe-kem", tier: -1, purchasable: false,
+    dims: [3.6, 1.7, 2.2], wheelR: 0.32, speedMul: 2.6, cargo: 150, paint: "#f8c8dc",
+    desc: "Xe kem hồng cửa sổ bán + ốc quế trên nóc — traffic/đậu phố." },
+  { id: "xe-cho-rac", name: "Xe chở rác", emoji: "🚛", kind: "xe-rac", tier: -1, purchasable: false,
+    dims: [6.0, 2.2, 2.7], wheelR: 0.45, speedMul: 3.2, cargo: 1500, paint: "#2f9e44",
+    desc: "Xe rác xanh thùng ép phía sau — traffic/đậu phố." },
+];
+
+/** Id xe MỚI 2026-12-13 (traffic-only): server purchasableVehicleIDs /
+ *  vehicleCatalog KHÔNG cần bổ sung chừng nào chưa bán cho người chơi;
+ *  muốn bán phải thêm catalog + giá/tier phía server trước. */
+export const NEW_VEHICLE_MODEL_IDS: string[] = [
+  "xe-lam", "xich-lo", "xe-cuu-thuong", "xe-canh-sat", "xe-kem", "xe-cho-rac",
 ];
 
 export const VEHICLE_BY_ID: Record<string, VehicleModelDef> =
@@ -368,6 +491,8 @@ export const TRAFFIC_WEIGHTS: Array<{ id: string; w: number }> = [
   { id: "phan-khoi-lon", w: 3 }, { id: "oto-nho", w: 7 }, { id: "taxi", w: 4 },
   { id: "ban-tai", w: 3 }, { id: "xe-ba-gac", w: 3 }, { id: "xe-tai-giao-hang", w: 2 },
   { id: "oto-sang", w: 1.5 }, { id: "xe-buyt", w: 1 }, { id: "oto-the-thao", w: 0.5 },
+  { id: "xe-lam", w: 2 }, { id: "xich-lo", w: 2 }, { id: "xe-kem", w: 1 },
+  { id: "xe-cho-rac", w: 1 }, { id: "xe-canh-sat", w: 0.8 }, { id: "xe-cuu-thuong", w: 0.7 },
 ];
 
 // ---------------- Nhà ----------------

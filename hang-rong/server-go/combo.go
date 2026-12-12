@@ -72,11 +72,11 @@ var comboWeapons = map[string]struct {
 	label string
 	mul   float64
 }{
-	"weapon":  {"🪑 ghế nhựa", 1.5},
-	"broom":   {"🧹 chổi quét chợ", 1.35},
-	"pan":     {"🍳 chảo gang", 1.65},
+	"weapon":   {"🪑 ghế nhựa", 1.5},
+	"broom":    {"🧹 chổi quét chợ", 1.35},
+	"pan":      {"🍳 chảo gang", 1.65},
 	"umbrella": {"☂️ ô che mưa", 1.3},
-	"ganh":    {"🎋 đòn gánh", 1.55},
+	"ganh":     {"🎋 đòn gánh", 1.55},
 }
 
 // comboHitResult mô tả 1 hit đã qua combo engine.

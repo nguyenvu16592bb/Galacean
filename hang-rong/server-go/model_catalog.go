@@ -24,6 +24,12 @@ var characterModelIDs = map[string]int{
 	"doanh-nhan-nu": 20, "van-phong-nam": 0, "van-phong-nu": 0,
 	"shipper": 0, "dau-bep": 0, "nong-dan": 0, "ba-gia": 0, "ong-gia": 0,
 	"be-trai": 0, "be-gai": 0, "cong-an": 0, "tho-sua-xe": 0, "y-ta": 0,
+	// Thể loại mới 2026-12-13 (khớp CHARACTER_MODELS client).
+	"ca-si-duong-pho": 5, "ca-si-nu": 5, "van-dong-vien": 0,
+	"van-dong-vien-nu": 0, "vo-su": 10, "thay-giao": 0, "co-giao": 0,
+	"bac-si": 15, "tho-dien": 0, "ngu-dan": 0, "tho-may": 0,
+	"ban-hoa": 0, "ban-ve-so": 0, "dj": 10, "dau-bep-nu": 0,
+	"cu-ba-ao-dai": 0, "em-be-ban-keo": 0,
 }
 
 var outfitHatIDs = map[string]bool{
@@ -33,6 +39,11 @@ var outfitHatIDs = map[string]bool{
 	"ao-phan-quang": true, "ca-vat": true, "ba-lo": true, "cap-sach": true,
 	"tui-xach": true, "thung-giao-hang": true, "gay-chong": true,
 	"kinh": true, "dai-lung-nghe": true,
+	"dan-guitar": true, "micro": true, "mu-the-thao": true,
+	"bong-the-thao": true, "gang-tay-vo": true, "ao-dai": true,
+	"hop-ve-so": true, "gio-hoa": true, "ong-nghe": true,
+	"ao-blouse": true, "tai-nghe": true, "day-dien": true,
+	"luoi-ca": true, "kim-chi": true, "khay-keo": true,
 }
 
 const (
@@ -126,7 +137,9 @@ func legacyCharFromOutfit(o outfitSelection) int {
 	switch sanitizeOutfit(o).ModelID {
 	case "nu-ban-hang", "nu-noi-tro", "nu-tai-xe", "bao-ve-nu", "hoc-sinh-nu",
 		"sinh-vien-nu", "cong-nhan-nu", "doanh-nhan-nu", "van-phong-nu",
-		"ba-gia", "be-gai", "y-ta":
+		"ba-gia", "be-gai", "y-ta",
+		"ca-si-nu", "van-dong-vien-nu", "co-giao", "tho-may", "ban-hoa",
+		"dau-bep-nu", "cu-ba-ao-dai", "em-be-ban-keo":
 		return 0
 	default:
 		return 1
