@@ -102,6 +102,8 @@ type playerJSON struct {
 	Spread  bool    `json:"spread"`
 	Revenue int64   `json:"revenue"`
 	Area    string  `json:"area"`
+	Level   int     `json:"level"`
+	TitleID string  `json:"titleId"`
 }
 
 type policeJSON struct {
@@ -115,8 +117,10 @@ type leaderboardEntry struct {
 }
 
 type chatEntry struct {
-	Name string `json:"name"`
-	Text string `json:"text"`
+	Name    string `json:"name"`
+	Text    string `json:"text"`
+	Level   int    `json:"level,omitempty"`
+	TitleID string `json:"titleId,omitempty"`
 }
 
 type accountJSON struct {
@@ -125,6 +129,12 @@ type accountJSON struct {
 	Revenue    int64          `json:"revenue"`
 	Reputation int64          `json:"reputation"`
 	Level      int            `json:"level"`
+	XP         int            `json:"xp"`
+	SelectedTitle string      `json:"selectedTitle"`
+	TitleRewards  []string    `json:"titleRewards"`
+	Potential  potential      `json:"potential"`
+	BossKills  map[string]int `json:"bossKills"`
+	BossBestMs map[string]int64 `json:"bossBestMs"`
 	Friends    []string       `json:"friends"`
 	Blocked    []string       `json:"blocked"`
 	Guild      string         `json:"guild"`
@@ -134,6 +144,7 @@ type accountJSON struct {
 	Status     string         `json:"status"`
 	Frame      string         `json:"frame"`
 	BattleWins int            `json:"battleWins"`
+	BattleKOs  int            `json:"battleKOs"`
 	RpsWins    int            `json:"rpsWins"`
 }
 
@@ -147,6 +158,9 @@ type welcomeMsg struct {
 	Account     accountJSON        `json:"account"`
 	SpawnX      float64            `json:"spawnX"`
 	SpawnZ      float64            `json:"spawnZ"`
+	ServerNowMs int64              `json:"serverNowMs"`
+	GameDayT    float64            `json:"gameDayT"`
+	GameHour    float64            `json:"gameHour"`
 }
 
 type snapshotMsg struct {
@@ -156,12 +170,18 @@ type snapshotMsg struct {
 	Leaderboard []leaderboardEntry `json:"leaderboard"`
 	Event       map[string]any     `json:"event"`
 	Community   map[string]any     `json:"community"`
+	ServerNowMs int64              `json:"serverNowMs"`
+	GameDayT    float64            `json:"gameDayT"`
+	GameHour    float64            `json:"gameHour"`
 }
 
 type chatMsg struct {
-	Type string `json:"type"`
-	Name string `json:"name"`
-	Text string `json:"text"`
+	Type    string `json:"type"`
+	Name    string `json:"name"`
+	FromID  string `json:"fromId,omitempty"`
+	Text    string `json:"text"`
+	Level   int    `json:"level,omitempty"`
+	TitleID string `json:"titleId,omitempty"`
 }
 
 type txResultMsg struct {
@@ -172,6 +192,8 @@ type txResultMsg struct {
 	Cash      int64          `json:"cash"`
 	Inventory map[string]int `json:"inventory"`
 	Revenue   int64          `json:"revenue"`
+	Level     int            `json:"level"`
+	XP        int            `json:"xp"`
 }
 
 // Tin client gửi lên; trường nào không dùng cho type đó thì bỏ qua.
@@ -218,6 +240,21 @@ type clientMsg struct {
 	// Đánh nhau đường phố theo SESSION (mapgame/battle.html).
 	TargetSession string `json:"targetSession"`
 	Move          string `json:"move"` // punch|kick|special
+	// Đấu trường nhiều người (arena.go).
+	Room      string `json:"room"`
+	Mode      string `json:"mode"`
+	Password  string `json:"password"`
+	Private   bool   `json:"private"`
+	Team      int    `json:"team"`
+	Emote     string `json:"emote"`
+	StartWave int    `json:"startWave"`
+	BossLevel int    `json:"bossLevel"`
+	T         int64  `json:"t"` // ping RTT echo
+	// Cấp/EXP/danh hiệu (hello + social title/xpGain; xem titles.go).
+	Level         int    `json:"level"`
+	XP            int    `json:"xp"`
+	SelectedTitle string `json:"selectedTitle"`
+	Source        string `json:"source"`
 }
 
 // ---------- Tài khoản + snapshot bền ----------
@@ -232,6 +269,12 @@ type account struct {
 	Revenue    int64          `json:"revenue"`
 	Reputation int64          `json:"reputation"`
 	Level      int            `json:"level"`
+	XP         int            `json:"xp"`
+	SelectedTitle string      `json:"selectedTitle"`
+	TitleRewards  []string    `json:"titleRewards"`
+	Potential     potential   `json:"potential"`
+	BossKills     map[string]int   `json:"bossKills"`
+	BossBestMs    map[string]int64 `json:"bossBestMs"`
 	TxIDs      []string       `json:"txIds"`
 
 	// Xã hội (khóa theo tên; xem social.go).
@@ -247,14 +290,16 @@ type account struct {
 	Status          string         `json:"status"`
 	Frame           string         `json:"frame"`
 	BattleWins      int            `json:"battleWins"`
+	BattleKOs       int            `json:"battleKOs"`
 	RpsWins         int            `json:"rpsWins"`
 	Reports         int            `json:"reports"`
 	RatingsReceived []rating       `json:"ratingsReceived"`
 	Mail            []mailItem     `json:"mail"`
 
-	ephemeral bool        `json:"-"` // token không hợp lệ: không lưu file
-	txAt      []time.Time `json:"-"`
-	earnAt    []time.Time `json:"-"`
+	ephemeral bool                 `json:"-"` // token không hợp lệ: không lưu file
+	txAt      []time.Time          `json:"-"`
+	earnAt    []time.Time          `json:"-"`
+	xpAt      map[string]time.Time `json:"-"` // cooldown xpGain theo nguồn
 }
 
 func newAccount(name string, char int) *account {
@@ -275,10 +320,14 @@ func (a *account) json() accountJSON {
 	friends := append([]string{}, a.Friends...)
 	blocked := append([]string{}, a.Blocked...)
 	return accountJSON{Cash: a.Cash, Inventory: inv, Revenue: a.Revenue,
-		Reputation: a.Reputation, Level: a.Level, Friends: friends,
+		Reputation: a.Reputation, Level: a.Level, XP: a.XP,
+		SelectedTitle: a.SelectedTitle,
+		TitleRewards:  append([]string{}, a.TitleRewards...),
+		Potential: a.Potential, BossKills: a.BossKills, BossBestMs: a.BossBestMs,
+		Friends: friends,
 		Blocked: blocked, Guild: a.Guild, Couple: a.Couple,
 		Affection: a.Affection, Title: a.Title, Status: a.Status,
-		Frame: a.Frame, BattleWins: a.BattleWins, RpsWins: a.RpsWins}
+		Frame: a.Frame, BattleWins: a.BattleWins, BattleKOs: a.BattleKOs, RpsWins: a.RpsWins}
 }
 
 // tokenKey: hash SHA-256 của token (không bao giờ lưu token thô).
@@ -328,11 +377,15 @@ type player struct {
 
 func (p *player) json() playerJSON {
 	var rev int64
+	level, titleID := 1, ""
 	if p.account != nil {
 		rev = p.account.Revenue
+		level = clampLevel(p.account.Level)
+		titleID = equippedTitleID(p.account)
 	}
 	return playerJSON{ID: p.id, Name: p.name, Char: p.char, X: p.x, Z: p.z,
-		Yaw: p.yaw, Spread: p.spread, Revenue: rev, Area: p.area}
+		Yaw: p.yaw, Spread: p.spread, Revenue: rev, Area: p.area,
+		Level: level, TitleID: titleID}
 }
 
 type police struct {
@@ -400,6 +453,11 @@ type hub struct {
 	streetPending map[string]*streetChallenge // challenger player id -> thách chờ
 	streetMatches map[string]*streetMatch     // player id -> trận (cả 2 phía)
 	streetSeq     int
+
+	// Đấu trường nhiều người (arena.go), khóa theo session tab.
+	arenaRooms    map[string]*arenaRoom
+	arenaByPlayer map[string]*arenaRoom
+	arenaSaved    map[string]arenaSavedScore
 }
 
 func newHub(dataFile string) *hub {
@@ -416,6 +474,9 @@ func newHub(dataFile string) *hub {
 		teaseAt:       make(map[string]time.Time),
 		streetPending: make(map[string]*streetChallenge),
 		streetMatches: make(map[string]*streetMatch),
+		arenaRooms:    make(map[string]*arenaRoom),
+		arenaByPlayer: make(map[string]*arenaRoom),
+		arenaSaved:    make(map[string]arenaSavedScore),
 		rng:           mrand.New(mrand.NewSource(time.Now().UnixNano())),
 	}
 	h.load()
@@ -441,9 +502,7 @@ func (h *hub) load() {
 		if acc.Inventory == nil {
 			acc.Inventory = make(map[string]int)
 		}
-		if acc.Level < 1 {
-			acc.Level = 1
-		}
+		normalizeLevelXP(acc)
 		if acc.Friendliness == nil {
 			acc.Friendliness = make(map[string]int)
 		}
@@ -499,6 +558,15 @@ func (h *hub) saveNow() {
 		cp.Friendliness = make(map[string]int, len(acc.Friendliness))
 		for k, v := range acc.Friendliness {
 			cp.Friendliness[k] = v
+		}
+		cp.TitleRewards = append([]string(nil), acc.TitleRewards...)
+		if acc.BossKills != nil {
+			cp.BossKills = make(map[string]int, len(acc.BossKills))
+			for k, v := range acc.BossKills { cp.BossKills[k] = v }
+		}
+		if acc.BossBestMs != nil {
+			cp.BossBestMs = make(map[string]int64, len(acc.BossBestMs))
+			for k, v := range acc.BossBestMs { cp.BossBestMs[k] = v }
 		}
 		cp.RatingsReceived = append([]rating(nil), acc.RatingsReceived...)
 		cp.Mail = append([]mailItem(nil), acc.Mail...)
@@ -647,6 +715,8 @@ func (h *hub) tickLoop() {
 		last = now
 		h.mu.Lock()
 		h.police.step(dt)
+		arenaPushes := h.arenaTickLocked(now)
+		dayT, gameHour := gameClock(now)
 		snap := snapshotMsg{
 			Type:        "snapshot",
 			Players:     h.playersLocked(),
@@ -655,8 +725,16 @@ func (h *hub) tickLoop() {
 			Event:       eventInfo(now),
 			Community: map[string]any{"sold": h.communitySold,
 				"target": communityTarget},
+			ServerNowMs: now.UnixMilli(), GameDayT: dayT, GameHour: gameHour,
 		}
 		h.mu.Unlock()
+		for _, push := range arenaPushes {
+			for _, to := range push.to {
+				if to.conn != nil {
+					_ = to.conn.WriteText(push.payload)
+				}
+			}
+		}
 		if len(snap.Players) == 0 {
 			continue
 		}
@@ -715,6 +793,19 @@ func normalizeYaw(yaw float64) float64 {
 		yaw += 2 * math.Pi
 	}
 	return yaw - math.Pi
+}
+
+// gameClock: giờ game chuẩn server — 1 ngày game = 300 giây thật, giờ
+// 6:00→22:00 theo chu kỳ epoch server. Mọi client online dùng chung mốc
+// này nên lệch giờ hệ thống máy khách không làm lệch ngày/đêm/sự kiện.
+func gameClock(now time.Time) (dayT, hour float64) {
+	const dayLengthSec = 300.0
+	sec := float64(now.UnixMilli()) / 1000.0
+	dayT = math.Mod(sec, dayLengthSec) / dayLengthSec
+	if dayT < 0 {
+		dayT += 1
+	}
+	return dayT, 6 + dayT*16
 }
 
 func truncateRunes(s string, max int) string {
@@ -827,6 +918,7 @@ func applyTx(acc *account, msg clientMsg, now time.Time) (bool, string) {
 			}
 			acc.Cash += gain
 			acc.Revenue += gain
+			addAccountXP(acc, 7*qty) // bán hàng +EXP server quyết
 		case "gift":
 			if acc.Inventory[msg.ItemID] < qty {
 				return false, "insufficient_inventory"
@@ -894,6 +986,7 @@ func (h *hub) handleTx(p *player, msg clientMsg) {
 	result := txResultMsg{
 		Type: "txResult", TxID: msg.TxID, OK: ok, Reason: reason,
 		Cash: acc.Cash, Inventory: acc.json().Inventory, Revenue: acc.Revenue,
+		Level: acc.Level, XP: acc.XP,
 	}
 	h.mu.Unlock()
 
@@ -944,15 +1037,15 @@ func (h *hub) handleWS(w http.ResponseWriter, r *http.Request) {
 // (account vẫn giữ trong bộ nhớ + file).
 func (h *hub) serveClient(conn *WSConn) {
 	p := &player{conn: conn}
-	// Read deadline 60s, gia hạn mỗi frame hợp lệ; ping WS mỗi 20s để
+	// Read deadline 30s, gia hạn mỗi frame hợp lệ; ping WS mỗi 10s để
 	// trình duyệt trả pong (client chết bị phát hiện, client rảnh không rớt).
-	conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+	conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	conn.SetActivityCallback(func() {
-		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	})
 	done := make(chan struct{})
 	go func() {
-		ticker := time.NewTicker(20 * time.Second)
+		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
@@ -972,7 +1065,8 @@ func (h *hub) serveClient(conn *WSConn) {
 		h.mu.Lock()
 		// Ngắt kết nối giữa trận đường phố: đối thủ thắng (thưởng 1 lần).
 		pushes := h.streetDisconnectLocked(p, time.Now())
-		if p.id != "" {
+		pushes = append(pushes, h.arenaDisconnectLocked(p, time.Now())...)
+		if p.id != "" && h.players[p.id] == p {
 			delete(h.players, p.id)
 		}
 		h.mu.Unlock()
@@ -996,7 +1090,8 @@ func (h *hub) serveClient(conn *WSConn) {
 		}
 		switch msg.Type {
 		case "ping":
-			_ = conn.WriteText([]byte(`{"type":"pong"}`))
+			pong, _ := json.Marshal(map[string]any{"type": "pong", "t": msg.T})
+			_ = conn.WriteText(pong)
 		case "hello":
 			h.handleHello(p, msg)
 		case "move":
@@ -1027,13 +1122,27 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 	} else {
 		p.id = fmt.Sprintf("p%d", h.nextID)
 	}
-	// Session trùng đang sống (nối lại khi socket cũ chưa dọn): thêm hậu tố.
-	for n := 2; ; n++ {
-		if _, taken := h.players[p.id]; !taken {
-			break
+	// Reconnect cùng session (cùng tab rớt mạng nối lại): thay thế phiên cũ
+	// ngay, không để bóng ma nhân đôi. Đóng socket cũ; defer của nó chỉ xóa
+	// nếu còn là player đăng ký (đã kiểm ở serveClient).
+	var replacedPushes []outMsg
+	if old, taken := h.players[p.id]; taken && old != p {
+		replacedPushes = h.streetDisconnectLocked(old, time.Now())
+		replacedPushes = append(replacedPushes, h.arenaDisconnectLocked(old, time.Now())...)
+		delete(h.players, p.id)
+		if old.conn != nil {
+			old.conn.Close()
 		}
-		p.id = fmt.Sprintf("s-%s-%d", p.session, n)
 	}
+	defer func() {
+		for _, push := range replacedPushes {
+			for _, to := range push.to {
+				if to.conn != nil {
+					_ = to.conn.WriteText(push.payload)
+				}
+			}
+		}
+	}()
 	p.name = sanitizeName(msg.Name)
 	p.char = clampChar(msg.Char)
 
@@ -1061,24 +1170,38 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 			h.markDirtyLocked()
 		}
 	}
+	adoptHelloProfile(acc, msg.Level, msg.XP, msg.SelectedTitle)
 	p.account = acc
-	// Spawn lệch theo số session cùng account đang online: tab 2 đứng cạnh
-	// tab 1 thay vì chồng khít một điểm (không nhìn thấy nhau).
+	// Spawn: ưu tiên đứng cạnh người chơi đang online CÙNG KHU (thấy nhau
+	// ngay, không spawn ở gốc trong khi người kia đã đi xa khỏi camera).
+	// Không có ai cùng khu: lệch theo số session cùng account.
 	sameAccount := 0
+	var near *player
 	for _, o := range h.players {
 		if o.accountKey == key {
 			sameAccount++
 		}
+		if o.hello && o.area == p.area && (near == nil || o.seq > near.seq) {
+			near = o
+		}
 	}
-	p.x = float64(sameAccount) * 1.7
-	if p.x > 6.8 {
-		p.x = 6.8
+	if near != nil {
+		p.x, p.z = clampToWorld(near.x+1.7, near.z)
+		if math.Abs(p.x-near.x) < 0.8 {
+			p.x, p.z = clampToWorld(near.x-1.7, near.z)
+		}
+	} else {
+		p.x = float64(sameAccount) * 1.7
+		if p.x > 6.8 {
+			p.x = 6.8
+		}
+		p.z = 1.2
 	}
-	p.z = 1.2
 	h.players[p.id] = p
 
 	history := make([]chatEntry, len(h.chat))
 	copy(history, h.chat)
+	dayT, gameHour := gameClock(time.Now())
 	welcome := welcomeMsg{
 		Type:        "welcome",
 		ID:          p.id,
@@ -1089,6 +1212,7 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 		Leaderboard: h.leaderboardLocked(),
 		ChatHistory: history,
 		Account:     acc.json(),
+		ServerNowMs: time.Now().UnixMilli(), GameDayT: dayT, GameHour: gameHour,
 	}
 	// playersLocked/leaderboardLocked chỉ gồm người đã hello; người mới
 	// chưa hello nên players tự thêm ở trên, leaderboard snapshot
@@ -1140,14 +1264,16 @@ func (h *hub) handleChat(p *player, msg clientMsg) {
 		h.mu.Unlock()
 		return
 	}
-	entry := chatEntry{Name: h.displayNameLocked(p), Text: text}
+	entry := chatEntry{Name: h.displayNameLocked(p), Text: text,
+		Level: clampLevel(p.account.Level), TitleID: equippedTitleID(p.account)}
 	h.chat = append(h.chat, entry)
 	if len(h.chat) > chatHistoryMax {
 		h.chat = h.chat[len(h.chat)-chatHistoryMax:]
 	}
 	h.mu.Unlock()
 
-	payload, err := json.Marshal(chatMsg{Type: "chat", Name: entry.Name, Text: entry.Text})
+	payload, err := json.Marshal(chatMsg{Type: "chat", Name: entry.Name, FromID: p.id, Text: entry.Text,
+		Level: entry.Level, TitleID: entry.TitleID})
 	if err == nil {
 		h.broadcast(payload) // kể cả người gửi
 	}

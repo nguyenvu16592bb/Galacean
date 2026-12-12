@@ -65,9 +65,32 @@ export const GOODS: Good[] = [
 export const GOOD_BY_ID: Record<string, Good> = Object.fromEntries(GOODS.map((g) => [g.id, g]));
 
 /** CSS background-position cho ô icon trong goods.webp (lưới 4×3). */
-export function iconStyle(g: Good): string {
+export function iconStyle(g: Good, base = ""): string {
   if (g.iconCell < 0) return "";
   const col = g.iconCell % 4;
   const row = Math.floor(g.iconCell / 4);
-  return `background-image:url(assets/img/goods.webp);background-size:400% 300%;background-position:${(col / 3) * 100}% ${(row / 2) * 100}%;`;
+  return `background-image:url(${base}assets/img/goods.webp);background-size:400% 300%;background-position:${(col / 3) * 100}% ${(row / 2) * 100}%;`;
+}
+
+/**
+ * Icon mặt hàng có lớp dự phòng: emoji + tên luôn nằm dưới lớp sprite.
+ * goods.webp tải được -> sprite che emoji; ảnh 404 (vd Pages chưa có binary)
+ * -> lớp sprite trong suốt, emoji + tên hiện rõ, không ô trống/vỡ hình.
+ * base="../" cho trang trong mapgame/.
+ */
+export function goodIconHtml(g: Good, base = "", cls = "good-icon"): string {
+  const [r, gg, b] = g.color;
+  const tint = `background:linear-gradient(145deg,rgba(${Math.round(r*255)},${Math.round(gg*255)},${Math.round(b*255)},.38),rgba(255,255,255,.92));`;
+  const sprite = g.iconCell >= 0
+    ? `<span class="good-sprite" style="${iconStyle(g, base)}"></span>` : "";
+  return `<div class="${cls}" style="${tint}" title="${g.name}" role="img" aria-label="${g.name}">` +
+    `<span class="good-emoji">${g.emoji}</span>${sprite}` +
+    `<span class="good-fallback-name">${g.name}</span></div>`;
+}
+
+// Phát hiện goods.webp lỗi tải 1 lần -> gắn class để CSS hiện tên hàng dưới emoji.
+if (typeof document !== "undefined" && typeof Image !== "undefined") {
+  const probe = new Image();
+  probe.onerror = () => document.documentElement.classList.add("no-goods-img");
+  probe.src = (location.pathname.includes("/mapgame/") ? "../" : "") + "assets/img/goods.webp";
 }

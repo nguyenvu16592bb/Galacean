@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>🛡️ Shop Pro Admin — Ông Chủ Chợ Lớn</title>
+<style>body{font-family:system-ui,sans-serif;background:#2b1608;color:#fff8ee;margin:0}
+#stage{max-width:900px;margin:0 auto;padding:10px;box-sizing:border-box}
+button,input{font:inherit;border-radius:10px;border:2px solid #f0dcc0;padding:8px 12px;background:#fff8ee;color:#3a2a1c;font-weight:700}
+pre{white-space:pre-wrap;word-break:break-word;font-size:13px}</style></head>
+<body><div id="stage"><h1>🛡️ Shop Pro Admin Dashboard</h1>
+<p>Token: <code>SHOPPRO_ADMIN_TOKEN</code>. Chưa nối route thì API 404 — báo thật.</p>
+<input id="token" type="password" placeholder="X-ShopPro-Admin token">
+<button id="btn-load">Tải tổng quan + cờ thao túng giá</button>
+<pre id="out">Chưa tải.</pre></div>
+<script>
+document.getElementById("btn-load").onclick=async()=>{
+  const res=await fetch("/shop-pro/admin/overview",
+    {headers:{"X-ShopPro-Admin":document.getElementById("token").value}});
+  document.getElementById("out").textContent=res.status+" "+(await res.text());
+};
+window.__shopproAdmin={ready:true};
+</script></body></html>

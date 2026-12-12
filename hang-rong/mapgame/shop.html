@@ -21,7 +21,18 @@
   .goods { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
   .good { background: rgba(255,255,255,.72); border: 2px solid #f0dcc0; border-radius: 15px; padding: 11px; }
   .good-icon { width: 56px; height: 56px; border-radius: 13px; background-color: #fff; flex: 0 0 auto;
-    display: flex; align-items: center; justify-content: center; font-size: 34px; border: 2px solid #f0dcc0; }
+    display: flex; align-items: center; justify-content: center; font-size: 30px; border: 2px solid #f0dcc0; }
+  /* Icon mặt hàng: emoji+tên dự phòng dưới sprite goods.webp (ảnh 404 không ô trống) */
+  .good-icon, .bubble .icon { position: relative; overflow: hidden; }
+  .good-emoji { line-height: 1; }
+  .good-sprite { position: absolute; inset: 0; border-radius: inherit; }
+  .good-fallback-name { display: none; position: absolute; left: 0; right: 0; bottom: 1px;
+    font-size: 8.5px; font-weight: 800; line-height: 1.05; text-align: center; color: #6b4a26;
+    padding: 0 2px; pointer-events: none; }
+  html.no-goods-img .good-sprite { display: none; }
+  html.no-goods-img .good-icon .good-fallback-name { display: block; }
+  html.no-goods-img .good-icon .good-emoji { transform: translateY(-5px); }
+
   .price-up { color: #d6336c; font-weight: 800; }
   .price-down { color: #1a9e8f; font-weight: 800; }
   .lot-row { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
@@ -55,7 +66,7 @@
 <script type="module">
 import { store, online, fmt, esc, toast, renderNav, connectOnline, transact,
   profileState, guildWelfare, $ } from "./common.js";
-import { GOODS, GOOD_BY_ID, CATEGORY_LABEL, iconStyle } from "../dist/data/catalog.js";
+import { GOODS, GOOD_BY_ID, CATEGORY_LABEL, goodIconHtml } from "../dist/data/catalog.js";
 import { BALANCE } from "../dist/data/config.js";
 
 renderNav("shop");
@@ -93,9 +104,7 @@ function render() {
       : mul < 0.95 ? `<span class="price-down">▼ giá nhập rẻ</span>` : `<span class="mg-muted">giá ổn định</span>`;
     const locked = store.s.level < g.unlockLevel;
     const stock = store.stock(g.id);
-    const icon = g.iconCell >= 0
-      ? `<div class="good-icon" style="${iconStyle(g).replace("assets/img/goods.webp", "../assets/img/goods.webp")}"></div>`
-      : `<div class="good-icon">${g.emoji}</div>`;
+    const icon = goodIconHtml(g, "../");
     const buyBtns = [1, 5, 10].map((n) =>
       `<button class="mg-btn small" data-buy="${g.id}" data-qty="${n}" ${locked || busy ? "disabled" : ""}>Nhập ×${n}</button>`).join("");
     const sellBtns = [1, 5, 10].map((n) =>

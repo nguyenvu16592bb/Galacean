@@ -7,6 +7,9 @@
 import { GOODS, GOOD_BY_ID } from "../data/catalog.js";
 import { BALANCE, DISTRICTS, FASHION, STALL_TIERS, DECORS } from "../data/config.js";
 import type { FashionSlot } from "../data/config.js";
+import { MAX_LEVEL, xpNeedFor } from "../data/titles.js";
+import { levelRow, potentialAvailable, potentialBonus } from "../data/levels.js";
+import type { Potential } from "../data/levels.js";
 
 export interface Appearance {
   gender: "nam" | "nu";
@@ -52,8 +55,15 @@ export interface GameState {
   unlockedDistricts: string[];
   fashionOwned: string[];
   fashionEquipped: Partial<Record<FashionSlot, string>>;
-  level: number;
+  level: number;          // 1..200 (MAX_LEVEL)
   xp: number;
+  selectedTitle?: string;          // danh hiệu đang đeo (id trong data/titles.ts)
+  titleRewardsClaimed?: string[];  // id danh hiệu đã nhận thưởng tiền
+  auraOn?: boolean;                // hào quang của mình (mặc định bật)
+  auraOthers?: number;             // hào quang người khác: 2 đầy đủ, 1 giảm, 0 tắt
+  potential?: Potential;           // điểm tiềm năng đã phân bổ (data/levels.ts)
+  bossKills?: Record<string, number>; // số lần hạ từng boss
+  bossBestMs?: Record<string, number>; // kỷ lục hạ boss nhanh nhất (ms)
   reputation: number;
   health: number;                  // sức bền hiện tại trong ngày
   day: number;
@@ -94,7 +104,8 @@ export function defaultState(): GameState {
     stallSlot: -1, stallTier: 0, decors: [], businessType: "Ăn uống vỉa hè",
     districtId: "khu1", unlockedDistricts: ["khu1"],
     fashionOwned: [], fashionEquipped: {},
-    level: 1, xp: 0, reputation: 10, health: 50,
+    level: 1, xp: 0, selectedTitle: "", titleRewardsClaimed: [], auraOn: true, auraOthers: 2,
+    potential: { str: 0, vit: 0, agi: 0, int: 0, luk: 0 }, bossKills: {}, bossBestMs: {}, reputation: 10, health: 50,
     day: 1, weather: "nang", marketMul: {},
     today: { revenue: 0, purchase: 0, operating: 0, served: 0, items: 0, rao: 0, lost: 0 },
     totals: { served: 0, revenue: 0, battleWins: 0, gifts: 0, visits: 0 },
@@ -142,20 +153,51 @@ export class Store {
     return sum;
   }
   get beauty(): number { return 10 + this.fashionBonus("beauty"); }
-  get intelligence(): number { return 10 + this.fashionBonus("intelligence") + (this.s.level - 1) * 2; }
-  get healthMax(): number { return 50 + this.fashionBonus("health") + (this.s.level - 1) * 5; }
-  get damage(): number { return 8 + this.fashionBonus("damage") + (this.s.level - 1) * 2; }
-  get defense(): number { return 5 + this.fashionBonus("defense") + (this.s.level - 1) * 2; }
-  xpNeed(level = this.s.level): number { return 100 + (level - 1) * 60; }
+  // Bonus chỉ số theo cấp chặn ở cấp 60 để cấp 200 không phá cân bằng battle/giá.
+  private levelBonus(): number { return Math.min(this.s.level, 60) - 1; }
+  get potential(): Potential {
+    return this.s.potential ?? { str: 0, vit: 0, agi: 0, int: 0, luk: 0 };
+  }
+  get potentialFree(): number { return potentialAvailable(this.s.level, this.potential); }
+  /** Phân bổ 1 điểm tiềm năng (offline/local; online server validate). */
+  allocPotential(key: keyof Potential): boolean {
+    if (this.potentialFree <= 0) return false;
+    this.s.potential = { ...this.potential, [key]: this.potential[key] + 1 };
+    this.save();
+    return true;
+  }
+  get intelligence(): number { return 10 + this.fashionBonus("intelligence") + this.levelBonus() * 2 + this.potential.int; }
+  get healthMax(): number { return 50 + this.fashionBonus("health") + this.levelBonus() * 5 + potentialBonus(this.potential).hp; }
+  get damage(): number { return 8 + this.fashionBonus("damage") + this.levelBonus() * 2 + potentialBonus(this.potential).atk; }
+  get defense(): number { return 5 + this.fashionBonus("defense") + this.levelBonus() * 2; }
+  /** Bảng chỉ số đầy đủ theo cấp (data/levels.ts) + tiềm năng + thời trang. */
+  fullStats() {
+    const row = levelRow(this.s.level);
+    const pot = potentialBonus(this.potential);
+    return {
+      ...row,
+      hp: row.hp + pot.hp + this.fashionBonus("health"),
+      energy: row.energy + pot.energy,
+      atk: row.atk + pot.atk + this.fashionBonus("damage"),
+      def: row.def + this.fashionBonus("defense"),
+      crit: Math.min(60, row.crit + pot.crit),
+      evasion: Math.min(45, row.evasion + pot.evasion),
+      speed: Math.round((row.speed + pot.speed) * 100) / 100,
+    };
+  }
+  xpNeed(level = this.s.level): number { return xpNeedFor(level); }
 
+  /** Cộng EXP (offline/local). Cấp tối đa 200. Trả true nếu lên cấp. */
   addXp(n: number): boolean {
-    this.s.xp += n;
+    if (this.s.level >= MAX_LEVEL) { this.s.level = MAX_LEVEL; this.s.xp = 0; return false; }
+    this.s.xp += Math.max(0, Math.round(n));
     let leveled = false;
-    while (this.s.xp >= this.xpNeed()) {
+    while (this.s.level < MAX_LEVEL && this.s.xp >= this.xpNeed()) {
       this.s.xp -= this.xpNeed();
       this.s.level += 1;
       leveled = true;
     }
+    if (this.s.level >= MAX_LEVEL) { this.s.level = MAX_LEVEL; this.s.xp = 0; }
     return leveled;
   }
 

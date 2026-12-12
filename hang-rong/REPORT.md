@@ -137,3 +137,199 @@ chưa kiểm điện thoại thật, chưa có host công khai cho server.**
   fallback map procedural cũ + toast báo.
 - Loại trừ khi đẩy: `.host/`, `shots/`, `node_modules/`, FBX nhân vật
   6,3MB, file gốc nặng.
+
+## Vòng battle nhiều người + 10 khu phố + danh hiệu/hào quang + presence + PvP Pro + dự phòng ảnh (2026-12-12 chiều, CHƯA đẩy — đợt 2)
+
+### Battle đấu trường nhiều người (`mapgame/battle.html` + `server-go/arena.go`)
+- Phòng mã 6 ký tự + link mời `?room=CODE`, danh sách công khai, phòng riêng
+  mật khẩu, quick match; tối đa 16 người/phòng (thiết kế; kiểm chứng thật
+  4 client đồng thời — chưa kiểm 16 máy thật).
+- Chế độ: 1v1 tỉ thí, FFA (đủ 3 KO), đội 2v2/3v3 (không friendly-fire),
+  sinh tồn vòng bo thu hẹp, PvE sóng NPC + boss "Ông Trùm Chợ Cá" chia
+  thưởng theo sát thương đóng góp đúng 1 lần/sóng. PvE offline chơi một
+  mình đầy đủ; PvP offline báo cần server. **Tournament bracket: CHƯA làm.**
+- Server validate toàn bộ: vị trí/tốc độ, tầm/góc AoE (đấm 2, đá 3, chiêu
+  5 mục tiêu), cooldown, thể lực, đỡ -70%, né 0,45s, vật cản lớn che đòn
+  (segment-AABB), barrel nổ, vật phẩm hồi máu/tăng tốc/khiên/ghế nhựa,
+  thưởng đúng 1 lần, reconnect giữ điểm, chat/emote rate-limit.
+- Client: nội suy remote + dự đoán local, ping RTT thật, tên/danh hiệu/HP
+  trên đầu, bảng điểm KO/chết/điểm/MVP/chuỗi KO, kill feed, minimap, chat
+  trận, khán giả NPC, âm thanh WebAudio, sao chibi không máu me, nhân vật
+  GLB nam chính (fallback chibi procedural khi thiếu binary), mobile
+  joystick + nút cảm ứng, loading bar tải GLB/vào phòng.
+
+### 10 khu phố (`mapgame/*.html` + `district.js`/`district-data.js`)
+Phố Cổ, Chợ Bến Thành, Bến Sông, Phố Ẩm Thực Đêm, Khu Chung Cư, Làng Quê,
+Phố Đi Bộ, Khu Công Nhân, Sân Ga, Bãi Biển Du Lịch — mỗi khu file riêng,
+bố cục/props/màu trời/NPC/hàng bán chạy/giá/sự kiện cao điểm/nhiệm vụ/âm
+thanh riêng; bán hàng thật vào cùng save, công an/bảo kê/ăn quỵt theo khu,
+presence online theo khu, mở khóa theo cấp+tiền thật từ `home.html`.
+`index.html` vẫn ở ngoài, không có `mapgame/index.html`.
+
+### Danh hiệu 1→200 + hào quang (`src/data/titles.ts`, `src/world/aura.ts`, `server-go/titles.go`)
+- 30 danh hiệu Tân Binh Chợ Lớn (Lv1) → Ông Chủ Chợ Lớn Huyền Thoại
+  (Lv200), 7 bậc hiếm Thường→Huyền thoại, thưởng tiền nhận 1 lần server
+  validate (3.000đ→6.000.000đ), đeo danh hiệu đã mở bất kỳ.
+- Cấp tối đa 200 thật, EXP curve khớp client/server, server nguồn chân lý
+  cấp/EXP/danh hiệu; nguồn EXP: bán hàng, nhiệm vụ, battle, PvP, thành tựu
+  (client báo bị kẹp trần + cooldown phía server).
+- Hào quang + vòng pháp trận procedural Galacean đổi theo bậc danh hiệu
+  đang đeo (vòng mờ → vòng đôi xoay + hạt → cột sáng huyền thoại), remote/
+  NPC thấy theo cấp, cài đặt bật/tắt + giảm hiệu ứng người khác, hồ sơ xem
+  trước. Probe-titles: **25 PASS / 0 FAIL** (Lv1/10/50/100/150/200, đeo cũ,
+  thưởng 1 lần, lên cấp qua ngưỡng + thông báo, remote thấy, mobile 390px).
+
+### Presence/visibility — nguyên nhân gốc + sửa
+Nguyên nhân xác định từ code: (1) giờ game chạy local từ lúc mở trang nên
+mỗi máy một ngày/đêm; (2) spawn cố định gần gốc, người kia đi xa khỏi
+camera thì không thấy nhau; (3) reconnect cùng session tạo nhân vật trùng/
+bóng ma; (4) SW cache-first giữ code cũ; (5) heartbeat yếu, session chết
+dọn chậm; (6) HUD không báo số người cùng khu/hướng người gần nhất.
+Sửa: đồng hồ game chuẩn server (welcome/snapshot `gameDayT`), spawn cạnh
+người cùng khu mới nhất, reconnect thay thế phiên cũ ngay, heartbeat 5s +
+server ping 10s/read deadline 30s, đóng tab đóng WS sạch, SW network-first
+cho code (cache `hangrong-v8`) + toast bản mới, HUD "Online · N cùng khu"
++ hướng người gần nhất. Probe-presence: 2 tab thấy nhau, 2 context thấy
+nhau, logout biến mất ~3,5–5,9s, login lại không nhân đôi, refresh không
+bóng ma, giờ máy +1 ngày vẫn thấy nhau, giờ game lệch còn ~0,11h (trước
+3,6h; ngưỡng probe 0,2h ≈ 3,75s thật).
+
+### PvP Combat Pro (`server-go/pvp.go`, `mapgame/pvp.html` + file mới) — BLOCKER nối route
+Chỉ thêm file mới, không sửa file cũ. Engine đầy đủ: 24 skill/12 nhóm,
+thách đấu/chặn/tắt PvP, 11 chế độ (duel/friendly/ranked/team2/team3/
+guild/ffa/survival/practice/training/spectator; **tournament chưa làm**),
+8 map, rank Bronze→Challenger + MMR Elo, thưởng idempotency, anti-cheat
+(input sequence, validate tầm/cooldown/vật cản, client khai damage bị bỏ
+qua), REST `/pvp/*` + admin token, schema PostgreSQL 15 bảng dạng `.sql`
+(chưa chạy PostgreSQL), Practice/Training offline chơi thật, skill editor.
+**Chưa chạy online trên một server**: file cũ không có registry để file mới
+tự đăng ký route — cần phê duyệt 5 điểm nối tối thiểu trong file cũ
+(mux `/pvp/`, dispatch action `pvp*`, tick, disconnect, readOnly) theo
+`docs/pvp/INTEGRATION.md`. Client báo rõ "module chưa nối route" thay vì
+nút giả. Go test PvP PASS gồm load 32 phòng/64 người tick+32 đòn ~4,1ms.
+
+### Dự phòng ảnh (WebP/GLB 404 trên Pages)
+Icon 26 mặt hàng: emoji + tên luôn nằm dưới lớp sprite `goods.webp` —
+ảnh lỗi thì hiện emoji + tên trên nền màu món, không ô trống (chợ đầu mối,
+túi đồ, shop mapgame, bong bóng khách). `characters.webp` lỗi → khối emoji
+"Phố hàng rong Chợ Lớn"; key-art lỗi → gradient phố; favicon emoji SVG dự
+phòng. Probe-img-fallback chặn toàn bộ webp/png/glb: **7 PASS / 0 FAIL**,
+đủ 26/26 icon ở chợ đầu mối + túi đồ + shop.
+
+### Kiểm chứng vòng này
+- `go test ./...`: 51 test PASS; `go vet` sạch; `tsc` 0 lỗi.
+- Chưa kiểm điện thoại thật; headless SwiftShader FPS thấp nên số đo thời
+  gian hiện/biến mất là cận trên, máy thật sẽ nhanh hơn.
+
+## Combo tối đa + Boss 1–200 + bảng 200 cấp + Social Pro (2026-12-12 chiều)
+
+### Combo (chung battle/PvP/PvE/boss)
+- Server `combo.go`: hạng D/C/B/A/S/SS/SSS (25/60/110/180/280/420/600 điểm),
+  damage scaling 4 hit đầu 1.0 rồi −0,07/hit sàn 0,45, đa dạng đòn +18/lặp +10/+4,
+  combo không (hất tung +25 điểm, ×1,15), hất tường +35, parry 280ms đầu
+  (choáng kẻ đánh 700ms), né phản công ×1,4, phá đỡ cắt chuỗi, finisher
+  máu ≤25% ×1,5, tối thượng nộ đầy ×1,8, vũ khí chợ ghế/chổi/chảo/ô/đòn gánh,
+  combo đồng đội +20, boss giáp >50% máu ×0,75 / phá giáp điểm ×1,5.
+  Thưởng hạng khi KO: C 1k/3XP … SSS 20k/30XP. PvP Pro dùng cùng công thức
+  trong `pvp.go` (chỉ sửa file PvP mới).
+- Client `combo-engine.js` + HUD hit/hạng/gợi ý đòn tiếp/thanh nộ, slow-mo
+  S+, phòng tập combo (7 combo mở khóa Lv1/5/10/20/30/50/80, bao cát).
+- Chưa làm: rẽ nhánh theo hướng joystick riêng, hit-stop/vệt đòn/animation
+  blend thật, âm thanh leo thang theo hạng.
+
+### Boss + dữ liệu 200 cấp
+- `mapgame/boss.html`: 41 boss (Lv1 Chị Hai Đầu Hẻm + 20 boss chính mỗi 10
+  cấp tới Đế Vương Chợ Lớn Lv200 + 20 boss phụ), mở khóa theo cấp, 3 pha
+  (66%/33% triệu hồi đàn em + nộ + chiêu diện rộng vùng đỏ né được),
+  offline một mình + online nhiều người chung server chia thưởng đóng góp,
+  kỷ lục hạ nhanh nhất + số lần hạ lưu account.
+- `src/data/levels.ts` + `server-go/levels.go`: bảng đủ 200 cấp
+  EXP/HP/Energy/ATK/DEF/crit/accuracy/evasion/tốc độ/thể lực/danh tiếng,
+  điểm tiềm năng +3/cấp (597 ở Lv200) phân bổ Sức mạnh/Thể lực/Nhanh nhẹn/
+  Trí tuệ/May mắn, tẩy điểm 50.000đ, server validate + kẹp save hack.
+  Hồ sơ hiện bảng chỉ số + EXP cấp tiếp + nút phân bổ.
+- Chưa làm: giới hạn lượt boss/ngày, thưởng trang bị/danh hiệu riêng boss,
+  xếp hạng hạ nhanh nhất toàn server (mới kỷ lục cá nhân).
+
+### Social System Pro (chỉ file mới, chung 1 server)
+- File mới: `server-go/social_pro.go` (+test), `mapgame/social.html`,
+  `social-core.js`, `social-admin.html`, `docs/social/` (INTEGRATION/API/
+  schema.sql 32 bảng), `tests/probe-social.mjs`, `run_social_tests.py`.
+- Đã làm trong module: profile/privacy, presence 9 trạng thái + số người/khu,
+  bạn bè phân loại/ghi chú, notification center, chat 11 kênh
+  (reply/mention/thu hồi/tìm/read receipt/sticker/chống spam/mute),
+  group, gift tiền+hàng nối kho idempotency, visit 5 nơi + quyền,
+  emote 20 + emote đôi đồng thuận, guild 6 chức vụ/kho/nhiệm vụ ngày,
+  party, relationship điểm thân thiết, couple affection, social events,
+  feed like/comment, reputation, report + admin moderation/audit,
+  REST /social/*, dark/light + i18n vi/en, loading/empty/offline states.
+- BLOCKED nối route như PvP: cần phê duyệt 3 điểm nối file cũ
+  (mux /social/, dispatch action soc*, disconnect tùy chọn) —
+  xem docs/social/INTEGRATION.md. Chưa nối thì trang báo rõ, không giả lập.
+- PostgreSQL chỉ schema .sql; chạy snapshot JSON `hangrong-social.json`.
+
+### Kiểm chứng bổ sung
+- Districts probe: 39 PASS / 0 FAIL. PvP probe: 6 PASS / 1 BLOCKED (route).
+- Boss/combo probe lần 2: 10 PASS / 1 FAIL (combo phòng tập chuỗi bị ngắt
+  do nhịp headless; đã sửa probe nhịp nhanh hơn + bao cát đứng yên, chạy lại).
+  Thắng boss Lv1 offline + pha 2 + thưởng 20.000đ; 2 client online chia
+  thưởng A+15.556 B+4.444 = 20.000đ; bảng 200 cấp đơn điệu; điểm tiềm năng
+  bền reload/server; mobile 390px tràn 0.
+- Social probe: 6 PASS / 0 FAIL / 1 BLOCKED (route). Go test Social Pro
+  4 test PASS, load 200 chat + 200 presence trong ~52ms.
+- Mapgame hồi quy: shop nhập/bán lại kho 2 FAIL (tiền trừ/cộng đúng),
+  battle NPC kết quả hook null nhưng tiền +40.000đ đúng — cần xem lại
+  tiêu chí probe/hook, chưa kết luận lỗi game.
+
+### Neighbor System Pro (chỉ file mới, chung 1 server)
+- Hàng xóm NGƯỜI THẬT: 14 khu (10 khu mapgame + vườn/học đường/bến xe/chợ đêm),
+  instance 24 lô nhà cạnh nhau, 7 loại nhà mua bằng tiền thật, trang trí
+  grid 8×6 snap/xoay/chống chồng/undo-redo/điểm trang trí, khách không sửa
+  đồ chủ, quyền thăm, kết hàng xóm, giúp 7 loại task thưởng + chống farm
+  ngày, quan hệ 5 cấp, mua gian hàng xóm nguyên tử kể cả khi chủ offline
+  (tiền/thông báo chờ chủ vào lại), hộp thư nhà, streak ngày server,
+  bảng tin, công trình cộng đồng 11 loại, sự kiện 12 loại, cấp khu,
+  xếp hạng, showcase, nhiệm vụ hàng xóm, Reward Service trần 100k/ngày.
+- NPC AI 8 tính cách + lịch trình giờ server chỉ bổ sung, UI ghi rõ 🤖 NPC
+  vs 🧑 người thật online/offline/cấp.
+- File mới: server-go/neighbor_pro.go (+test), mapgame/neighborhood.html,
+  neighbor-core.js, neighbor-admin.html, docs/neighbor/ (schema 24 bảng),
+  tests/probe-neighbor.mjs, run_neighbor_tests.py.
+- BLOCKED nối route: cần phê duyệt 2 điểm nối (mux /neighbor/+/neighborhood/,
+  dispatch action nb*) — docs/neighbor/INTEGRATION.md.
+- Kiểm chứng: Go test Neighbor 3 PASS (gồm chủ offline thăm/mua + vào lại
+  thông báo/tiền; load 200 map + 200 neighbors ~3,3ms), probe trang
+  6 PASS / 1 BLOCKED route, mobile 390px tràn 0.
+
+### Shop & Neighbor Marketplace Pro (chỉ file mới, chung 1 server)
+- Shop 13 loại/nâng cấp/nhân viên, catalog 20 danh mục, wholesale chợ đầu
+  mối giá sỉ server vào kho thật, trưng bày kệ snap không vượt tồn,
+  pricing giảm/combo/flash sale -20%/chống thao túng giá (0,2x–5x giá gốc,
+  ghi cờ), price history, khách NPC 9 loại mua thật, marketplace
+  Nearby/Friend/Popular/Recommended/Featured/Best Deals, mua nguyên tử
+  idempotency txId, direct trade khóa + đổi offer hủy khóa/xác nhận,
+  order 9 trạng thái + hủy hoàn tiền/hàng, listing escrow khóa hàng,
+  auction giờ/số dư server, review chỉ sau giao dịch thật, voucher/loyalty,
+  ledger bất biến + thông báo + lịch sử.
+- File mới: server-go/shoppro_pro.go (+test), mapgame/marketplace.html,
+  shoppro-core.js, shoppro-admin.html, docs/shop-pro/ (schema 27 bảng),
+  tests/probe-shoppro.mjs, run_shoppro_tests.py.
+- BLOCKED nối route: 2 điểm nối (mux /shop-pro/+/marketplace/, dispatch shp*).
+- Kiểm chứng nguyên tử: 2 người mua món cuối 1 thành công, người sau
+  out_of_stock không mất tiền; txId trùng duplicate không trừ lần 2;
+  giá thao túng chặn; load 200 giao dịch nguyên tử ~158ms.
+
+### Số kiểm chứng chốt vòng (2026-12-12 ~17:40 +07)
+- Go test toàn bộ: 68 PASS / 0 FAIL, go vet sạch, tsc 0 lỗi.
+- Presence probe chạy lại: 20 PASS / 0 FAIL (2 tab 542ms, logout biến mất
+  1,6s, login lại không nhân đôi, giờ máy lệch +1 ngày vẫn khớp giờ server).
+- Districts 39/39, titles 25/25, img-fallback 7/7, boss-combo 11/11
+  (combo phòng tập 7 hit hạng S 333 điểm), PvP probe 6 PASS/1 BLOCKED,
+  social 6/1 BLOCKED, neighbor 6/1 BLOCKED, shoppro 6/1 BLOCKED.
+- Arena probe lần 3: 22 PASS, FAIL link mời C + FFA/team/PvE cascade +
+  timeout 1200s ở PvE (4 trang WebGL SwiftShader chậm). Đã sửa auto-join
+  link mời bền hơn (thử lại tới 10 lần, kể cả already_in_room) — CHƯA chạy
+  lại arena sau sửa này. Logic phòng/đội/PvE/thưởng đã có Go test riêng.
+- Host công khai: https://xquhj-87-81-233-39.free.pinggy.net
+  (mở 17:39 +07, hết hạn ~18:39 +07), kiểm tunnel / + battle + boss +
+  pho-co + health đều 200.

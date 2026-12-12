@@ -86,6 +86,29 @@ xử, công an tuần tra dùng chung, xếp hạng, snapshot JSON bền qua res
 là danh tính duy nhất, mất token là mất tài khoản online; khóa xã hội theo
 tên người chơi (trùng tên nhắm account đăng ký trước).
 
+
+## Battle nhiều người, 10 khu phố, danh hiệu/hào quang, PvP Pro
+
+- **Đấu trường** (`mapgame/battle.html`): phòng mã + link mời, phòng riêng
+  mật khẩu, quick match, tối đa 16 người/phòng; FFA, đội 2v2/3v3, sinh tồn
+  vòng bo, PvE sóng NPC + boss chia thưởng theo đóng góp, 1v1 tỉ thí cũ;
+  server Go validate toàn bộ, ping thật, minimap, kill feed, MVP. PvE
+  offline chơi một mình được; PvP cần server.
+- **10 khu phố** (`mapgame/pho-co.html`, `cho-ben-thanh.html`, `ben-song.html`,
+  `pho-am-thuc.html`, `khu-chung-cu.html`, `lang-que.html`, `pho-di-bo.html`,
+  `khu-cong-nhan.html`, `san-ga.html`, `bien-du-lich.html`): mỗi khu bố cục/
+  giá/hàng bán chạy/sự kiện/nhiệm vụ riêng, bán hàng thật cùng save, mở khóa
+  theo cấp+tiền ở Sảnh Mapgame.
+- **Danh hiệu 1→200 + hào quang**: 30 danh hiệu Bụi Đời Chợ Lớn, vòng pháp
+  trận đổi theo bậc, thưởng mở khóa server validate, hồ sơ đeo/xem trước.
+- **PvP Pro** (`mapgame/pvp.html`, `docs/pvp/`): module file mới cùng một
+  server Go/port/WebSocket khi nối route (xem `docs/pvp/INTEGRATION.md` —
+  đang chờ phê duyệt điểm nối tối thiểu); Practice/Training chơi ngay.
+- **Dự phòng ảnh**: thiếu WebP/GLB (Pages chưa có binary) thì icon mặt hàng
+  hiện emoji + tên, nhân vật/key-art có nền dự phòng, không ô trống.
+- Presence: giờ game chuẩn server, spawn cạnh người cùng khu, HUD báo số
+  người cùng khu; 2 tab cùng máy và máy khác thấy nhau qua cùng server.
+
 ## Cấu trúc
 
 ```
@@ -101,10 +124,23 @@ src/net/            client WebSocket + reconnect + tx validate
 src/ui/             panel HTML/CSS (chợ/gian/túi/thời trang/xã hội/…)
 server-go/          server Go: account, tx, xã hội 35 action, snapshot bền
 docs/GDD-SPEC.md    spec GDD đã chốt
-tests/probe.mjs     probe kiểm chứng tự động (offline + online 2 client + PWA)
+tests/probe*.mjs    probe: arena 4 client, districts, presence, titles, pvp, img-fallback, mapgame
 shots/              screenshot kiểm chứng
 ```
 
 Build lại client: `npm run build` (tsc → `dist/`). Kiểm chứng:
 `node tests/probe.mjs` (cần serve tĩnh + server Go 8084 đang chạy).
 Chi tiết số đo: xem `REPORT.md`.
+
+## Combo · Boss 1–200 · Bảng 200 cấp · Social Pro
+- Combo chung PvP/PvE/boss: hạng D→SSS, scaling, combo không, hất tường,
+  parry, né phản công, finisher, tối thượng tích nộ, vũ khí chợ
+  (ghế/chổi/chảo/ô/đòn gánh), phòng tập combo trong battle.html.
+- `mapgame/boss.html`: 41 boss chợ Việt Lv1→200, 3 pha, vùng đỏ né được,
+  đánh một mình hoặc online chia thưởng đóng góp, kỷ lục cá nhân.
+- Bảng dữ liệu 200 cấp dùng chung (`src/data/levels.ts`): chỉ số đầy đủ +
+  điểm tiềm năng +3/cấp phân bổ trong Hồ sơ, server validate.
+- `mapgame/social.html` Social System Pro (file mới, chung server):
+  hồ sơ/presence/chat 11 kênh/nhóm/quà/thăm/emote/bang 6 chức vụ/party/
+  sự kiện/feed/thông báo — chờ phê duyệt 3 điểm nối route
+  (docs/social/INTEGRATION.md), trang báo rõ trạng thái chưa nối.

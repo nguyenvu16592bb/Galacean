@@ -6,6 +6,8 @@
  */
 import { GOODS, GOOD_BY_ID } from "../data/catalog.js";
 import { BALANCE, DISTRICTS, FASHION, STALL_TIERS, DECORS } from "../data/config.js";
+import { MAX_LEVEL, xpNeedFor } from "../data/titles.js";
+import { levelRow, potentialAvailable, potentialBonus } from "../data/levels.js";
 const SAVE_KEY = "hangrong.save.v1";
 function randomToken() {
     const a = new Uint8Array(16);
@@ -27,7 +29,8 @@ export function defaultState() {
         stallSlot: -1, stallTier: 0, decors: [], businessType: "Ăn uống vỉa hè",
         districtId: "khu1", unlockedDistricts: ["khu1"],
         fashionOwned: [], fashionEquipped: {},
-        level: 1, xp: 0, reputation: 10, health: 50,
+        level: 1, xp: 0, selectedTitle: "", titleRewardsClaimed: [], auraOn: true, auraOthers: 2,
+        potential: { str: 0, vit: 0, agi: 0, int: 0, luk: 0 }, bossKills: {}, bossBestMs: {}, reputation: 10, health: 50,
         day: 1, weather: "nang", marketMul: {},
         today: { revenue: 0, purchase: 0, operating: 0, served: 0, items: 0, rao: 0, lost: 0 },
         totals: { served: 0, revenue: 0, battleWins: 0, gifts: 0, visits: 0 },
@@ -79,18 +82,57 @@ export class Store {
         return sum;
     }
     get beauty() { return 10 + this.fashionBonus("beauty"); }
-    get intelligence() { return 10 + this.fashionBonus("intelligence") + (this.s.level - 1) * 2; }
-    get healthMax() { return 50 + this.fashionBonus("health") + (this.s.level - 1) * 5; }
-    get damage() { return 8 + this.fashionBonus("damage") + (this.s.level - 1) * 2; }
-    get defense() { return 5 + this.fashionBonus("defense") + (this.s.level - 1) * 2; }
-    xpNeed(level = this.s.level) { return 100 + (level - 1) * 60; }
+    // Bonus chỉ số theo cấp chặn ở cấp 60 để cấp 200 không phá cân bằng battle/giá.
+    levelBonus() { return Math.min(this.s.level, 60) - 1; }
+    get potential() {
+        return this.s.potential ?? { str: 0, vit: 0, agi: 0, int: 0, luk: 0 };
+    }
+    get potentialFree() { return potentialAvailable(this.s.level, this.potential); }
+    /** Phân bổ 1 điểm tiềm năng (offline/local; online server validate). */
+    allocPotential(key) {
+        if (this.potentialFree <= 0)
+            return false;
+        this.s.potential = { ...this.potential, [key]: this.potential[key] + 1 };
+        this.save();
+        return true;
+    }
+    get intelligence() { return 10 + this.fashionBonus("intelligence") + this.levelBonus() * 2 + this.potential.int; }
+    get healthMax() { return 50 + this.fashionBonus("health") + this.levelBonus() * 5 + potentialBonus(this.potential).hp; }
+    get damage() { return 8 + this.fashionBonus("damage") + this.levelBonus() * 2 + potentialBonus(this.potential).atk; }
+    get defense() { return 5 + this.fashionBonus("defense") + this.levelBonus() * 2; }
+    /** Bảng chỉ số đầy đủ theo cấp (data/levels.ts) + tiềm năng + thời trang. */
+    fullStats() {
+        const row = levelRow(this.s.level);
+        const pot = potentialBonus(this.potential);
+        return {
+            ...row,
+            hp: row.hp + pot.hp + this.fashionBonus("health"),
+            energy: row.energy + pot.energy,
+            atk: row.atk + pot.atk + this.fashionBonus("damage"),
+            def: row.def + this.fashionBonus("defense"),
+            crit: Math.min(60, row.crit + pot.crit),
+            evasion: Math.min(45, row.evasion + pot.evasion),
+            speed: Math.round((row.speed + pot.speed) * 100) / 100,
+        };
+    }
+    xpNeed(level = this.s.level) { return xpNeedFor(level); }
+    /** Cộng EXP (offline/local). Cấp tối đa 200. Trả true nếu lên cấp. */
     addXp(n) {
-        this.s.xp += n;
+        if (this.s.level >= MAX_LEVEL) {
+            this.s.level = MAX_LEVEL;
+            this.s.xp = 0;
+            return false;
+        }
+        this.s.xp += Math.max(0, Math.round(n));
         let leveled = false;
-        while (this.s.xp >= this.xpNeed()) {
+        while (this.s.level < MAX_LEVEL && this.s.xp >= this.xpNeed()) {
             this.s.xp -= this.xpNeed();
             this.s.level += 1;
             leveled = true;
+        }
+        if (this.s.level >= MAX_LEVEL) {
+            this.s.level = MAX_LEVEL;
+            this.s.xp = 0;
         }
         return leveled;
     }

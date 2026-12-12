@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<link rel="icon" href="../assets/img/icon-192.png" />
+<meta name="theme-color" content="#e8572a" />
+<title>🏮 Phố Cổ — Ông Chủ Chợ Lớn</title>
+<meta name="description" content="Nhà ống mái ngói, đèn lồng đỏ — bán cà phê, bánh mì, hoa tươi cho khách thong thả. Khu phố chơi thật trong mapgame Ông Chủ Chợ Lớn: bày hàng bán cho khách, cùng save/account, thấy người chơi khác cùng khu." />
+<link rel="stylesheet" href="common.css" />
+<script type="importmap">
+{
+  "imports": {
+    "@galacean/engine": "../vendor/@galacean/engine/module.js",
+    "@galacean/engine-core": "../vendor/@galacean/engine-core/module.js",
+    "@galacean/engine-loader": "../vendor/@galacean/engine-loader/module.js",
+    "@galacean/engine-math": "../vendor/@galacean/engine-math/module.js",
+    "@galacean/engine-rhi-webgl": "../vendor/@galacean/engine-rhi-webgl/module.js",
+    "@galacean/editor-decorators": "../vendor/@galacean/editor-decorators/es/index.js"
+  }
+}
+</script>
+</head>
+<body>
+<!-- Khu phố riêng của mapgame: engine dùng chung district.js, cấu hình khu ở district-data.js.
+     Trang chủ + Khu phố chính vẫn là ../index.html — không có mapgame/index.html. -->
+<script>window.__districtId = "pho-co";</script>
+<script type="module" src="district.js"></script>
+</body>
+</html>

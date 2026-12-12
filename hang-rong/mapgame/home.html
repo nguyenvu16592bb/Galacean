@@ -3,13 +3,14 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏮%3C/text%3E%3C/svg%3E" />
 <link rel="icon" href="../assets/img/icon-192.png" />
 <meta name="theme-color" content="#e8572a" />
 <title>Sảnh Mapgame — Ông Chủ Chợ Lớn</title>
 <link rel="stylesheet" href="common.css" />
 <style>
   body { background: linear-gradient(rgba(60,30,10,.18), rgba(60,30,10,.42)),
-    url(../assets/img/key-art.webp) center top/cover fixed, #87bfe8; }
+    url(../assets/img/key-art.webp) center top/cover fixed, linear-gradient(160deg,#87bfe8,#ffb347 55%,#e8572a) fixed; }
   .hero { text-align: center; color: #fff; padding: 16px 10px 4px; }
   .hero h1 { font-size: clamp(30px, 8vw, 50px); letter-spacing: 1px;
     text-shadow: 0 3px 0 #b23c14, 0 6px 18px rgba(0,0,0,.55); }
@@ -27,6 +28,12 @@
   .bn-battle { background: linear-gradient(180deg, #b197fc, #7048e8); }
   .bn-main { background: linear-gradient(180deg, #4dabf7, #1971c2); }
   .quest { padding: 8px 0; border-bottom: 1.5px dashed #ecd9ba; }
+  .district-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 520px) { .district-grid { grid-template-columns: 1fr; } }
+  .district-card { background: #fff; border: 2px solid #f0dcc0; border-radius: 16px; padding: 11px; }
+  .district-card.locked { opacity: .88; }
+  .district-card h3 { font-size: 16px; margin-bottom: 4px; }
+  .district-card .mg-row { margin-top: 8px; }
   .quest:last-child { border-bottom: none; }
 </style>
 </head>
@@ -45,7 +52,8 @@
   </div>
 
   <div class="mg-card" id="profile-card">
-    <img class="chars" src="../assets/img/characters.webp" alt="Nhân vật phố hàng rong" />
+    <img class="chars" src="../assets/img/characters.webp" alt="Nhân vật phố hàng rong"
+      onerror="this.outerHTML='&lt;div class=&quot;chars&quot; style=&quot;background:linear-gradient(135deg,#ffd43b,#ff8a3d);padding:22px 10px;text-align:center;font-size:40px&quot;&gt;🧑‍🌾 🛒 🏮 🥖 🍜&lt;div style=&quot;font-size:14px;font-weight:800;color:#7a3410&quot;&gt;Phố hàng rong Chợ Lớn&lt;/div&gt;&lt;/div&gt;'" />
     <div class="mg-row" style="margin-top:12px">
       <div class="mg-grow">
         <div style="font-size:21px;font-weight:900" id="p-name">Người bán rong</div>
@@ -69,8 +77,18 @@
       <span class="sub">Nhập hàng giá chợ + bán lại hàng tồn</span></a>
     <a class="bn-battle" data-big="battle" href="battle.html">🥊 Đánh nhau đường phố
       <span class="sub">Đấu hàng xóm NPC + thách người chơi khác</span></a>
+    <a class="bn-battle" data-big="boss" href="boss.html">👑 Đánh Boss cấp 1→200
+      <span class="sub">Boss chợ leo thang, nhiều pha, cùng đánh online chia thưởng</span></a>
     <a class="bn-main" data-big="main" href="../index.html">🏠 Trang chủ
       <span class="sub">Game chính Ông Chủ Chợ Lớn</span></a>
+  </div>
+
+  <div class="mg-card" id="districts">
+    <h2>🗺️ Bản đồ 10 khu phố</h2>
+    <p class="mg-muted" style="margin-bottom:10px">Mỗi khu một trang riêng, chơi thật:
+      bày hàng bán cho khách vào cùng save/account, công an/bảo kê/ăn quỵt theo mức khu,
+      thấy người chơi khác cùng khu. Khu khóa cần đủ cấp + phí mở khóa thật.</p>
+    <div class="district-grid" id="district-grid"></div>
   </div>
 
   <div class="mg-card">
@@ -85,8 +103,11 @@
 </div>
 
 <script type="module">
-import { store, online, fmt, esc, renderNav, pageHref, connectOnline, profileState, $ } from "./common.js";
+import { store, online, fmt, esc, toast, renderNav, pageHref, connectOnline, transact,
+  profileState, $, myTitle, titleTier } from "./common.js";
 import { DAILY_QUESTS } from "../dist/data/config.js";
+import { MAPGAME_DISTRICTS, loadDistrictProgress, isDistrictUnlocked,
+  markDistrictUnlocked } from "./district-data.js";
 
 renderNav("home");
 for (const a of document.querySelectorAll("[data-big]")) {
@@ -106,7 +127,8 @@ function render() {
   const s = store.s;
   $("create-card").classList.toggle("hidden", s.created);
   $("p-name").textContent = s.name;
-  $("p-sub").textContent = `Cấp ${s.level} · Ngày ${s.day} · ${store.district().name}`;
+  const mt = myTitle();
+  $("p-sub").innerHTML = `<span style="color:${titleTier(mt.level).color};font-weight:900">${mt.icon} ${esc(mt.name)}</span> · Cấp ${s.level}/200 · Ngày ${s.day} · ${store.district().name}`;
   $("p-cash").textContent = fmt(s.cash);
   $("p-rep").textContent = s.reputation;
   $("p-stock").textContent = store.totalStock();
@@ -156,17 +178,82 @@ async function refreshMail() {
       `Mở game chính → Xã hội → Hộp thư để đọc và nhận quà.`;
 }
 
+const districtProgress = loadDistrictProgress();
+function districtOnlineCount(id) {
+  return [...online.players.values()].filter((p) => p.area === id).length;
+}
+async function unlockFromHome(d) {
+  if (isDistrictUnlocked(d, districtProgress)) return true;
+  if (store.s.level < d.unlockLevel) {
+    toast(`Cần cấp ${d.unlockLevel} để mở ${d.name} (bạn cấp ${store.s.level}).`, 6000);
+    return false;
+  }
+  if (d.unlockCost > 0) {
+    const ok = await transact("spend", `Mở khóa khu ${d.name}`, -d.unlockCost);
+    if (!ok) {
+      toast(`Không đủ ${fmt(d.unlockCost)} mở ${d.name} (hiện có ${fmt(store.s.cash)}).`);
+      return false;
+    }
+  }
+  markDistrictUnlocked(d, districtProgress);
+  toast(`🔓 Đã mở ${d.emoji} ${d.name}!`);
+  renderDistricts();
+  render();
+  return true;
+}
+function renderDistricts() {
+  $("district-grid").innerHTML = MAPGAME_DISTRICTS.map((d) => {
+    const open = isDistrictUnlocked(d, districtProgress);
+    const sold = districtProgress.sold[d.id] ?? 0;
+    const count = districtOnlineCount(d.id);
+    return `<div class="district-card ${open ? "" : "locked"}" data-district-card="${d.id}">
+      <h3>${d.emoji} ${esc(d.name)}</h3>
+      <div class="mg-muted">${esc(d.desc)}</div>
+      <div class="mg-muted" style="margin-top:5px">Giá ×${d.priceMul} · khách ×${d.customerMul} ·
+        ${esc(d.event.name)}<br>Đã bán ở khu: ${sold} món ·
+        ${online.connected ? `🟢 ${count} người online ở khu` : "offline"}</div>
+      <div class="mg-row">
+        ${open
+          ? `<a class="mg-btn small primary" data-district-enter="${d.id}" href="${pageHref(d.file)}">➡️ Vào khu</a>`
+          : `<button class="mg-btn small" data-district-unlock="${d.id}">🔓 Mở khóa · cấp ${d.unlockLevel} + ${fmt(d.unlockCost)}</button>
+             <a class="mg-btn small ghost" data-district-enter="${d.id}" href="${pageHref(d.file)}">Xem khu</a>`}
+      </div>
+    </div>`;
+  }).join("");
+  for (const b of document.querySelectorAll("[data-district-unlock]")) {
+    b.onclick = () => {
+      const d = MAPGAME_DISTRICTS.find((x) => x.id === b.dataset.districtUnlock);
+      if (d) void unlockFromHome(d);
+    };
+  }
+}
+
 render();
+renderDistricts();
 connectOnline("home", {
-  onStatus: (on, note) => { renderStatus(on, note); render(); },
-  onWelcome: () => { render(); void refreshMail(); },
+  onStatus: (on, note) => { renderStatus(on, note); render(); renderDistricts(); },
+  onWelcome: () => { render(); renderDistricts(); void refreshMail(); },
   onSocial: (msg) => { if (msg.event === "mail") void refreshMail(); },
 });
-setInterval(() => { if (online.connected) renderStatus(true, ""); }, 3000);
+setInterval(() => {
+  if (online.connected) renderStatus(true, "");
+  renderDistricts();
+}, 3000);
 
 window.__mapgame = {
   page: "home", store, online,
+  unlockDistrict: (id) => {
+    const d = MAPGAME_DISTRICTS.find((x) => x.id === id);
+    return d ? unlockFromHome(d) : Promise.resolve(false);
+  },
+  districts: () => MAPGAME_DISTRICTS.map((d) => ({
+    id: d.id, file: d.file, name: d.name,
+    unlocked: isDistrictUnlocked(d, districtProgress),
+    onlineHere: districtOnlineCount(d.id),
+    unlockLevel: d.unlockLevel, unlockCost: d.unlockCost,
+  })),
   state: () => ({ ...profileState(), mailUnread,
+    districts: window.__mapgame.districts(),
     quests: DAILY_QUESTS.map((q) => ({ id: q.id, cur: questProgress(q.metric), target: q.target })) }),
   refreshMail,
 };

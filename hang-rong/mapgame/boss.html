@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E👑%3C/text%3E%3C/svg%3E" />
+<title>Đánh Boss Chợ Lớn cấp 1→200 — Ông Chủ Chợ Lớn</title>
+<link rel="stylesheet" href="common.css" />
+<style>
+  body { background: linear-gradient(160deg,#2b1055,#7597de); }
+  .hero { text-align:center; color:#fff; padding:14px 10px 4px; }
+  .hero h1 { font-size:clamp(26px,7vw,44px); text-shadow:0 3px 0 #7a3410,0 6px 18px rgba(0,0,0,.5); }
+  #arena { width:100%; height:min(52dvh,430px); display:block; border-radius:16px;
+    background:linear-gradient(180deg,#ffe8c2,#f7c873 55%,#c98a4b); touch-action:none; }
+  .boss-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:9px; }
+  .boss-card { background:rgba(255,255,255,.78); border:2px solid #f0dcc0; border-radius:14px; padding:10px; }
+  .boss-card.locked { opacity:.55; }
+  .boss-card.main { border-color:#ffb300; }
+  .row { display:flex; gap:7px; flex-wrap:wrap; align-items:center; margin:7px 0; }
+  #feed { max-height:130px; overflow-y:auto; font-size:13px; line-height:1.5;
+    background:rgba(255,255,255,.65); border-radius:12px; padding:8px 11px; }
+  .skill-btns { display:grid; grid-template-columns:repeat(3,1fr); gap:7px; margin-top:8px; }
+  .skill-btns button { padding:13px 4px; border-radius:14px; font-weight:900; font-size:15px;
+    background:#fff3e0; border:2px solid #f0dcc0; }
+  #joy { position:relative; width:112px; height:112px; border-radius:50%; flex:0 0 auto;
+    background:rgba(255,255,255,.35); border:2px solid rgba(255,255,255,.7); touch-action:none; }
+  #joy-knob { position:absolute; left:36px; top:36px; width:40px; height:40px; border-radius:50%;
+    background:rgba(255,255,255,.9); }
+  input.code { padding:10px; border-radius:11px; border:2px solid #e5d5bd; text-transform:uppercase; width:130px; }
+</style>
+</head>
+<body>
+<div class="mg-wrap">
+  <div class="hero">
+    <h1>👑 ĐÁNH BOSS CHỢ LỚN</h1>
+    <p>Boss cấp 1→200 · nhiều pha máu · vùng đỏ né chiêu · triệu hồi đàn em · kháng combo + phá giáp</p>
+    <p><span class="mg-pill" id="status-pill">🟡 Đang nối…</span>
+       <span class="mg-pill" id="me-pill"></span></p>
+  </div>
+
+  <div class="mg-card">
+    <canvas id="arena" width="900" height="430"></canvas>
+    <div class="row">
+      <div id="joy"><div id="joy-knob"></div></div>
+      <div style="flex:1;min-width:210px">
+        <div class="skill-btns">
+          <button data-move="punch">👊 Đấm</button>
+          <button data-move="kick">🦵 Đá</button>
+          <button data-move="special">🌪️ Chiêu</button>
+          <button data-move="guard">🛡️ Đỡ</button>
+          <button data-move="dodge">💨 Né</button>
+          <button id="btn-leave">🏳️ Rời trận</button>
+        </div>
+        <p class="mg-muted" style="margin-top:6px">WASD/joystick di chuyển · J đấm · K đá · U chiêu ·
+          L đỡ (parry đúng nhịp) · Shift né. Combo đổi đòn leo hạng D→SSS, boss máu &lt;50% phá giáp.</p>
+      </div>
+    </div>
+    <div id="feed">Chọn boss bên dưới để đánh một mình (offline vẫn được) hoặc tạo phòng online cùng đánh chia thưởng theo đóng góp.</div>
+  </div>
+
+  <div class="mg-card">
+    <h2>🌐 Cùng đánh boss online (chung 1 server)</h2>
+    <div class="row">
+      <button class="mg-btn primary" id="btn-online-create">➕ Tạo phòng boss đang chọn</button>
+      <input class="code" id="join-code" maxlength="6" placeholder="Mã phòng" />
+      <button class="mg-btn" id="btn-online-join">🚪 Vào phòng</button>
+      <span class="mg-muted" id="room-info"></span>
+    </div>
+    <p class="mg-muted">Server validate sát thương/pha/thưởng; thưởng chia theo % đóng góp, kỷ lục hạ nhanh nhất lưu vào tài khoản.</p>
+  </div>
+
+  <div class="mg-card">
+    <h2>👑 Danh sách boss cấp 1→200</h2>
+    <p class="mg-muted">Boss chính mỗi 10 cấp + boss phụ giữa mốc. Mở khóa theo cấp nhân vật.
+      Boss cùng cấp đánh được bằng combo + né vùng đỏ; boss cao hơn nhiều cấp sẽ rất khó.</p>
+    <div class="boss-grid" id="boss-grid"></div>
+  </div>
+</div>
+
+<script type="module">
+import { store, online, fmt, esc, toast, renderNav, connectOnline,
+  transact, myStats, profileState, $, myTitle, gainXp } from "./common.js";
+import { BOSSES } from "../dist/data/bosses.js";
+import { levelRow } from "../dist/data/levels.js";
+import { ComboTracker, comboRankOf } from "./combo-engine.js";
+
+renderNav("boss");
+const canvas = $("arena"), ctx = canvas.getContext("2d");
+const combo = new ComboTracker();
+let selected = BOSSES[0];
+let mode = "idle"; // idle | offline | online
+let me = null, boss = null, minions = [], telegraph = null;
+let onlineState = null, startedAt = 0, rewarded = false;
+const keys = new Set();
+const joy = { x: 0, y: 0, active: false };
+let feedLines = [];
+function feed(line) {
+  feedLines.push(line);
+  if (feedLines.length > 40) feedLines.shift();
+  $("feed").innerHTML = feedLines.map(esc).join("<br>");
+  $("feed").scrollTop = $("feed").scrollHeight;
+}
+function myBossStats() {
+  const s = myStats();
+  const row = levelRow(store.s.level);
+  return { damage: Math.max(s.damage, Math.round(row.atk * 0.55)),
+    defense: s.defense, health: Math.max(s.health, Math.round(row.hp * 0.8)),
+    beauty: s.beauty, intelligence: s.intelligence };
+}
+function renderMe() {
+  const t = myTitle();
+  $("me-pill").textContent = `${t.icon} ${t.name} · Lv${store.s.level} · 💰 ${fmt(store.s.cash)}`;
+}
+function renderBossList() {
+  $("boss-grid").innerHTML = BOSSES.map((b) => {
+    const locked = store.s.level < b.level;
+    const kills = store.s.bossKills?.[b.id] ?? 0;
+    const best = store.s.bossBestMs?.[b.id];
+    return `<div class="boss-card ${b.main ? "main" : ""} ${locked ? "locked" : ""}">
+      <b style="font-size:17px">${b.emoji} ${esc(b.name)}</b>
+      <span class="mg-muted">${b.main ? "👑 Boss chính" : "Boss phụ"} · Lv${b.level}</span><br>
+      <span class="mg-muted">HP ${fmt(b.hp)} · ATK ${b.dmg} · DEF ${b.def}<br>
+      Thưởng ${fmt(b.reward)}đ + ${b.xp} EXP${kills ? ` · đã hạ ${kills} lần` : ""}
+      ${best ? ` · kỷ lục ${(best / 1000).toFixed(1)}s` : ""}</span>
+      <div class="row">
+        <button class="mg-btn small primary" data-boss="${b.level}" ${locked ? "disabled" : ""}>
+          ${locked ? `🔒 Cần Lv${b.level}` : "⚔️ Đánh một mình"}</button>
+        <button class="mg-btn small" data-select="${b.level}" ${locked ? "disabled" : ""}>Chọn online</button>
+      </div></div>`;
+  }).join("");
+  $("boss-grid").querySelectorAll("[data-boss]").forEach((btn) =>
+    btn.onclick = () => startOffline(BOSSES.find((b) => b.level === Number(btn.dataset.boss))));
+  $("boss-grid").querySelectorAll("[data-select]").forEach((btn) =>
+    btn.onclick = () => {
+      selected = BOSSES.find((b) => b.level === Number(btn.dataset.select));
+      toast(`Đã chọn ${selected.emoji} ${selected.name} Lv${selected.level} cho phòng online.`);
+    });
+}
+
+// ---------- Offline boss ----------
+function startOffline(def) {
+  if (!def) return false;
+  if (store.s.level < def.level) { toast(`🔒 Cần cấp ${def.level} để đánh ${def.name}.`); return false; }
+  selected = def;
+  mode = "offline";
+  rewarded = false;
+  startedAt = performance.now();
+  const st = myBossStats();
+  me = { x: -6, z: 1.2, hp: st.health, maxHp: st.health, stamina: 100,
+    dead: false, guardUntil: 0, dodgeUntil: 0, cd: {}, stats: st };
+  boss = { ...def, x: 6, z: 1.2, maxHp: def.hp, phase: 1, lastAtk: 0, slamAt: performance.now() + 5000 };
+  minions = [0, 1].map((i) => ({ name: "Đàn em", x: 4 + i * 4, z: 3.4,
+    hp: def.hp * 0.08, maxHp: def.hp * 0.08, dmg: def.dmg * 0.5, def: def.def * 0.5, dead: false, lastAtk: 0 }));
+  combo.reset();
+  feed(`⚔️ ${def.emoji} ${def.name} Lv${def.level} xuất hiện! HP ${fmt(def.hp)}`);
+  return true;
+}
+const MOVES = { punch: { mul: 1, range: 2.0, cd: 450, stamina: 6 },
+  kick: { mul: 1.45, range: 2.3, cd: 800, stamina: 12 },
+  special: { mul: 2.3, range: 2.7, cd: 3500, stamina: 30 } };
+function localDamage(atk, def, mul) {
+  return Math.max(1, Math.min(90, atk * mul - def * 0.55));
+}
+async function offlineWin() {
+  if (rewarded) return;
+  rewarded = true;
+  const elapsed = Math.round(performance.now() - startedAt);
+  store.s.bossKills = store.s.bossKills ?? {};
+  store.s.bossBestMs = store.s.bossBestMs ?? {};
+  store.s.bossKills[boss.id] = (store.s.bossKills[boss.id] ?? 0) + 1;
+  if (!store.s.bossBestMs[boss.id] || elapsed < store.s.bossBestMs[boss.id]) {
+    store.s.bossBestMs[boss.id] = elapsed;
+  }
+  store.save();
+  await transact("earn", `Hạ boss ${boss.name}`, boss.reward);
+  await gainXp(boss.xp, "achievement");
+  feed(`🏆 Hạ ${boss.name} trong ${(elapsed / 1000).toFixed(1)}s! +${fmt(boss.reward)}đ +${boss.xp} EXP`);
+  renderMe(); renderBossList();
+}
+function attackOffline(move) {
+  if (!me || me.dead || !boss) return false;
+  const now = performance.now();
+  if (move === "guard" || move === "dodge") {
+    if (move === "guard") me.guardUntil = now + 1000; else me.dodgeUntil = now + 450;
+    feed(move === "guard" ? "🛡️ Đỡ!" : "💨 Né!");
+    return true;
+  }
+  const def = MOVES[move];
+  if (!def || now < (me.cd[move] ?? 0) || me.stamina < def.stamina) return false;
+  me.cd[move] = now + def.cd;
+  me.stamina -= def.stamina;
+  const targets = [boss, ...minions].filter((t) => !t.dead &&
+    Math.hypot(me.x - t.x, me.z - t.z) <= def.range + 0.3);
+  if (!targets.length) { combo.reset(); feed("💨 Hụt — chạy lại gần boss!"); return true; }
+  for (const t of targets.slice(0, move === "special" ? 5 : 2)) {
+    const cr = combo.register(move, { hpFrac: t.hp / t.maxHp, boss: t === boss,
+      launched: now < (t.launchedUntil ?? 0) });
+    if (cr.launch) t.launchedUntil = now + 900;
+    const dmg = localDamage(me.stats.damage, t.def, def.mul) * cr.dmgMul;
+    t.hp -= dmg;
+    feed(`⭐ ${move} −${Math.ceil(dmg)} HP ${t.name ?? boss.name} · combo ${combo.hits} hit hạng ${cr.rank || "—"} (${combo.score}đ)${cr.finisher ? " FINISHER!" : ""}${cr.ultimate ? " TỐI THƯỢNG!" : ""}`);
+    if (t.hp <= 0) {
+      t.dead = true;
+      if (t === boss) void offlineWin();
+    }
+  }
+  return true;
+}
+function tickOffline(now, dt) {
+  if (mode !== "offline" || !me || !boss) return;
+  me.stamina = Math.min(100, me.stamina + 14 * dt);
+  moveMe(dt);
+  const frac = boss.hp / boss.maxHp;
+  const phase = frac <= 0.33 ? 3 : frac <= 0.66 ? 2 : 1;
+  if (!boss.dead && phase > boss.phase) {
+    boss.phase = phase;
+    feed(`🔥 Boss vào pha ${phase}${phase === 3 ? " — NỘ gần chết, nhanh và đau hơn!" : " — triệu hồi đàn em!"}`);
+    if (phase === 2) {
+      for (let i = 0; i < 2; i++) minions.push({ name: "Đàn em triệu hồi",
+        x: boss.x - 3 + i * 6, z: 3.6, hp: boss.maxHp * 0.06, maxHp: boss.maxHp * 0.06,
+        dmg: boss.dmg * 0.5, def: boss.def * 0.5, dead: false, lastAtk: 0 });
+    }
+  }
+  for (const n of [boss, ...minions]) {
+    if (n.dead || me.dead) continue;
+    const d = Math.hypot(me.x - n.x, me.z - n.z);
+    const speed = n === boss ? [0, 1.7, 2.3, 2.9][boss.phase] : 2.2;
+    if (d > 1.25) { n.x += (me.x - n.x) / d * speed * dt; n.z += (me.z - n.z) / d * speed * dt; }
+    if (n === boss && now >= n.slamAt && d <= 3.6) {
+      // Cảnh báo vùng đỏ 900ms rồi mới đập — né được.
+      if (!telegraph) {
+        telegraph = { x: n.x, z: n.z, r: 3.2, at: now + 900 };
+        feed("⚠️ Vùng đỏ! Boss sắp đập diện rộng — chạy ra ngoài hoặc né!");
+      }
+      n.slamAt = now + [0, 7000, 5000, 3800][boss.phase];
+    }
+    if (d <= 1.7 && now - n.lastAtk >= 1100) {
+      n.lastAtk = now;
+      hurtMe(localDamage(n.dmg, me.stats.defense, 1), n.name ?? boss.name, now);
+    }
+  }
+  if (telegraph && now >= telegraph.at) {
+    if (Math.hypot(me.x - telegraph.x, me.z - telegraph.z) <= telegraph.r) {
+      hurtMe(localDamage(boss.dmg, me.stats.defense, 1.2), "chiêu diện rộng", now);
+    } else feed("💨 Né được chiêu diện rộng!");
+    telegraph = null;
+  }
+}
+function hurtMe(dmg, cause, now) {
+  if (now < me.dodgeUntil) { feed("💨 Né đẹp!"); return; }
+  if (now < me.guardUntil) dmg *= 0.3;
+  me.hp -= dmg;
+  combo.reset();
+  feed(`💥 −${Math.ceil(dmg)} HP (${cause}) · còn ${Math.max(0, Math.ceil(me.hp))}/${me.maxHp}`);
+  if (me.hp <= 0 && !me.dead) {
+    me.dead = true;
+    feed("😵 Bạn gục! Hồi sinh sau 4 giây…");
+    setTimeout(() => { if (me) { me.dead = false; me.hp = me.maxHp; me.x = -8; } }, 4000);
+  }
+}
+
+// ---------- Online boss (arena mode boss, chung server) ----------
+async function createOnline() {
+  if (!online.connected) { toast("Offline — đánh một mình vẫn được; phòng online cần server."); return; }
+  const res = await online.social("arenaCreate", {
+    mode: "boss", bossLevel: selected.level, stats: myBossStats() });
+  if (!res?.ok) { toast(`🚫 Không tạo được phòng boss (${res?.reason ?? "timeout"})`); return; }
+  mode = "online";
+  onlineState = res.state;
+  $("room-info").textContent = `Phòng ${res.room} — gửi mã cho bạn bè cùng đánh!`;
+  feed(`🌐 Phòng boss ${res.room}: ${selected.emoji} ${selected.name} Lv${selected.level}`);
+}
+async function joinOnline() {
+  const code = $("join-code").value.trim().toUpperCase();
+  if (!code) { toast("Nhập mã phòng trước."); return; }
+  const res = await online.social("arenaJoin", { room: code, stats: myBossStats() });
+  if (!res?.ok) { toast(`🚫 Không vào được phòng (${res?.reason ?? "timeout"})`); return; }
+  mode = "online";
+  onlineState = res.state;
+  $("room-info").textContent = `Đã vào phòng ${res.room}`;
+}
+async function attackOnline(move) {
+  if (move === "guard" || move === "dodge") {
+    const res = await online.social("arenaGuard", { move });
+    if (res?.state) onlineState = res.state;
+    return;
+  }
+  const res = await online.social("arenaHit", { move });
+  if (res?.state) onlineState = res.state;
+  for (const hit of res?.hits ?? []) {
+    if (hit.dmg > 0) feed(`⭐ −${Math.ceil(hit.dmg)} HP ${hit.name} · combo ${hit.combo} hit hạng ${hit.comboRank || "—"}`);
+  }
+}
+function useMove(move) {
+  if (mode === "online") void attackOnline(move);
+  else if (mode === "offline") attackOffline(move);
+  else toast("Chọn boss đánh một mình hoặc tạo phòng online trước.");
+}
+
+// ---------- Di chuyển + vẽ ----------
+function inputVec() {
+  let x = joy.x, z = joy.y;
+  if (keys.has("a") || keys.has("arrowleft")) x -= 1;
+  if (keys.has("d") || keys.has("arrowright")) x += 1;
+  if (keys.has("w") || keys.has("arrowup")) z -= 1;
+  if (keys.has("s") || keys.has("arrowdown")) z += 1;
+  const len = Math.hypot(x, z);
+  return len > 1 ? { x: x / len, z: z / len } : { x, z };
+}
+function moveMe(dt) {
+  if (!me || me.dead) return;
+  const v = inputVec();
+  me.x = Math.max(-27, Math.min(27, me.x + v.x * 3.6 * dt));
+  me.z = Math.max(-3.2, Math.min(5.8, me.z + v.z * 3.6 * dt));
+  if (mode === "online") online.sendMove(me.x, me.z, Math.atan2(v.x, v.z || 1));
+}
+const W2C = (x, z) => { // camera zoom theo người chơi: thấy rõ nhân vật trên mobile
+  const cx = me ? me.x : 0;
+  return [((x - cx + 14) / 28) * canvas.width, ((z + 4) / 11) * canvas.height];
+};
+function drawFighter(x, z, emoji, name, hp, maxHp, color, big = false) {
+  const [cx, cy] = W2C(x, z);
+  ctx.fillStyle = "rgba(0,0,0,.18)";
+  ctx.beginPath(); ctx.ellipse(cx, cy + 26, big ? 42 : 24, 9, 0, 0, 7); ctx.fill();
+  ctx.font = `${big ? 64 : 40}px system-ui`;
+  ctx.textAlign = "center";
+  ctx.fillText(emoji, cx, cy + 14);
+  ctx.font = "bold 13px system-ui"; ctx.fillStyle = "#3a2a1c";
+  ctx.fillText(name, cx, cy - (big ? 52 : 34));
+  const w = big ? 170 : 84;
+  ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(cx - w / 2, cy - (big ? 46 : 28), w, 9);
+  ctx.fillStyle = color;
+  ctx.fillRect(cx - w / 2, cy - (big ? 46 : 28), w * Math.max(0, hp / maxHp), 9);
+}
+let lastT = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
+  tickOffline(now, dt);
+  if (mode === "online" && me) moveMe(dt);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "rgba(255,255,255,.25)";
+  for (let i = 0; i < 8; i++) ctx.fillRect(i * 120 + 20, 40, 70, 46); // sạp chợ nền
+  if (telegraph) {
+    const [cx, cy] = W2C(telegraph.x, telegraph.z);
+    ctx.fillStyle = "rgba(224,49,49,.35)";
+    ctx.beginPath(); ctx.arc(cx, cy, telegraph.r / 28 * canvas.width, 0, 7); ctx.fill();
+    ctx.strokeStyle = "#e03131"; ctx.lineWidth = 3; ctx.stroke();
+  }
+  if (mode === "offline" && boss) {
+    for (const m of minions) if (!m.dead) drawFighter(m.x, m.z, "🥊", m.name, m.hp, m.maxHp, "#e8572a");
+    if (!boss.dead) drawFighter(boss.x, boss.z, boss.emoji,
+      `${boss.name} Lv${boss.level} · Pha ${boss.phase}`, boss.hp, boss.maxHp, "#e03131", true);
+    if (me) drawFighter(me.x, me.z, me.dead ? "😵" : "🧑‍🌾",
+      `${store.s.name} Lv${store.s.level}`, Math.max(0, me.hp), me.maxHp, "#2f9e44");
+  } else if (mode === "online" && onlineState) {
+    for (const n of onlineState.npcs ?? []) {
+      if (!n.dead) drawFighter(n.x, n.z, n.boss ? "👑" : "🥊", n.name, n.hp, n.maxHp, "#e03131", n.boss);
+    }
+    for (const p of onlineState.players ?? []) {
+      drawFighter(p.x, p.z, p.dead ? "😵" : "🧑‍🌾", `${p.name} Lv${p.level}`, p.hp, p.maxHp,
+        p.id === online.myId ? "#2f9e44" : "#1971c2");
+      if (p.id === online.myId && !me) {
+        me = { x: p.x, z: p.z, hp: p.hp, maxHp: p.maxHp, dead: p.dead };
+      }
+    }
+    ctx.fillStyle = "#3a2a1c"; ctx.font = "bold 15px system-ui"; ctx.textAlign = "center";
+    ctx.fillText(`Phòng ${onlineState.room} · Boss Lv${onlineState.bossLevel} · Pha ${onlineState.bossPhase || 1} · ${onlineState.phase}`,
+      canvas.width / 2, 24);
+  } else {
+    ctx.fillStyle = "#3a2a1c"; ctx.font = "bold 19px system-ui"; ctx.textAlign = "center";
+    ctx.fillText("👑 Chọn boss bên dưới để bắt đầu!", canvas.width / 2, canvas.height / 2);
+  }
+  if (combo.hits >= 2) {
+    ctx.fillStyle = "#e8572a"; ctx.font = "900 30px system-ui"; ctx.textAlign = "right";
+    ctx.fillText(`${combo.hits} HIT ${comboRankOf(combo.score)}`, canvas.width - 16, 40);
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// ---------- Input ----------
+document.querySelectorAll("[data-move]").forEach((b) =>
+  b.addEventListener("pointerdown", (e) => { e.preventDefault(); useMove(b.dataset.move); }));
+$("btn-online-create").onclick = () => void createOnline();
+$("btn-online-join").onclick = () => void joinOnline();
+$("btn-leave").onclick = async () => {
+  if (mode === "online") await online.social("arenaLeave", {});
+  mode = "idle"; boss = null; onlineState = null; me = null;
+  feed("🏳️ Đã rời trận boss.");
+};
+addEventListener("keydown", (e) => {
+  const k = e.key.toLowerCase();
+  keys.add(k);
+  if (k === "j") useMove("punch");
+  if (k === "k") useMove("kick");
+  if (k === "u") useMove("special");
+  if (k === "l") useMove("guard");
+  if (k === "shift") useMove("dodge");
+});
+addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+const joyEl = $("joy"), knob = $("joy-knob");
+joyEl.addEventListener("pointerdown", (e) => { joy.active = true; joyEl.setPointerCapture(e.pointerId); });
+joyEl.addEventListener("pointermove", (e) => {
+  if (!joy.active) return;
+  const r = joyEl.getBoundingClientRect();
+  let dx = (e.clientX - r.left - 56) / 40, dy = (e.clientY - r.top - 56) / 40;
+  const len = Math.hypot(dx, dy);
+  if (len > 1) { dx /= len; dy /= len; }
+  joy.x = dx; joy.y = dy;
+  knob.style.left = `${36 + dx * 32}px`; knob.style.top = `${36 + dy * 32}px`;
+});
+const joyEnd = () => { joy.active = false; joy.x = joy.y = 0; knob.style.left = "36px"; knob.style.top = "36px"; };
+joyEl.addEventListener("pointerup", joyEnd);
+joyEl.addEventListener("pointercancel", joyEnd);
+
+connectOnline("boss", {
+  onStatus: (on, note) => {
+    $("status-pill").textContent = on ? "🟢 Online — cùng đánh boss được" : `🟡 ${note} — đánh một mình được`;
+  },
+  onWelcome: () => { renderMe(); renderBossList(); },
+  onSocial: (msg) => {
+    if (msg.event === "arenaState" && mode === "online") {
+      onlineState = msg;
+      if (typeof msg.cash === "number") { store.s.cash = msg.cash; store.save(); renderMe(); }
+      for (const line of msg.feed ?? []) {
+        if (!feedLines.includes(line)) feed(line);
+      }
+      if (msg.phase === "finished") feed("🏁 Trận boss kết thúc — thưởng đã chia theo đóng góp!");
+    }
+  },
+});
+renderMe();
+renderBossList();
+window.__boss = {
+  state: () => ({ mode, selected: selected?.level, level: store.s.level,
+    cash: store.s.cash, boss: boss ? { name: boss.name, hp: boss.hp, maxHp: boss.maxHp,
+      phase: boss.phase, dead: boss.dead } : null,
+    me: me ? { hp: me.hp, maxHp: me.maxHp, dead: me.dead, x: me.x, z: me.z } : null,
+    combo: { hits: combo.hits, score: combo.score, rank: comboRankOf(combo.score) },
+    online: online.connected, room: onlineState?.room ?? null,
+    onlineState: onlineState ? { phase: onlineState.phase, bossPhase: onlineState.bossPhase,
+      npcs: onlineState.npcs, players: onlineState.players,
+      feed: onlineState.feed } : null,
+    bossKills: store.s.bossKills ?? {}, bossBestMs: store.s.bossBestMs ?? {} }),
+  bosses: () => BOSSES.map((b) => ({ ...b })),
+  startOffline: (level) => startOffline(BOSSES.find((b) => b.level === level)),
+  attack: (move) => useMove(move),
+  moveTo: (x, z) => { if (me) { me.x = x; me.z = z; } },
+  createOnline, joinOnline,
+};
+</script>
+</body>
+</html>

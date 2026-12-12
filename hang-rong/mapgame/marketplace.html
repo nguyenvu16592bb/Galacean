@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>🛒 Chợ hàng xóm & Shop Pro — Ông Chủ Chợ Lớn</title>
+<meta name="description" content="Shop & Neighbor Marketplace Pro: mở shop, nhập chợ đầu mối, trưng bày, mua bán hàng xóm nguyên tử, đấu giá, trao đổi, đơn hàng — chung một server, chung ví/kho.">
+<link rel="stylesheet" href="common.css">
+<style>
+  body{margin:0;font-family:system-ui,sans-serif;background:#2b1608;color:#fff8ee}
+  #stage{max-width:980px;margin:0 auto;padding:8px;box-sizing:border-box}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+  button,select,input{font:inherit;border-radius:12px;border:2px solid #f0dcc0;padding:8px 12px;background:#fff8ee;color:#3a2a1c;font-weight:700;max-width:100%;box-sizing:border-box}
+  button.primary{background:#e8572a;color:#fff;border-color:#e8572a}
+  button.sel{background:#ffb300}
+  .card{background:rgba(255,248,238,.1);border:1px solid rgba(255,248,238,.35);border-radius:14px;padding:10px 12px;margin:8px 0}
+  .muted{opacity:.85;font-size:13px}
+  .tabs{display:flex;gap:6px;flex-wrap:wrap}
+  .list{max-height:340px;overflow-y:auto;font-size:14px}
+  .item{padding:6px 4px;border-bottom:1px solid rgba(255,248,238,.18)}
+  #shelf{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .slot{background:rgba(255,248,238,.14);border-radius:10px;padding:10px 4px;text-align:center;font-size:13px;min-height:58px}
+</style>
+</head>
+<body>
+<div id="stage">
+  <h1 style="margin:6px 0">🛒 Chợ hàng xóm & Shop Pro</h1>
+  <div class="muted" id="status">Đang nối server chung…</div>
+  <p class="muted">Chung ví/kho với game chính — không ví thứ hai. Mọi mua bán server
+  validate tiền/tồn nguyên tử: không trừ tiền khi hết hàng, ghi trùng bị chặn.</p>
+  <div class="tabs" id="tabs"></div>
+
+  <section class="card" data-tab="market">
+    <b>🏪 Marketplace hàng xóm</b>
+    <div class="row" id="modes"></div>
+    <div class="row">
+      <input id="search" placeholder="Tìm mặt hàng (vd tra-da)">
+      <button id="btn-search" class="primary">Tìm</button>
+    </div>
+    <div id="results" class="list"></div>
+  </section>
+
+  <section class="card" data-tab="myshop" hidden>
+    <b>🏬 Shop của tôi (13 loại · nâng cấp · nhân viên NPC)</b>
+    <div id="my-shop" class="muted">Đang tải…</div>
+    <div class="row">
+      <select id="shop-type"></select>
+      <input id="shop-name" placeholder="Tên shop">
+      <button id="btn-create" class="primary">Mở shop</button>
+      <button id="btn-upgrade">⬆️ Nâng cấp shop</button>
+      <button id="btn-employee">🧑‍🤝‍🧑 Thuê nhân viên 50.000đ</button>
+      <button id="btn-npc">🧍 Mời khách NPC</button>
+    </div>
+    <b>📦 Chợ đầu mối (nhập sỉ)</b>
+    <div class="row">
+      <select id="ws-item"></select>
+      <input id="ws-qty" type="number" value="10" min="1" max="500" style="width:80px">
+      <button id="btn-wholesale">Nhập hàng</button>
+    </div>
+    <b>🪟 Trưng bày kệ (snap ô, không vượt tồn kho)</b>
+    <div id="shelf"></div>
+    <div class="row">
+      <input id="disp-item" placeholder="Mã hàng" value="tra-da">
+      <select id="disp-cat"></select>
+      <input id="disp-qty" type="number" value="5" min="0" style="width:70px">
+      <input id="disp-price" type="number" value="3000" min="100" style="width:110px">
+      <label><input type="checkbox" id="disp-feat"> Nổi bật</label>
+      <button id="btn-display" class="primary">Trưng bày</button>
+    </div>
+    <div class="row">
+      <input id="disc" type="number" value="10" min="0" max="70" style="width:70px">
+      <button id="btn-discount">Giảm giá % mặt hàng trên</button>
+      <button id="btn-flash">⚡ Flash sale -20% 1 giờ</button>
+      <button id="btn-combo">🎁 Combo -10% toàn shop</button>
+      <button id="btn-voucher">🎟️ Đổi 100 loyalty lấy voucher -10%</button>
+    </div>
+  </section>
+
+  <section class="card" data-tab="trade" hidden>
+    <b>🔁 Trao đổi trực tiếp · 📋 Listing sàn · 🔨 Đấu giá</b>
+    <div class="row">
+      <input id="trade-target" placeholder="Tên người trao đổi">
+      <button id="btn-trade-create">Mời trao đổi</button>
+      <input id="trade-id" placeholder="Mã trao đổi">
+    </div>
+    <div class="row">
+      <input id="trade-item" placeholder="Hàng của tôi" value="tra-da">
+      <input id="trade-qty" type="number" value="1" min="0" style="width:70px">
+      <input id="trade-cash" type="number" value="0" min="0" style="width:110px">
+      <button id="btn-trade-offer">Đặt offer (hủy khóa 2 bên)</button>
+      <button id="btn-trade-lock">🔒 Khóa</button>
+      <button id="btn-trade-confirm" class="primary">✅ Xác nhận</button>
+    </div>
+    <div id="trade-view" class="muted"></div>
+    <div class="row">
+      <input id="lst-item" placeholder="Hàng đăng sàn" value="banh-mi">
+      <input id="lst-qty" type="number" value="1" min="1" style="width:70px">
+      <input id="lst-price" type="number" value="15000" min="100" style="width:110px">
+      <button id="btn-listing">Đăng listing (khóa hàng)</button>
+      <input id="lst-id" placeholder="Mã listing">
+      <button id="btn-listing-buy">Mua listing</button>
+      <button id="btn-listing-cancel">Hủy listing của tôi</button>
+    </div>
+    <div class="row">
+      <input id="auc-item" placeholder="Hàng đấu giá" value="banh-mi">
+      <input id="auc-qty" type="number" value="1" min="1" style="width:70px">
+      <input id="auc-price" type="number" value="20000" min="100" style="width:110px">
+      <button id="btn-auction">Mở đấu giá 1 giờ</button>
+      <input id="auc-id" placeholder="Mã đấu giá">
+      <input id="auc-bid" type="number" value="25000" style="width:110px">
+      <button id="btn-bid">Đặt giá</button>
+      <button id="btn-settle">Chốt đấu giá</button>
+    </div>
+  </section>
+
+  <section class="card" data-tab="orders" hidden>
+    <b>🧾 Đơn hàng · giao hàng · lịch sử ledger · thông báo</b>
+    <div id="history-view" class="list"></div>
+    <div class="row">
+      <input id="order-id" placeholder="Mã đơn">
+      <button id="btn-order-advance">🚚 Đẩy trạng thái giao</button>
+      <button id="btn-order-cancel">Hủy/hoàn đơn</button>
+    </div>
+    <div class="row">
+      <input id="review-target" placeholder="Tên shop đã mua">
+      <select id="review-stars"><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select>
+      <input id="review-text" placeholder="Nhận xét (chỉ sau giao dịch thật)">
+      <button id="btn-review">⭐ Đánh giá</button>
+    </div>
+    <div id="notify-view" class="list"></div>
+  </section>
+</div>
+
+<script type="module">
+import { $, esc, store, online, connectOnline, renderNav, toast, fmt } from "./common.js";
+import { SHP_MODES, SHP_CATEGORIES } from "./shoppro-core.js";
+
+renderNav("marketplace");
+let blockedRoute = false;
+let mode = "nearby";
+const TABS = [["market", "🏪 Marketplace"], ["myshop", "🏬 Shop tôi"],
+  ["trade", "🔁 Trao đổi/Đấu giá"], ["orders", "🧾 Đơn & Lịch sử"]];
+$("tabs").innerHTML = TABS.map(([k, l], i) =>
+  `<button data-tab-btn="${k}" class="${i === 0 ? "sel" : ""}">${l}</button>`).join("");
+for (const btn of document.querySelectorAll("[data-tab-btn]")) {
+  btn.onclick = () => {
+    for (const b of document.querySelectorAll("[data-tab-btn]")) b.classList.toggle("sel", b === btn);
+    for (const s of document.querySelectorAll("[data-tab]")) s.hidden = s.dataset.tab !== btn.dataset.tabBtn;
+    refresh();
+  };
+}
+$("modes").innerHTML = SHP_MODES.map(([v, l]) =>
+  `<button data-mode="${v}" class="${v === mode ? "sel" : ""}">${l}</button>`).join("");
+for (const b of document.querySelectorAll("[data-mode]"))
+  b.onclick = () => { mode = b.dataset.mode; refresh(); };
+$("disp-cat").innerHTML = SHP_CATEGORIES.map((c) => `<option>${c}</option>`).join("");
+
+async function shp(action, payload = {}) {
+  if (!online.connected) { toast("Chưa nối server — mua bán cần server chung."); return null; }
+  const res = await online.social(action, payload);
+  if (res?.ok === false && res.reason === "unknown_action") {
+    blockedRoute = true;
+    $("status").textContent = "⚠️ Server chưa nối route Shop Pro (cần phê duyệt 2 điểm nối file cũ — docs/shop-pro/INTEGRATION.md). Không dữ liệu giả.";
+  }
+  return res;
+}
+const txId = () => `tx-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+
+async function refresh() {
+  if (!online.connected) { $("status").textContent = "Chưa nối server chung."; return; }
+  if (!blockedRoute) $("status").textContent =
+    `🟢 Online server chung · ${store.s.name} · ${fmt(store.s.cash)}`;
+  const search = await shp("shpMarketSearch", { channel: mode, q: $("search").value.trim() });
+  if (search?.ok) {
+    $("results").innerHTML = (search.results || []).map((r) =>
+      `<div class="item">🏪 <b>${esc(r.shop)}</b> (${esc(r.owner)} ${r.online ? "🟢" : "⚪"})
+       · ${esc(r.itemId)} ×${r.qty} · <b>${fmt(r.price)}</b>
+       <span class="muted">giá gốc ${fmt(r.basePrice)} · ${esc(r.district)}</span>
+       <button data-buy="${esc(r.owner)}|${esc(r.itemId)}">Mua 1</button></div>`).join("") ||
+      `<div class="item muted">Chưa có hàng — mở shop + trưng bày để bán cho hàng xóm.</div>`;
+    for (const b of document.querySelectorAll("[data-buy]")) {
+      b.onclick = async () => {
+        const [target, itemId] = b.dataset.buy.split("|");
+        const res = await shp("shpBuy", { target, itemId, qty: 1, txId: txId() });
+        if (res?.ok) toast(`🛒 Đã mua ${itemId} · ${fmt(res.total)} · đơn ${res.order.id}`);
+        else if (res) toast(`🚫 Mua thất bại (${res.reason}) — không mất tiền.`);
+        refresh();
+      };
+    }
+  }
+  const mine = await shp("shpMyShop", {});
+  if (mine?.ok) {
+    $("shop-type").innerHTML = (mine.types || []).map((t) => `<option>${esc(t)}</option>`).join("");
+    $("ws-item").innerHTML = Object.entries(mine.wholesale || {}).map(([k, v]) =>
+      `<option value="${esc(k)}">${esc(k)} · sỉ ${fmt(v)}</option>`).join("");
+    const s = mine.shop;
+    $("my-shop").innerHTML = s
+      ? `🏬 <b>${esc(s.name)}</b> (${esc(s.type)} Lv${s.level}) · Doanh số ${fmt(s.sales)}
+         · Đơn ${s.orders} · Nhân viên: ${(s.employees || []).map(esc).join(", ") || "chưa có"}`
+      : "Chưa có shop — chọn loại + mở shop.";
+    const displays = s?.displays || [];
+    $("shelf").innerHTML = Array.from({ length: 12 }, (_, i) => {
+      const d = displays[i];
+      return `<div class="slot">${d ? `🧺 <b>${esc(d.itemId)}</b><br>×${d.qty} · ${fmt(d.price)}${d.discount ? ` -${d.discount}%` : ""}` : "· trống ·"}</div>`;
+    }).join("");
+  }
+  const hist = await shp("shpHistory", {});
+  if (hist?.ok) {
+    $("history-view").innerHTML =
+      `<div class="item">🎟️ Loyalty ${hist.loyalty} · Voucher ${hist.voucher ? "-" + hist.voucher + "%" : "—"}</div>` +
+      (hist.orders || []).map((o) =>
+        `<div class="item">🧾 ${esc(o.id)} · ${esc(o.buyer)} → ${esc(o.seller)} ·
+         ${esc(o.itemId)} ×${o.qty} · ${fmt(o.total)} · <b>${esc(o.status)}</b></div>`).join("") +
+      (hist.ledger || []).slice(0, 20).map((l) =>
+        `<div class="item muted">📒 ${esc(l.kind)} ${esc(l.from)} → ${esc(l.to)}
+         ${esc(l.itemId)} ×${l.qty} · ${fmt(l.amount)}</div>`).join("");
+  }
+  const notify = await shp("shpNotifyList", {});
+  if (notify?.ok) $("notify-view").innerHTML =
+    `<div class="item">🔔 Chưa đọc: <b>${notify.unread}</b></div>` +
+    (notify.notifies || []).map((n) =>
+      `<div class="item">${n.read ? "" : "🔴 "}${esc(n.text)}</div>`).join("");
+}
+
+$("btn-search").onclick = refresh;
+$("btn-create").onclick = async () => {
+  await shp("shpShopCreate", { id: $("shop-type").value, text: $("shop-name").value,
+    channel: store.s.districtId || "pho-co" }); refresh();
+};
+$("btn-upgrade").onclick = async () => { await shp("shpShopUpgrade", { txId: txId() }); refresh(); };
+$("btn-employee").onclick = async () => { await shp("shpEmployeeHire", {}); refresh(); };
+$("btn-npc").onclick = async () => {
+  const res = await shp("shpNpcCustomer", { txId: txId() });
+  if (res?.ok) toast(`🧍 Khách ${res.npc} mua ${res.itemId} · +${fmt(res.total)}`);
+  refresh();
+};
+$("btn-wholesale").onclick = async () => {
+  const res = await shp("shpWholesale", { itemId: $("ws-item").value,
+    qty: Number($("ws-qty").value) || 0, txId: txId() });
+  if (res?.ok) toast(`📦 Đã nhập, kho ${res.stock}`);
+  refresh();
+};
+$("btn-display").onclick = async () => {
+  const res = await shp("shpDisplaySet", { itemId: $("disp-item").value.trim(),
+    channel: $("disp-cat").value, qty: Number($("disp-qty").value) || 0,
+    cash: Number($("disp-price").value) || 0, accept: $("disp-feat").checked });
+  if (res && !res.ok) toast(`🚫 Trưng bày thất bại (${res.reason})`);
+  refresh();
+};
+$("btn-discount").onclick = async () => {
+  await shp("shpPricing", { id: "discount", itemId: $("disp-item").value.trim(),
+    qty: Number($("disc").value) || 0 }); refresh();
+};
+$("btn-flash").onclick = async () => { await shp("shpPricing", { id: "flash" }); refresh(); };
+$("btn-combo").onclick = async () => { await shp("shpPricing", { id: "combo" }); refresh(); };
+$("btn-voucher").onclick = async () => { await shp("shpVoucherClaim", {}); refresh(); };
+$("btn-trade-create").onclick = async () => {
+  const res = await shp("shpTradeCreate", { target: $("trade-target").value.trim() });
+  if (res?.ok) { $("trade-id").value = res.trade.id; $("trade-view").textContent = `Mã trao đổi ${res.trade.id}`; }
+};
+$("btn-trade-offer").onclick = async () => {
+  const res = await shp("shpTradeOffer", { id: $("trade-id").value.trim(),
+    itemId: $("trade-item").value.trim(), qty: Number($("trade-qty").value) || 0,
+    cash: Number($("trade-cash").value) || 0 });
+  if (res?.ok) $("trade-view").textContent = JSON.stringify(res.trade);
+};
+$("btn-trade-lock").onclick = async () => {
+  const res = await shp("shpTradeLock", { id: $("trade-id").value.trim() });
+  if (res?.ok) $("trade-view").textContent = JSON.stringify(res.trade);
+};
+$("btn-trade-confirm").onclick = async () => {
+  const res = await shp("shpTradeConfirm", { id: $("trade-id").value.trim() });
+  if (res?.ok) $("trade-view").textContent = JSON.stringify(res.trade);
+  refresh();
+};
+$("btn-listing").onclick = async () => {
+  const res = await shp("shpListingCreate", { itemId: $("lst-item").value.trim(),
+    qty: Number($("lst-qty").value) || 0, cash: Number($("lst-price").value) || 0 });
+  if (res?.ok) { $("lst-id").value = res.listing.id; toast(`📋 Listing ${res.listing.id} — hàng đã khóa.`); }
+};
+$("btn-listing-buy").onclick = async () => {
+  await shp("shpListingBuy", { id: $("lst-id").value.trim(), txId: txId() }); refresh();
+};
+$("btn-listing-cancel").onclick = async () => {
+  await shp("shpListingCancel", { id: $("lst-id").value.trim() }); refresh();
+};
+$("btn-auction").onclick = async () => {
+  const res = await shp("shpAuctionCreate", { itemId: $("auc-item").value.trim(),
+    qty: Number($("auc-qty").value) || 0, cash: Number($("auc-price").value) || 0 });
+  if (res?.ok) { $("auc-id").value = res.auction.id; toast(`🔨 Đấu giá ${res.auction.id}`); }
+};
+$("btn-bid").onclick = async () => {
+  await shp("shpAuctionBid", { id: $("auc-id").value.trim(),
+    cash: Number($("auc-bid").value) || 0 }); refresh();
+};
+$("btn-settle").onclick = async () => {
+  await shp("shpAuctionSettle", { id: $("auc-id").value.trim() }); refresh();
+};
+$("btn-order-advance").onclick = async () => {
+  await shp("shpOrderAdvance", { id: $("order-id").value.trim() }); refresh();
+};
+$("btn-order-cancel").onclick = async () => {
+  await shp("shpOrderAdvance", { id: $("order-id").value.trim(), channel: "cancel" }); refresh();
+};
+$("btn-review").onclick = async () => {
+  const res = await shp("shpReview", { target: $("review-target").value.trim(),
+    qty: Number($("review-stars").value), text: $("review-text").value });
+  if (res && !res.ok) toast(`🚫 Đánh giá thất bại (${res.reason})`);
+};
+
+$("shelf").innerHTML = Array.from({ length: 12 }, () =>
+  `<div class="slot">· trống ·</div>`).join("");
+connectOnline("marketplace", {
+  onSocial: (msg) => { if (String(msg.event || "").startsWith("SHOP_")) refresh(); },
+});
+setTimeout(refresh, 1200);
+window.__shoppro = { state: () => ({ online: online.connected, blockedRoute,
+  name: store.s.name, cash: store.s.cash }), refresh, shp };
+</script>
+</body>
+</html>

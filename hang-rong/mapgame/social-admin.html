@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>🛡️ Social Admin — Ông Chủ Chợ Lớn</title>
+<style>body{font-family:system-ui,sans-serif;background:#241207;color:#fff8ee;margin:0}
+#stage{max-width:900px;margin:0 auto;padding:10px;box-sizing:border-box}
+button,input,select{font:inherit;border-radius:10px;border:2px solid #f0dcc0;padding:8px 12px;background:#fff8ee;color:#3a2a1c;font-weight:700}
+.card{background:rgba(255,248,238,.1);border-radius:14px;padding:12px;margin:8px 0}
+pre{white-space:pre-wrap;word-break:break-word;font-size:13px}</style></head>
+<body><div id="stage">
+<h1>🛡️ Social Admin Dashboard</h1>
+<p>Token admin đặt bằng biến môi trường <code>SOCIAL_ADMIN_TOKEN</code> trên server chung.
+Chưa nối route <code>/social/</code> vào mux (cần phê duyệt điểm nối) thì API trả 404 — trang báo thật.</p>
+<div class="card">
+<input id="token" type="password" placeholder="X-Social-Admin token">
+<button id="btn-load">Tải tổng quan</button>
+</div>
+<div class="card"><b>Kiểm duyệt báo cáo</b><br>
+<input id="report-id" placeholder="Mã báo cáo">
+<select id="action"><option value="warn">Cảnh cáo</option>
+<option value="mute60">Cấm chat 60 phút</option><option value="dismiss">Bỏ qua</option></select>
+<button id="btn-mod">Áp dụng (có audit log)</button></div>
+<pre id="out">Chưa tải.</pre>
+</div>
+<script>
+const $=(id)=>document.getElementById(id);
+$("btn-load").onclick=async()=>{
+  const res=await fetch("/social/admin/overview",{headers:{"X-Social-Admin":$("token").value}});
+  $("out").textContent=res.status+" "+(await res.text());
+};
+$("btn-mod").onclick=async()=>{
+  const res=await fetch("/social/admin/moderate",{method:"POST",
+    headers:{"X-Social-Admin":$("token").value,"Content-Type":"application/json"},
+    body:JSON.stringify({reportId:$("report-id").value,action:$("action").value})});
+  $("out").textContent=res.status+" "+(await res.text());
+};
+window.__socialAdmin={ready:true};
+</script></body></html>

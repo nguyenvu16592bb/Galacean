@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>⚔️ PvP Pro — Ông Chủ Chợ Lớn</title>
+<meta name="description" content="PvP Combat System Pro: thách đấu, ranked, đội, FFA, sinh tồn, luyện tập — server Go authoritative cùng một server với game chính.">
+<link rel="stylesheet" href="common.css">
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #2b1608; color: #fff8ee; }
+  #stage { position: relative; max-width: 1100px; margin: 0 auto; padding: 8px; box-sizing: border-box; }
+  #arena { width: 100%; height: min(52dvh, 460px); display: block; border-radius: 16px;
+    background: #ffe3b3; touch-action: none; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  button, select, input { font: inherit; border-radius: 12px; border: 2px solid #f0dcc0;
+    padding: 8px 12px; background: #fff8ee; color: #3a2a1c; font-weight: 700; }
+  button.primary { background: #e8572a; color: #fff; border-color: #e8572a; }
+  button:disabled { opacity: .45; }
+  .card { background: rgba(255,248,238,.1); border: 1px solid rgba(255,248,238,.35);
+    border-radius: 14px; padding: 10px 12px; margin: 8px 0; }
+  .muted { opacity: .8; font-size: 13px; }
+  #feed { max-height: 120px; overflow-y: auto; font-size: 13px; }
+  #touch { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; }
+  #joy { width: 110px; height: 110px; border-radius: 50%; background: rgba(255,255,255,.18);
+    border: 2px solid rgba(255,255,255,.5); position: relative; touch-action: none; flex: 0 0 auto; }
+  #joy-knob { width: 46px; height: 46px; border-radius: 50%; background: #fff8ee;
+    position: absolute; left: 32px; top: 32px; }
+  .skill-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .skill-btns button { width: 58px; height: 58px; border-radius: 50%; padding: 2px; font-size: 11px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td, th { padding: 4px 6px; text-align: left; }
+  @media (max-width: 480px) { .skill-btns button { width: 52px; height: 52px; } }
+</style>
+<script type="importmap">
+{ "imports": { "@galacean/engine": "../vendor/@galacean/engine/module.js" } }
+</script>
+</head>
+<body>
+<div id="stage">
+  <h1 style="margin:6px 0">⚔️ PvP Combat Pro</h1>
+  <div class="muted" id="status">Đang nối server…</div>
+  <canvas id="arena" width="960" height="460"></canvas>
+  <div id="touch">
+    <div id="joy"><div id="joy-knob"></div></div>
+    <div class="skill-btns" id="skill-btns"></div>
+  </div>
+  <div class="muted">PC: WASD di chuyển · J đấm · K đá · L đỡ · U chiêu · Space né · Shift chạy · Tab khóa mục tiêu · Esc rời trận.
+    Mobile: joystick + nút skill 1–4/né/đỡ.</div>
+
+  <div class="card">
+    <b>🥋 Luyện tập / Training (chơi ngay, không cần server)</b>
+    <div class="row">
+      <select id="practice-map"></select>
+      <button class="primary" id="btn-practice">Đánh NPC luyện tập</button>
+      <button id="btn-training">Training bao cát</button>
+      <button id="btn-stop-practice">Dừng</button>
+    </div>
+    <div class="muted" id="practice-note">Practice dùng đúng combat core (combo/cooldown/hitbox/đỡ/phản đòn) như online; online server Go quyết sát thương/máu/thắng/thưởng.</div>
+  </div>
+
+  <div class="card">
+    <b>🌐 PvP Online (cùng server Go 8084, cùng tài khoản)</b>
+    <div class="row">
+      <select id="mode">
+        <option value="duel">1v1 Tỉ thí</option><option value="ranked">Ranked</option>
+        <option value="friendly">Friendly (không mất rank)</option>
+        <option value="team2">Đội 2v2</option><option value="team3">Đội 3v3</option>
+        <option value="guild">Guild Battle 3v3</option><option value="ffa">FFA</option>
+        <option value="survival">Sinh tồn vòng bo</option>
+        <option value="practice">Practice online</option><option value="training">Training online</option>
+      </select>
+      <select id="map"></select>
+      <button class="primary" id="btn-create">Tạo phòng</button>
+      <button id="btn-quick">Vào nhanh</button>
+      <button id="btn-queue">Xếp hàng Ranked</button>
+      <button id="btn-ready">Sẵn sàng</button>
+      <button id="btn-leave">Rời phòng</button>
+    </div>
+    <div class="row">
+      <input id="room-code" placeholder="Mã phòng 6 ký tự" maxlength="6" style="width:130px">
+      <input id="room-pw" placeholder="Mật khẩu (nếu có)" style="width:150px">
+      <button id="btn-join">Vào bằng mã</button>
+      <label><input type="checkbox" id="spectate"> Khán giả</label>
+      <button id="btn-list">Danh sách phòng</button>
+    </div>
+    <div class="row">
+      <input id="challenge-name" placeholder="Tên người muốn thách đấu" style="width:200px">
+      <button id="btn-challenge">Thách đấu</button>
+      <button id="btn-block">Chặn người này</button>
+      <button id="btn-report">Báo cáo</button>
+      <label><input type="checkbox" id="pvp-enabled" checked> Nhận thách đấu PvP</label>
+    </div>
+    <div id="online-note" class="muted"></div>
+    <div id="room-list"></div>
+  </div>
+
+  <div class="card">
+    <b>🏆 Hồ sơ / Xếp hạng / Lịch sử</b>
+    <div class="row">
+      <button id="btn-profile">Hồ sơ PvP của tôi</button>
+      <button id="btn-rankings">Bảng xếp hạng mùa</button>
+      <button id="btn-history">Lịch sử đấu</button>
+    </div>
+    <div id="profile-box" class="muted">Chưa tải.</div>
+  </div>
+
+  <div class="card">
+    <b>🛠️ Skill Editor (data-driven, test ở Practice)</b>
+    <div class="muted">Sửa hệ số sát thương/cooldown/energy rồi lưu — Practice dùng ngay, không sửa core. Online server giữ số liệu chuẩn.</div>
+    <div id="skill-editor" style="max-height:260px;overflow-y:auto"></div>
+    <div class="row"><button id="btn-skill-save">Lưu skill</button>
+    <button id="btn-skill-reset">Khôi phục mặc định</button></div>
+  </div>
+
+  <div class="card"><b>📜 Diễn biến trận</b><div id="feed"></div></div>
+</div>
+
+<script type="module">
+import { store, online, fmt, esc, toast, renderNav, pageHref, connectOnline,
+  myStats, profileState, $, myTitle, titleTier } from "./common.js";
+import { PVP_MAPS, loadSkills, saveSkills, resetSkills } from "./pvp-skills.js";
+import { makeFighter, applyAttack, applyGuard, tickFighter } from "./pvp-core.js";
+import { ComboTracker, comboRankOf } from "./combo-engine.js";
+const comboTracker = new ComboTracker();
+
+renderNav("battle");
+let skills = loadSkills();
+const skillById = (id) => skills.find((s) => s.id === id);
+const canvas = $("arena");
+const ctx = canvas.getContext("2d");
+let mapDef = PVP_MAPS[0];
+let me = null, foe = null, practice = false, training = false;
+let onlineState = null, seq = 0, locked = true;
+const keys = new Set();
+const joy = { x: 0, y: 0, active: false };
+let feedLines = [];
+
+function feed(line) {
+  feedLines.push(line);
+  if (feedLines.length > 40) feedLines.shift();
+  $("feed").innerHTML = feedLines.map(esc).join("<br>");
+  $("feed").scrollTop = $("feed").scrollHeight;
+}
+function myPvpStats() {
+  const s = myStats();
+  return { damage: Math.max(12, s.damage), defense: s.defense,
+    health: Math.max(180, s.health), beauty: s.beauty, intelligence: s.intelligence };
+}
+function startPractice(isTraining) {
+  practice = true;
+  training = isTraining;
+  onlineState = null;
+  mapDef = PVP_MAPS.find((m) => m.id === $("practice-map").value) ?? PVP_MAPS[0];
+  me = makeFighter(store.s.name, -4, myPvpStats());
+  foe = makeFighter(isTraining ? "Bao Cát" : "Anh Chị Chợ Cá", 4,
+    { damage: 16, defense: 8, health: isTraining ? 9999 : 260, beauty: 10, intelligence: 10 });
+  feed(isTraining ? "🥊 Training: đánh bao cát thoải mái, thử combo/skill editor."
+    : "🥋 Practice: thắng NPC luyện tập! NPC biết đuổi/đánh/đỡ.");
+}
+function stopPractice() { practice = false; me = foe = null; feed("Đã dừng luyện tập."); }
+
+const SKILL_KEYS = [
+  ["punch1", "👊 Đấm"], ["kick1", "🦵 Đá"], ["heavy", "💥 Nặng"], ["spin", "🪑 Xoay"],
+  ["guard", "🛡️ Đỡ"], ["dodge", "💨 Né"], ["parry", "↩️ Phản"], ["ultimate", "🌪️ Tuyệt"],
+];
+$("skill-btns").innerHTML = SKILL_KEYS.map(([id, label]) =>
+  `<button data-skill="${id}">${label}</button>`).join("");
+$("skill-btns").querySelectorAll("[data-skill]").forEach((b) => {
+  b.addEventListener("pointerdown", (e) => { e.preventDefault(); useSkill(b.dataset.skill); });
+});
+
+function useSkill(id) {
+  const skill = skillById(id);
+  if (!skill) return;
+  const now = performance.now();
+  if (practice && me && foe) {
+    if (locked) me.yaw = Math.atan2(foe.x - me.x, foe.z - me.z);
+    const res = ["guard", "parry", "dodge"].includes(id)
+      ? applyGuard(me, skill, now) : applyAttack(me, [foe], skill, now);
+    if (!res.ok) { feed(`⚠️ ${skill.name}: ${res.reason}`); return; }
+    for (const hit of res.hits ?? []) {
+      if (hit.dmg > 0) {
+        const cr = comboTracker.register(skill.group, { hpFrac: foe.maxHp ? foe.hp / foe.maxHp : 1 });
+        if (cr.rank) feed(`🏅 Combo ${comboTracker.hits} hit · hạng ${cr.rank} · ${comboTracker.score}đ${cr.finisher ? " · FINISHER!" : ""}${cr.ultimate ? " · TỐI THƯỢNG!" : ""}`);
+      } else if (hit.dodged || hit.parried) comboTracker.reset();
+      feed(hit.dodged ? `💨 ${hit.name} né được!` : hit.evaded ? `🍃 ${hit.name} tránh đòn!`
+        : hit.parried ? `↩️ ${hit.name} phản đòn −${Math.round(hit.reflected)}`
+        : `${hit.crit ? "💥 CHÍ MẠNG " : "⭐ "}${skill.name} −${Math.round(hit.dmg)} HP ${hit.name}`);
+    }
+    if (res.miss) feed(`🍃 ${skill.name} hụt (ngoài tầm/góc hoặc vật cản).`);
+    if (foe.dead && !training) { me.state = "Victory"; feed("🏆 KO! Bạn thắng Practice!"); }
+    return;
+  }
+  if (onlineState) {
+    seq++;
+    const action = ["guard", "parry", "dodge"].includes(id) ? "pvpGuard" : "pvpInput";
+    void online.social(action, { move: id, t: seq }).then((res) => {
+      if (res?.state) onlineState = res.state;
+      if (res && res.ok === false) feed(`⚠️ Server từ chối: ${res.reason}`);
+    });
+    return;
+  }
+  toast("Chưa vào trận — bấm Practice hoặc tạo/vào phòng online.");
+}
+
+document.addEventListener("keydown", (e) => {
+  const k = e.key.toLowerCase();
+  keys.add(k);
+  if (k === "j") useSkill("punch1");
+  if (k === "k") useSkill("kick1");
+  if (k === "l") useSkill("guard");
+  if (k === "u") useSkill("ultimate");
+  if (k === " ") { e.preventDefault(); useSkill("dodge"); }
+  if (k === "tab") { e.preventDefault(); locked = !locked; toast(locked ? "🎯 Khóa mục tiêu: Bật" : "🎯 Khóa mục tiêu: Tắt"); }
+  if (k === "escape") { if (practice) stopPractice(); else void pvpAction("pvpLeave"); }
+});
+document.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+
+// Joystick cảm ứng
+const joyEl = $("joy"), knob = $("joy-knob");
+function joyMove(e) {
+  const r = joyEl.getBoundingClientRect();
+  let dx = (e.clientX - r.left) / r.width * 2 - 1;
+  let dy = (e.clientY - r.top) / r.height * 2 - 1;
+  const len = Math.hypot(dx, dy);
+  if (len > 1) { dx /= len; dy /= len; }
+  joy.x = dx; joy.y = dy;
+  knob.style.left = `${32 + dx * 30}px`;
+  knob.style.top = `${32 + dy * 30}px`;
+}
+joyEl.addEventListener("pointerdown", (e) => { joy.active = true; joyEl.setPointerCapture(e.pointerId); joyMove(e); });
+joyEl.addEventListener("pointermove", (e) => { if (joy.active) joyMove(e); });
+joyEl.addEventListener("pointerup", () => { joy.active = false; joy.x = joy.y = 0; knob.style.left = "32px"; knob.style.top = "32px"; });
+
+function drawFighter(f, color, title) {
+  const W = canvas.width, H = canvas.height;
+  const sx = W / 2 + f.x * (W / 34);
+  const sy = H * 0.72 - (f.z - 1) * 26;
+  const tier = title ? titleTier(title.level) : null;
+  // Vòng pháp trận dưới chân theo bậc danh hiệu
+  ctx.save();
+  ctx.strokeStyle = tier ? tier.color : "rgba(255,255,255,.7)";
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.ellipse(sx, sy + 34, 34, 10, 0, 0, Math.PI * 2); ctx.stroke();
+  if (tier && tier.rings >= 2) {
+    ctx.beginPath(); ctx.ellipse(sx, sy + 34, 24, 7, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+  const bob = f.state === "Idle" ? Math.sin(performance.now() / 300 + f.x) * 2 : 0;
+  const lean = f.state.startsWith("Attack") || f.state === "Heavy" || f.state === "Skill" ? 8 : 0;
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.arc(sx, sy - 34 + bob, 17, 0, Math.PI * 2); ctx.fill(); // đầu chibi
+  ctx.fillRect(sx - 13, sy - 18 + bob, 26, 34); // thân
+  ctx.fillRect(sx - 13, sy + 16, 10, 18);
+  ctx.fillRect(sx + 3, sy + 16, 10, 18);
+  if (lean) { ctx.fillRect(sx + (f.yaw > 0 ? 12 : -26), sy - 14 + bob, 14, 8); }
+  if (f.state === "Block" || f.state === "Parry") {
+    ctx.strokeStyle = "#42a5f5"; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(sx, sy - 8, 30, 0, Math.PI * 2); ctx.stroke();
+  }
+  // Tên + danh hiệu + HP
+  ctx.textAlign = "center";
+  ctx.font = "bold 13px system-ui";
+  ctx.fillStyle = tier ? tier.color : "#fff";
+  ctx.fillText(title ? `${title.icon} ${title.name}` : "", sx, sy - 72);
+  ctx.fillStyle = "#3a2a1c";
+  ctx.fillText(`${f.name} · ${f.state}`, sx, sy - 56);
+  ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(sx - 32, sy - 50, 64, 7);
+  ctx.fillStyle = f.hp / f.maxHp > 0.3 ? "#51cf66" : "#e03131";
+  ctx.fillRect(sx - 32, sy - 50, 64 * Math.max(0, f.hp / f.maxHp), 7);
+  ctx.fillStyle = "#ffd43b"; ctx.fillRect(sx - 32, sy - 41, 64 * Math.min(1, f.energy / 100), 4);
+}
+
+let lastT = performance.now();
+let npcAt = 0;
+function loop(nowMs) {
+  const dt = Math.min(0.05, (nowMs - lastT) / 1000);
+  lastT = nowMs;
+  const W = canvas.width, H = canvas.height;
+  ctx.fillStyle = mapDef.sky; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = mapDef.ground; ctx.fillRect(0, H * 0.62, W, H * 0.38);
+  ctx.fillStyle = mapDef.accent;
+  ctx.font = "bold 20px system-ui"; ctx.textAlign = "center";
+  ctx.fillText(`🏟️ ${mapDef.name}`, W / 2, 34);
+  // Vật cản sạp/thùng
+  ctx.fillStyle = "rgba(90,55,25,.75)";
+  for (const [ox, oz] of [[-6, 2.6], [6, 2.6], [-14, 0.6], [14, 0.6]]) {
+    ctx.fillRect(W / 2 + ox * (W / 34) - 26, H * 0.72 - (oz - 1) * 26 - 18, 52, 30);
+  }
+  if (practice && me && foe) {
+    let mx = (keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0) + joy.x;
+    let mz = (keys.has("s") ? 1 : 0) - (keys.has("w") ? 1 : 0) + joy.y;
+    const len = Math.hypot(mx, mz);
+    if (len > 1) { mx /= len; mz /= len; }
+    const speed = (keys.has("shift") ? 5.2 : 3.6) * (nowMs < me.speedUntil ? 1.35 : 1);
+    if (!me.dead && nowMs >= me.rootUntil && nowMs >= me.stunUntil) {
+      me.x = Math.max(-15, Math.min(15, me.x + mx * speed * dt));
+      me.z = Math.max(-3.2, Math.min(5.8, me.z + mz * speed * dt));
+      if (len > 0.15) { me.yaw = Math.atan2(mx, mz); me.state = keys.has("shift") ? "Run" : "Walk"; me.stateUntil = nowMs + 120; }
+    }
+    tickFighter(me, dt, nowMs);
+    tickFighter(foe, dt, nowMs);
+    // NPC AI: đuổi, đánh, thỉnh thoảng đỡ.
+    if (!training && !foe.dead && !me.dead && nowMs > npcAt) {
+      npcAt = nowMs + 650;
+      const d = Math.hypot(me.x - foe.x, me.z - foe.z);
+      foe.yaw = Math.atan2(me.x - foe.x, me.z - foe.z);
+      if (d > 1.8) {
+        foe.x += (me.x - foe.x) / d * 1.5;
+        foe.z += (me.z - foe.z) / d * 1.5;
+        foe.state = "Walk"; foe.stateUntil = nowMs + 300;
+      } else if (Math.random() < 0.25) {
+        applyGuard(foe, skillById("guard"), nowMs);
+      } else {
+        const res = applyAttack(foe, [me], skillById(Math.random() < 0.4 ? "kick1" : "punch1"), nowMs);
+        for (const hit of res.hits ?? []) if (hit.dmg) feed(`⭐ ${foe.name} đánh −${Math.round(hit.dmg)} HP bạn`);
+        if (me.dead) { foe.state = "Victory"; feed("😵 Bạn bị KO ở Practice — hồi sức đánh lại nhé!"); }
+      }
+    }
+    drawFighter(foe, "#e8572a", null);
+    drawFighter(me, "#3a86ff", myTitle());
+    ctx.fillStyle = "#3a2a1c"; ctx.font = "bold 15px system-ui";
+    ctx.fillText(`Combo ${comboTracker.hits} HIT ${comboRankOf(comboTracker.score)} · ${comboTracker.score}đ · Nộ ${Math.round(comboTracker.rage)} · Energy ${Math.round(me.energy)}`, W / 2, H - 14);
+  } else if (onlineState) {
+    for (const p of onlineState.players ?? []) {
+      drawFighter({ ...p, state: p.state ?? "Idle" },
+        p.id === online.myId ? "#3a86ff" : p.team === 0 ? "#e03131" : p.team === 1 ? "#1971c2" : "#e8572a", null);
+    }
+    ctx.fillStyle = "#3a2a1c"; ctx.font = "bold 15px system-ui";
+    const youP = (onlineState.players ?? []).find((pl) => pl.id === online.myId);
+    ctx.fillText(`Phòng ${onlineState.room} · ${onlineState.mode} · Combo ${youP?.combo ?? 0} HIT ${youP?.comboRank ?? ""} · ${youP?.comboScore ?? 0}đ`, W / 2, H - 14);
+  } else {
+    ctx.fillStyle = "#3a2a1c"; ctx.font = "bold 17px system-ui";
+    ctx.fillText("Chọn Practice để đánh ngay, hoặc tạo/vào phòng PvP online.", W / 2, H / 2);
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// ---------- Online ----------
+async function pvpAction(action, payload = {}) {
+  if (!online.connected) { toast("Chưa nối server — PvP online cần server Go; Practice vẫn chơi được."); return null; }
+  const res = await online.social(action, { stats: myPvpStats(), ...payload });
+  if (!res) { toast("Server không trả lời."); return null; }
+  if (res.ok === false) {
+    if (res.reason === "unknown_action") {
+      $("online-note").textContent =
+        "⚠️ Server hiện tại chưa nối module PvP Pro (cần điểm nối tối thiểu ở main.go/social.go — xem docs/pvp/INTEGRATION.md). Practice/Training vẫn chơi thật; không nút giả.";
+    }
+    toast(`🚫 ${action}: ${res.reason}`);
+    return res;
+  }
+  if (res.state) { onlineState = res.state; practice = false; }
+  if (res.room) feed(`🏟️ Phòng PvP: ${res.room} (chia sẻ mã/link ?room=${res.room})`);
+  return res;
+}
+connectOnline("pvp", {
+  onStatus: (on, note) => { $("status").textContent = on ? "🟢 Online — cùng server với game chính" : `🟡 ${note}`; },
+  onWelcome: () => { void pvpAction("pvpProfile").then(showProfile); },
+  onSocial: (msg) => {
+    if (msg.event === "pvpState") { onlineState = msg; practice = false; }
+    if (msg.event === "pvpChallenge") {
+      feed(`⚔️ ${msg.from} thách đấu PvP (${msg.mode})!`);
+      if (confirm(`${msg.from} thách đấu PvP (${msg.mode}). Chấp nhận?`)) {
+        void pvpAction("pvpChallengeRespond", { id: msg.id, accept: true });
+      } else {
+        void pvpAction("pvpChallengeRespond", { id: msg.id, accept: false });
+      }
+    }
+    if (msg.event === "pvpChallengeDeclined") feed(`🙅 ${msg.from} từ chối thách đấu.`);
+    if (msg.event === "pvpChallengeAccepted") feed(`✅ ${msg.from} chấp nhận! Vào phòng ${msg.room}`);
+  },
+});
+function showProfile(res) {
+  if (!res?.profile) return;
+  const p = res.profile;
+  $("profile-box").innerHTML =
+    `Rank <b>${esc(res.rank)}</b> · MMR ${p.mmr} · Mùa ${res.season}<br>` +
+    `Thắng ${p.wins} · Thua ${p.losses} · Hòa ${p.draws} · KO ${p.kos} · Combo tốt nhất ×${p.bestCombo}`;
+}
+
+$("practice-map").innerHTML = PVP_MAPS.map((m) => `<option value="${m.id}">${m.name}</option>`).join("");
+$("map").innerHTML = PVP_MAPS.map((m) => `<option value="${m.id}">${m.name}</option>`).join("");
+$("btn-practice").onclick = () => startPractice(false);
+$("btn-training").onclick = () => startPractice(true);
+$("btn-stop-practice").onclick = stopPractice;
+$("btn-create").onclick = () => pvpAction("pvpCreate", { mode: $("mode").value, room: $("map").value });
+$("btn-quick").onclick = () => pvpAction("pvpQuick", { mode: $("mode").value, room: $("map").value });
+$("btn-queue").onclick = () => pvpAction("pvpQueue");
+$("btn-ready").onclick = () => pvpAction("pvpReady");
+$("btn-leave").onclick = () => { onlineState = null; void pvpAction("pvpLeave"); };
+$("btn-join").onclick = () => pvpAction("pvpJoin", {
+  room: $("room-code").value.trim().toUpperCase(), password: $("room-pw").value,
+  accept: $("spectate").checked });
+$("btn-list").onclick = async () => {
+  const res = await pvpAction("pvpList");
+  if (res?.rooms) $("room-list").innerHTML = res.rooms.length
+    ? res.rooms.map((r) => `<div>🏟️ <b>${esc(r.code)}</b> ${esc(r.mode)} · ${esc(r.map)} · ${r.players}/${r.maxPlayers} · ${esc(r.phase)}
+      <button data-join="${esc(r.code)}">Vào</button></div>`).join("")
+    : "<div class='muted'>Chưa có phòng công khai.</div>";
+  $("room-list").querySelectorAll("[data-join]").forEach((b) =>
+    b.onclick = () => pvpAction("pvpJoin", { room: b.dataset.join }));
+};
+$("btn-challenge").onclick = () => pvpAction("pvpChallenge",
+  { target: $("challenge-name").value.trim(), mode: $("mode").value });
+$("btn-block").onclick = () => pvpAction("pvpBlock", { target: $("challenge-name").value.trim() });
+$("btn-report").onclick = () => pvpAction("pvpReport",
+  { target: $("challenge-name").value.trim(), reason: "Hành vi không phù hợp trong PvP" });
+$("pvp-enabled").onchange = (e) => pvpAction("pvpToggle", { accept: e.target.checked });
+$("btn-profile").onclick = async () => showProfile(await pvpAction("pvpProfile"));
+$("btn-rankings").onclick = async () => {
+  const res = await pvpAction("pvpRankings");
+  if (res?.rankings) $("profile-box").innerHTML = `<b>Xếp hạng mùa ${res.season}</b><br>` +
+    res.rankings.slice(0, 20).map((r, i) => `#${i + 1} ${esc(r.name)} — ${esc(r.rank)} ${r.mmr} MMR (${r.wins} thắng)`).join("<br>");
+};
+$("btn-history").onclick = async () => {
+  const res = await pvpAction("pvpHistory");
+  if (res?.history) $("profile-box").innerHTML = res.history.length
+    ? res.history.map(esc).join("<br>") : "Chưa có trận nào.";
+};
+
+// Skill editor
+function renderSkillEditor() {
+  $("skill-editor").innerHTML = `<table><tr><th>Skill</th><th>Nhóm</th><th>Hệ số</th><th>CD ms</th><th>Energy</th></tr>` +
+    skills.map((s, i) => `<tr><td>${esc(s.name)}</td><td>${esc(s.group)}</td>
+      <td><input data-skill="${i}" data-field="damageMul" type="number" step="0.1" value="${s.damageMul}" style="width:70px"></td>
+      <td><input data-skill="${i}" data-field="cooldownMs" type="number" value="${s.cooldownMs}" style="width:80px"></td>
+      <td><input data-skill="${i}" data-field="energyCost" type="number" value="${s.energyCost}" style="width:64px"></td></tr>`).join("") +
+    `</table>`;
+}
+renderSkillEditor();
+$("btn-skill-save").onclick = () => {
+  document.querySelectorAll("#skill-editor input").forEach((input) => {
+    skills[Number(input.dataset.skill)][input.dataset.field] = Number(input.value);
+  });
+  saveSkills(skills);
+  toast("🛠️ Đã lưu skill editor — Practice dùng số mới ngay.");
+};
+$("btn-skill-reset").onclick = () => { resetSkills(); skills = loadSkills(); renderSkillEditor(); toast("Đã khôi phục skill mặc định."); };
+
+// Link mời ?room=CODE
+const inviteRoom = new URLSearchParams(location.search).get("room");
+if (inviteRoom) $("room-code").value = inviteRoom.toUpperCase();
+
+window.__pvp = {
+  state: () => ({ practice, training, online: online.connected,
+    me: me ? { hp: me.hp, maxHp: me.maxHp, combo: me.combo, state: me.state } : null,
+    foe: foe ? { hp: foe.hp, maxHp: foe.maxHp, dead: foe.dead } : null,
+    onlineState, skills: skills.length, profile: profileState() }),
+  startPractice, useSkill, pvpAction,
+};
+feed("⚔️ PvP Pro sẵn sàng. Practice đánh ngay; online cùng server/tài khoản với game chính.");
+</script>
+</body>
+</html>

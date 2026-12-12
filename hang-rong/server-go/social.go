@@ -328,6 +328,11 @@ var readOnlyActions = map[string]bool{
 	// Street battle: chỉ thưởng khi KO mới ghi bền (finishStreetLocked tự markDirty).
 	"streetChallenge": true, "streetHit": true,
 	"streetGuard": true, "streetLeave": true,
+	// Arena: thưởng tự markDirty ở finish/wave/KO.
+	"arenaList": true, "arenaCreate": true, "arenaJoin": true,
+	"arenaQuick": true, "arenaLeave": true, "arenaHit": true,
+	"arenaGuard": true, "arenaPickup": true, "arenaChat": true,
+	"arenaEmote": true,
 }
 
 // socialLocked xử lý 1 action dưới hub.mu, trả reply + các push.
@@ -335,6 +340,7 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 	// streetHit/streetGuard có cooldown riêng từng chiêu phía server nên
 	// không tính vào trần social chung (đánh nhanh hợp lệ >30 action/10s).
 	if msg.Action != "streetHit" && msg.Action != "streetGuard" &&
+		msg.Action != "arenaHit" && msg.Action != "arenaGuard" &&
 		!allowRate(&p.socialAt, now, socialRateMax, socialRateWindow) {
 		return errReply(msg.Action, "rate_limit"), nil
 	}
@@ -411,8 +417,19 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 		reply, pushes = h.socialStreetGuard(p, msg, now)
 	case "streetLeave":
 		reply, pushes = h.socialStreetLeave(p, msg, now)
+	case "arenaList", "arenaCreate", "arenaJoin", "arenaQuick", "arenaLeave",
+		"arenaHit", "arenaGuard", "arenaPickup", "arenaChat", "arenaEmote":
+		reply, pushes = h.socialArena(p, msg, now)
 	case "profileSet":
 		reply = h.socialProfileSet(p, msg)
+	case "titleSelect":
+		reply = h.socialTitleSelect(p, msg)
+	case "titleClaim":
+		reply = h.socialTitleClaim(p, msg)
+	case "xpGain":
+		reply = h.socialXpGain(p, msg, now)
+	case "potentialAlloc":
+		reply = h.socialPotentialAlloc(p, msg)
 	case "rate":
 		reply, pushes = h.socialRate(p, msg)
 	case "tease":
@@ -1333,6 +1350,13 @@ func (h *hub) socialBattle(p *player, msg clientMsg, now time.Time) (map[string]
 			acc.Reputation += 5
 			rewardB = battleReward
 		}
+		if aWin {
+			addAccountXP(target, 15)
+			addAccountXP(acc, 5)
+		} else if bWin {
+			addAccountXP(acc, 15)
+			addAccountXP(target, 5)
+		}
 		push := outMsg{to: h.playersOfLocked(target), payload: eventMsg(
 			map[string]any{"event": "battleResult", "opponent": acc.Name,
 				"win": aWin, "log": log, "reward": rewardA})}
@@ -1464,7 +1488,8 @@ func (h *hub) socialRankings() map[string]any {
 			if i >= 10 {
 				break
 			}
-			out = append(out, map[string]any{"name": acc.Name, "value": value(acc)})
+			out = append(out, map[string]any{"name": acc.Name, "value": value(acc),
+				"level": clampLevel(acc.Level), "titleId": equippedTitleID(acc)})
 		}
 		return out
 	}
@@ -1495,9 +1520,11 @@ func (h *hub) socialRankings() map[string]any {
 		coupleRows = coupleRows[:10]
 	}
 	return okReply("rankings", map[string]any{
+		"level":      top(func(a *account) int64 { return int64(clampLevel(a.Level)) }),
 		"rich":       top(func(a *account) int64 { return a.Cash }),
 		"reputation": top(func(a *account) int64 { return a.Reputation }),
 		"battle":     top(func(a *account) int64 { return int64(a.BattleWins) }),
+		"battleKOs":  top(func(a *account) int64 { return int64(a.BattleKOs) }),
 		"guilds":     guildRows,
 		"couples":    coupleRows,
 	})
@@ -1627,6 +1654,7 @@ func streetStateFor(m *streetMatch, me *streetFighter, last map[string]any, reas
 			"id": f.p.id, "name": f.p.name,
 			"hp": math.Max(0, math.Round(f.hp*10)/10), "maxHp": f.maxHp,
 			"stamina": math.Round(f.stamina), "combo": f.combo,
+			"level": clampLevel(f.p.account.Level), "titleId": equippedTitleID(f.p.account),
 		}
 	}
 	phase := "fighting"
@@ -1674,6 +1702,14 @@ func (h *hub) finishStreetLocked(m *streetMatch, winner *streetFighter, reason s
 		winner.p.account.Cash += streetRewardCash
 		winner.p.account.Reputation += streetRewardRep
 		winner.p.account.BattleWins++
+		addAccountXP(winner.p.account, 20)
+		loser := m.a
+		if loser == winner {
+			loser = m.b
+		}
+		if loser != nil && loser.p.account != winner.p.account {
+			addAccountXP(loser.p.account, 6)
+		}
 		h.markDirtyLocked()
 	}
 	delete(h.streetMatches, m.a.p.id)
@@ -1720,6 +1756,10 @@ func (h *hub) socialStreetChallenge(p *player, msg clientMsg, now time.Time) (ma
 	}
 	if h.streetMatches[p.id] != nil {
 		return errReply("streetChallenge", "already_fighting"), nil
+	}
+	h.arenaMapsLocked()
+	if h.arenaByPlayer[p.id] != nil {
+		return errReply("streetChallenge", "in_arena"), nil
 	}
 	if h.streetMatches[target.id] != nil {
 		return errReply("streetChallenge", "target_busy"), nil

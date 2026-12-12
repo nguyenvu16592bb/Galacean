@@ -1,13 +1,20 @@
 /* Service worker Ông Chủ Chợ Lớn — cache asset để chơi offline sau lần tải đầu. */
-const CACHE = "hangrong-v6";
+const CACHE = "hangrong-v9";
 const CORE = [
   ".", "index.html", "manifest.webmanifest",
   "assets/img/key-art.webp", "assets/img/characters.webp", "assets/img/goods.webp",
   "assets/img/icon-192.png", "assets/img/icon-512.png",
   "assets/models/ong-chu-cho-lon-map.glb",
-  "dist/main.js",
+  "dist/main.js", "dist/data/titles.js", "dist/data/levels.js", "dist/data/bosses.js", "dist/world/aura.js",
   "mapgame/home.html", "mapgame/shop.html", "mapgame/battle.html",
+  "mapgame/boss.html", "mapgame/pvp.html", "mapgame/combo-engine.js",
   "mapgame/common.js", "mapgame/common.css",
+  "mapgame/district.js", "mapgame/district-data.js",
+  "mapgame/pho-co.html", "mapgame/cho-ben-thanh.html", "mapgame/ben-song.html",
+  "mapgame/pho-am-thuc.html", "mapgame/khu-chung-cu.html", "mapgame/lang-que.html",
+  "mapgame/pho-di-bo.html", "mapgame/khu-cong-nhan.html", "mapgame/san-ga.html",
+  "mapgame/bien-du-lich.html",
+  "assets/models/hangrongnhanvatchinhnam_anim.glb",
   "vendor/@galacean/engine/module.js",
   "vendor/@galacean/engine-core/module.js",
   "vendor/@galacean/engine-loader/module.js",
@@ -35,6 +42,10 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== self.location.origin) return;
+  // Code (HTML/JS/CSS): NETWORK-FIRST để không kẹt client cũ (client cũ có
+  // thể không thấy người chơi mới); mất mạng mới dùng cache.
+  // Asset nặng (ảnh/model/vendor): cache-first + cập nhật nền.
+  const isCode = /\.(html|js|css|webmanifest)$/.test(url.pathname) || url.pathname.endsWith("/");
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then((cached) => {
       const network = fetch(e.request)
@@ -46,7 +57,7 @@ self.addEventListener("fetch", (e) => {
           return res;
         })
         .catch(() => cached);
-      return cached || network;
+      return isCode ? network.then((res) => res || cached) : (cached || network);
     })
   );
 });

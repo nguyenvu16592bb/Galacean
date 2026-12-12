@@ -7,6 +7,9 @@
 import { Store, fmt } from "../dist/core/state.js";
 import { BALANCE } from "../dist/data/config.js";
 import { OnlineClient } from "../dist/net/online.js";
+import { MAX_LEVEL, equippedTitle, titleById, titleForLevel, titleTier } from "../dist/data/titles.js";
+
+export { MAX_LEVEL, equippedTitle, titleById, titleForLevel, titleTier };
 
 export { fmt };
 export const store = new Store();
@@ -56,6 +59,9 @@ export function renderNav(current) {
     ["home", "🏮 Sảnh Mapgame", pageHref("home.html")],
     ["shop", "🧺 Chợ bán đồ", pageHref("shop.html")],
     ["battle", "🥊 Đánh nhau đường phố", pageHref("battle.html")],
+    ["districts", "🗺️ 10 khu phố", pageHref("home.html#districts")],
+    ["boss", "👑 Đánh Boss", pageHref("boss.html")],
+    ["pvp", "⚔️ PvP Pro", pageHref("pvp.html")],
   ];
   const nav = document.createElement("nav");
   nav.className = "mg-nav";
@@ -67,16 +73,53 @@ export function renderNav(current) {
   return nav;
 }
 
+export function myTitle() { return equippedTitle(store.s.level, store.s.selectedTitle); }
+
 export function refreshCash() {
   const el = $("mg-cash");
-  if (el) el.textContent = `💰 ${fmt(store.s.cash)}`;
+  if (el) {
+    const t = myTitle();
+    el.innerHTML = `💰 ${fmt(store.s.cash)} · <span style="color:${titleTier(t.level).color};font-weight:900">${t.icon} Lv${store.s.level} ${esc(t.name)}</span>`;
+  }
+}
+
+/** Nhãn danh hiệu trên đầu (mapgame): dòng danh hiệu màu bậc + Lv + tên. */
+export function titleLabelHtml(name, level, titleId) {
+  const t = titleById(titleId) ?? titleForLevel(level ?? 1);
+  const tier = titleTier(t.level);
+  return `<span style="display:block;color:${tier.color};font-weight:900;${tier.glow ? `text-shadow:0 0 10px ${tier.color}` : ""}">${t.icon} ${esc(t.name)}</span>` +
+    `<span style="display:block">Lv${level ?? 1} · ${esc(name)}</span>`;
+}
+
+/** Cộng EXP: online qua xpGain server kẹp trần, offline local. Bán hàng
+ *  online server tự cộng trong tx (transact đồng bộ cấp về). */
+export async function gainXp(amount, source) {
+  const prev = store.s.level;
+  if (online.connected) {
+    const res = await online.social("xpGain", { source, amount });
+    if (!res?.ok) return false;
+    store.s.level = Number(res.level ?? store.s.level);
+    store.s.xp = Number(res.xp ?? store.s.xp);
+  } else {
+    store.addXp(amount);
+  }
+  store.save();
+  refreshCash();
+  if (store.s.level > prev) {
+    const t = titleForLevel(store.s.level);
+    toast(`🏅 Lên cấp ${store.s.level}! Danh hiệu: ${t.icon} ${t.name}`, 5200);
+    return true;
+  }
+  return false;
 }
 
 /**
  * Nối online như game chính. onWelcome: server là nguồn chân lý tiền/kho
  * (ghi đè local + báo nếu lệch). Trả false nếu không có URL (offline).
  */
+let lifecycleInstalled = false;
 export function connectOnline(area, hooks = {}) {
+  if (!lifecycleInstalled) { lifecycleInstalled = true; online.installLifecycleHooks(); }
   const url = wsUrl();
   online.area = area;
   if (!url) {
@@ -93,6 +136,17 @@ export function connectOnline(area, hooks = {}) {
     const diverged = localCash !== account.cash || localStock !== serverStock;
     store.s.cash = account.cash;
     store.s.inventory = { ...account.inventory };
+    if (typeof account.level === "number" && account.level >= 1) {
+      store.s.level = Math.min(MAX_LEVEL, account.level);
+      store.s.xp = Number(account.xp ?? store.s.xp);
+      if (account.selectedTitle !== undefined) store.s.selectedTitle = account.selectedTitle;
+      if (account.potential) store.s.potential = account.potential;
+      if (account.bossKills) store.s.bossKills = account.bossKills;
+      if (account.bossBestMs) store.s.bossBestMs = account.bossBestMs;
+      if (Array.isArray(account.titleRewards)) {
+        store.s.titleRewardsClaimed = [...new Set([...(store.s.titleRewardsClaimed ?? []), ...account.titleRewards])];
+      }
+    }
     store.save();
     refreshCash();
     if (diverged) {
@@ -104,6 +158,7 @@ export function connectOnline(area, hooks = {}) {
     });
     hooks.onWelcome?.(account);
   };
+  online.helloProfile = { level: store.s.level, xp: store.s.xp, selectedTitle: store.s.selectedTitle ?? "" };
   online.connect(url, store.s.name, store.s.appearance.gender === "nu" ? 0 : 1, store.s.token);
   return true;
 }
@@ -125,8 +180,13 @@ export async function transact(kind, label, amount, itemId = "", qtyDelta = 0) {
       return false;
     }
     const beforeCash = store.s.cash;
+    const prevLevel = store.s.level;
     store.s.cash = res.cash;
     store.s.inventory = { ...res.inventory };
+    if (typeof res.level === "number" && res.level >= 1) {
+      store.s.level = Math.min(MAX_LEVEL, res.level);
+      store.s.xp = Number(res.xp ?? store.s.xp);
+    }
     if (kind === "sell") { store.s.today.revenue += amount; store.s.totals.revenue += amount; }
     if (kind === "buy") store.s.today.purchase += -amount;
     if (["rent", "fine", "baoke", "transport"].includes(kind)) store.s.today.operating += -amount;
@@ -135,6 +195,10 @@ export async function transact(kind, label, amount, itemId = "", qtyDelta = 0) {
     if (store.s.history.length > 200) store.s.history.length = 200;
     store.save();
     refreshCash();
+    if (store.s.level > prevLevel) {
+      const t = titleForLevel(store.s.level);
+      toast(`🏅 Lên cấp ${store.s.level}! Danh hiệu: ${t.icon} ${t.name}`, 5200);
+    }
     return true;
   }
   const ok = store.applyTx(kind, label, amount, itemId || undefined, qtyDelta);
@@ -166,7 +230,8 @@ export function myStats() {
 
 export function profileState() {
   return {
-    created: store.s.created, name: store.s.name, level: store.s.level,
+    created: store.s.created, name: store.s.name, level: store.s.level, xp: store.s.xp,
+    title: myTitle(), selectedTitle: store.s.selectedTitle ?? "",
     cash: store.s.cash, reputation: store.s.reputation,
     beauty: store.beauty, intelligence: store.intelligence,
     healthMax: store.healthMax, damage: store.damage, defense: store.defense,

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>🛡️ Neighbor Admin — Ông Chủ Chợ Lớn</title>
+<style>body{font-family:system-ui,sans-serif;background:#1d2b12;color:#fff8ee;margin:0}
+#stage{max-width:900px;margin:0 auto;padding:10px;box-sizing:border-box}
+button,input{font:inherit;border-radius:10px;border:2px solid #d8ecc0;padding:8px 12px;background:#fff8ee;color:#2c3a1c;font-weight:700}
+pre{white-space:pre-wrap;word-break:break-word;font-size:13px}</style></head>
+<body><div id="stage"><h1>🛡️ Neighbor Admin Dashboard</h1>
+<p>Token: biến môi trường <code>NEIGHBOR_ADMIN_TOKEN</code>. Chưa nối route
+<code>/neighbor/</code> thì API 404 — trang báo thật.</p>
+<input id="token" type="password" placeholder="X-Neighbor-Admin token">
+<button id="btn-load">Tải tổng quan</button>
+<pre id="out">Chưa tải.</pre></div>
+<script>
+document.getElementById("btn-load").onclick=async()=>{
+  const res=await fetch("/neighbor/admin/overview",
+    {headers:{"X-Neighbor-Admin":document.getElementById("token").value}});
+  document.getElementById("out").textContent=res.status+" "+(await res.text());
+};
+window.__neighborAdmin={ready:true};
+</script></body></html>

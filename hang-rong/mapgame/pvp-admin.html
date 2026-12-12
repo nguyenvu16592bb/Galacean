@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>🛠️ PvP Admin — Ông Chủ Chợ Lớn</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { font-family: system-ui, sans-serif; background: #2b1608; color: #fff8ee; margin: 0; }
+  #wrap { max-width: 900px; margin: 0 auto; padding: 14px; box-sizing: border-box; }
+  .card { background: rgba(255,248,238,.1); border: 1px solid rgba(255,248,238,.35);
+    border-radius: 14px; padding: 12px; margin: 10px 0; }
+  button, input { font: inherit; border-radius: 12px; border: 2px solid #f0dcc0;
+    padding: 8px 12px; background: #fff8ee; color: #3a2a1c; font-weight: 700; }
+  pre { white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+  .muted { opacity: .8; font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1>🛠️ PvP Admin</h1>
+  <p class="muted">Quản trị PvP Pro trên <b>cùng server Go</b> (REST /pvp/admin/*).
+    Cần token admin đặt bằng biến môi trường <code>PVP_ADMIN_TOKEN</code> phía server;
+    token chỉ gửi trong header, không lưu vào trang. Mọi thao tác ghi audit log.</p>
+  <div class="card">
+    <input id="token" type="password" placeholder="Token admin" style="width:min(320px,80%)">
+    <button id="btn-overview">Tổng quan trận/phòng/báo cáo</button>
+    <button id="btn-season">Mở mùa mới</button>
+  </div>
+  <div class="card">
+    <b>Cấu hình</b>
+    <div style="margin:8px 0">
+      Hệ số thưởng <input id="reward-mul" type="number" step="0.1" value="1" style="width:80px">
+      MMR K <input id="mmr-k" type="number" value="24" style="width:80px">
+      <button id="btn-config">Lưu cấu hình</button>
+    </div>
+    <b>Hình phạt</b>
+    <div style="margin:8px 0">
+      <input id="penalty-name" placeholder="Tên người chơi">
+      <input id="penalty-reason" placeholder="Lý do">
+      <button id="btn-penalty">Ghi hình phạt</button>
+    </div>
+  </div>
+  <div class="card"><b>Kết quả</b><pre id="out">Chưa tải. Nếu server chưa nối route PvP, trang sẽ báo lỗi thật thay vì dữ liệu giả.</pre></div>
+  <p><a href="pvp.html" style="color:#ffd43b">← Về PvP Pro</a></p>
+</div>
+<script type="module">
+import { renderNav } from "./common.js";
+renderNav("battle");
+const $ = (id) => document.getElementById(id);
+async function admin(action, body) {
+  const res = await fetch(`/pvp/admin/${action}`, {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json", "X-PvP-Admin": $("token").value },
+    body: body ? JSON.stringify(body) : undefined,
+  }).catch((e) => ({ ok: false, status: 0, json: async () => ({ reason: String(e) }) }));
+  const data = await res.json().catch(() => ({}));
+  $("out").textContent = `HTTP ${res.status}\n` + JSON.stringify(data, null, 2);
+  return data;
+}
+$("btn-overview").onclick = () => admin("overview");
+$("btn-season").onclick = () => admin("season", {});
+$("btn-config").onclick = () => admin("config", {
+  rewardMul: Number($("reward-mul").value), mmrK: Number($("mmr-k").value) });
+$("btn-penalty").onclick = () => admin("penalty", {
+  name: $("penalty-name").value, reason: $("penalty-reason").value, at: Date.now() });
+window.__pvpAdmin = { admin };
+</script>
+</body>
+</html>

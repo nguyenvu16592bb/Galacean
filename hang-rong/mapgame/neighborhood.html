@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>🏘️ Khu phố & Hàng xóm — Ông Chủ Chợ Lớn</title>
+<meta name="description" content="Neighbor System Pro: nhà riêng, hàng xóm người thật cùng khu, ghé thăm, mua gian hàng xóm, giúp đỡ, trang trí, công trình cộng đồng — chung một server.">
+<link rel="stylesheet" href="common.css">
+<style>
+  body{margin:0;font-family:system-ui,sans-serif;background:#1d2b12;color:#fff8ee}
+  #stage{max-width:980px;margin:0 auto;padding:8px;box-sizing:border-box}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+  button,select,input{font:inherit;border-radius:12px;border:2px solid #d8ecc0;padding:8px 12px;background:#fff8ee;color:#2c3a1c;font-weight:700;max-width:100%;box-sizing:border-box}
+  button.primary{background:#58a832;color:#fff;border-color:#58a832}
+  button.sel{background:#ffb300}
+  .card{background:rgba(255,248,238,.1);border:1px solid rgba(255,248,238,.35);border-radius:14px;padding:10px 12px;margin:8px 0}
+  .muted{opacity:.85;font-size:13px}
+  .tabs{display:flex;gap:6px;flex-wrap:wrap}
+  .list{max-height:340px;overflow-y:auto;font-size:14px}
+  .item{padding:6px 4px;border-bottom:1px solid rgba(255,248,238,.18)}
+  #map{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+  .lot{background:rgba(255,248,238,.14);border-radius:10px;padding:8px 4px;text-align:center;font-size:12px;min-height:64px}
+  .lot.me{outline:3px solid #ffb300}
+  #grid{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;max-width:480px}
+  .cell{background:rgba(255,248,238,.16);border-radius:8px;min-height:44px;display:flex;align-items:center;justify-content:center;font-size:20px;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="stage">
+  <h1 style="margin:6px 0">🏘️ Khu phố & Hàng xóm</h1>
+  <div class="muted" id="status">Đang nối server chung…</div>
+  <p class="muted">Hàng xóm là <b>người chơi thật</b> (2 tab cùng máy / online máy khác, nhà cạnh nhau cùng khu).
+  NPC ghi rõ 🤖 NPC. Nhà/gian người thật bền khi họ offline để thăm/mua theo quyền.</p>
+  <div class="tabs" id="tabs"></div>
+
+  <section class="card" data-tab="map">
+    <b>🗺️ Bản đồ khu phố (14 khu)</b>
+    <div class="row">
+      <select id="district"></select>
+      <button id="btn-map" class="primary">Xem khu</button>
+      <span class="muted" id="district-info"></span>
+    </div>
+    <div id="map"></div>
+    <div id="npcs" class="muted" style="margin-top:8px"></div>
+    <div class="row">
+      <select id="house-type"></select>
+      <button id="btn-claim" class="primary">🏠 Mua lô + nhà ở khu này</button>
+    </div>
+  </section>
+
+  <section class="card" data-tab="neighbors" hidden>
+    <b>👥 Hàng xóm người thật + gợi ý</b>
+    <div id="neighbors-view" class="list"></div>
+    <div class="row">
+      <input id="nb-target" placeholder="Tên hàng xóm">
+      <button id="btn-request">Kết hàng xóm</button>
+      <button id="btn-accept">Nhận lời kết (tên ở ô trên)</button>
+      <button id="btn-visit">🏠 Ghé thăm</button>
+    </div>
+    <div id="visit-view" class="muted"></div>
+    <div class="row">
+      <input id="buy-item" placeholder="Mã hàng (vd tra-da)">
+      <input id="buy-qty" type="number" value="1" min="1" max="100" style="width:80px">
+      <button id="btn-buy" class="primary">🛒 Mua ở gian hàng xóm</button>
+    </div>
+    <div class="row">
+      <select id="help-task"></select>
+      <button id="btn-help">🤝 Giúp hàng xóm</button>
+      <input id="mail-text" placeholder="Thư/quà hộp thư nhà">
+      <button id="btn-mail">📬 Để hộp thư</button>
+      <button id="btn-mailbox">Hộp thư của tôi</button>
+    </div>
+  </section>
+
+  <section class="card" data-tab="house" hidden>
+    <b>🏠 Nhà của tôi + trang trí (grid 8×6, snap, xoay 90°, undo/redo)</b>
+    <div id="my-house" class="muted">Đang tải…</div>
+    <div class="row">
+      <select id="decor-item"></select>
+      <label><input type="checkbox" id="decor-rot"> Xoay 90°</label>
+      <button id="btn-undo">↩️ Undo</button>
+      <button id="btn-redo">↪️ Redo</button>
+      <span class="muted">Bấm ô trống để đặt, bấm ô có đồ để gỡ. Khách không sửa được đồ chủ (server chặn).</span>
+    </div>
+    <div id="grid"></div>
+    <div class="row">
+      <label>Cho thăm <select id="visit-perm">
+        <option value="everyone">Mọi người</option><option value="neighbors">Hàng xóm</option>
+        <option value="friends">Bạn bè</option><option value="nobody">Không ai</option></select></label>
+      <label><input type="checkbox" id="shop-open" checked> Mở gian hàng</label>
+      <button id="btn-quest">🎁 Nhiệm vụ hàng xóm</button>
+    </div>
+  </section>
+
+  <section class="card" data-tab="community" hidden>
+    <b>🌳 Cộng đồng: bảng tin · công trình · sự kiện · xếp hạng · showcase</b>
+    <div class="row">
+      <input id="board-text" placeholder="Đăng bảng tin khu…" style="flex:1;min-width:160px">
+      <button id="btn-board">Đăng</button>
+    </div>
+    <div id="board-view" class="list"></div>
+    <div class="row">
+      <select id="building"></select>
+      <input id="donate" type="number" value="50000" style="width:110px">
+      <button id="btn-donate">Quyên công trình</button>
+    </div>
+    <div class="row">
+      <select id="event-kind"></select>
+      <button id="btn-event-create">Tạo sự kiện khu</button>
+    </div>
+    <div id="events-view" class="list"></div>
+    <div id="rankings-view" class="muted"></div>
+    <div id="showcase-view" class="list"></div>
+  </section>
+
+  <section class="card" data-tab="notify" hidden>
+    <b>🔔 Thông báo hàng xóm</b>
+    <div class="row"><button id="btn-notify-read">Đã đọc tất cả</button></div>
+    <div id="notify-view" class="list"></div>
+  </section>
+</div>
+
+<script type="module">
+import { $, esc, store, online, connectOnline, renderNav, toast, fmt } from "./common.js";
+import { NB_DISTRICTS, NB_HOUSE_TYPES, NB_DECOR, NB_HELP_TASKS } from "./neighbor-core.js";
+
+renderNav("neighborhood");
+let blockedRoute = false;
+let myDecor = [];
+const undoStack = [], redoStack = [];
+const TABS = [["map", "🗺️ Bản đồ"], ["neighbors", "👥 Hàng xóm"],
+  ["house", "🏠 Nhà tôi"], ["community", "🌳 Cộng đồng"], ["notify", "🔔 Thông báo"]];
+$("tabs").innerHTML = TABS.map(([k, l], i) =>
+  `<button data-tab-btn="${k}" class="${i === 0 ? "sel" : ""}">${l}</button>`).join("");
+for (const btn of document.querySelectorAll("[data-tab-btn]")) {
+  btn.onclick = () => {
+    for (const b of document.querySelectorAll("[data-tab-btn]")) b.classList.toggle("sel", b === btn);
+    for (const s of document.querySelectorAll("[data-tab]")) s.hidden = s.dataset.tab !== btn.dataset.tabBtn;
+    refresh();
+  };
+}
+$("district").innerHTML = NB_DISTRICTS.map((d) => `<option value="${d}">${d}</option>`).join("");
+$("house-type").innerHTML = NB_HOUSE_TYPES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+$("decor-item").innerHTML = NB_DECOR.map((d) => `<option>${d}</option>`).join("");
+$("help-task").innerHTML = NB_HELP_TASKS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+
+async function nb(action, payload = {}) {
+  if (!online.connected) { toast("Chưa nối server — hàng xóm người thật cần server chung."); return null; }
+  const res = await online.social(action, payload);
+  if (res?.ok === false && res.reason === "unknown_action") {
+    blockedRoute = true;
+    $("status").textContent = "⚠️ Server chưa nối route Neighbor Pro (cần phê duyệt 2 điểm nối file cũ — docs/neighbor/INTEGRATION.md). Không dữ liệu giả.";
+  }
+  return res;
+}
+
+function renderGrid() {
+  $("grid").innerHTML = Array.from({ length: 48 }, (_, i) => {
+    const d = myDecor.find((x) => x.y * 8 + x.x === i);
+    return `<div class="cell" data-cell="${i}" title="${d ? esc(d.item) : "ô trống"}">${d ? esc(d.item.split(" ")[0]) : "·"}</div>`;
+  }).join("");
+  for (const cell of document.querySelectorAll("[data-cell]")) {
+    cell.onclick = async () => {
+      const i = Number(cell.dataset.cell);
+      const existing = myDecor.find((x) => x.y * 8 + x.x === i);
+      undoStack.push(JSON.stringify(myDecor)); redoStack.length = 0;
+      const res = existing
+        ? await nb("nbDecorate", { id: "remove", qty: i })
+        : await nb("nbDecorate", { id: "place", text: $("decor-item").value, qty: i,
+            accept: $("decor-rot").checked });
+      if (res?.ok) { myDecor = res.house.decor || []; renderGrid(); refreshHouse(res.house); }
+      else if (res) toast(`🚫 Trang trí thất bại (${res.reason})`);
+    };
+  }
+}
+function refreshHouse(house) {
+  if (!house) { $("my-house").textContent = "Chưa có nhà — mua lô ở tab Bản đồ."; return; }
+  myDecor = house.decor || myDecor;
+  $("my-house").innerHTML = `🏠 <b>${esc(house.owner)}</b> · ${esc(house.type)} · ${esc(house.district)}
+    lô ${house.lot} (instance ${house.instance}) · Điểm trang trí <b>${house.score}</b> · Lượt thăm ${house.visits}`;
+  renderGrid();
+}
+
+async function refresh() {
+  if (!online.connected) { $("status").textContent = "Chưa nối server chung."; return; }
+  if (!blockedRoute) $("status").textContent = `🟢 Online server chung · ${store.s.name} · Lv${store.s.level}`;
+  const map = await nb("nbMap", { channel: $("district").value });
+  if (map?.ok) {
+    $("district").innerHTML = map.districts.map((d) =>
+      `<option value="${d.id}" ${d.id === map.district ? "selected" : ""}>${esc(d.name)}</option>`).join("");
+    $("district-info").textContent = `Cấp khu ${map.level} · ${map.houses.length} nhà người thật`;
+    const byLot = new Map(map.houses.map((h) => [h.lot, h]));
+    $("map").innerHTML = Array.from({ length: 24 }, (_, lot) => {
+      const h = byLot.get(lot);
+      if (!h) return `<div class="lot">Lô ${lot}<br>🌱 trống</div>`;
+      return `<div class="lot ${h.owner === store.s.name ? "me" : ""}">🏠 <b>${esc(h.owner)}</b>
+        <br>${h.online ? "🟢 online" : "⚪ offline"} · Lv${h.level}
+        <br>⭐${h.score} · 👣${h.visits}</div>`;
+    }).join("");
+    $("npcs").innerHTML = "🤖 NPC bổ sung: " + (map.npcs || []).map((n) =>
+      `${esc(n.name)} (${esc(n.personality)}, ${esc(n.state)} @ ${esc(n.place)})`).join(" · ");
+    $("building").innerHTML = (map.buildingKinds || []).map((b) => `<option>${esc(b)}</option>`).join("");
+    refreshHouse(map.myHouse ? { ...map.myHouse, decor: map.myHouse.decor } : null);
+  }
+  const nbs = await nb("nbNeighbors", {});
+  if (nbs?.ok) {
+    $("neighbors-view").innerHTML =
+      `<div class="item">🔥 Streak hoạt động: ${nbs.streak} ngày · Lời kết chờ: ${(nbs.requests || []).map(esc).join(", ") || "—"}</div>` +
+      (nbs.neighbors || []).map((n) =>
+        `<div class="item">🧑 <b>${esc(n.name)}</b> ${n.online ? "🟢" : "⚪"} Lv${n.level}
+         · ${esc(n.why)}${n.district ? ` · ${esc(n.district)} lô ${n.lot}` : ""}
+         · thân ${n.relation} (${esc(n.tier)}) ${n.isNeighbor ? "· ✅ hàng xóm" : ""}</div>`).join("") +
+      (nbs.npcs || []).map((n) =>
+        `<div class="item">🤖 NPC <b>${esc(n.name)}</b> (${esc(n.personality)}) · ${esc(n.state)} @ ${esc(n.place)}</div>`).join("");
+  }
+  const board = await nb("nbBoardList", {});
+  if (board?.ok) $("board-view").innerHTML = (board.board || []).map((p) =>
+    `<div class="item"><b>${esc(p.from)}</b>: ${esc(p.text)}</div>`).join("") ||
+    `<div class="item muted">Chưa có tin.</div>`;
+  const events = await nb("nbEventList", {});
+  if (events?.ok) {
+    $("event-kind").innerHTML = (events.kinds || []).map((k) => `<option>${esc(k)}</option>`).join("");
+    $("events-view").innerHTML = (events.events || []).map((e) =>
+      `<div class="item">🎉 <b>${esc(e.kind)}</b> @ ${esc(e.district)} · chủ ${esc(e.host)}
+       · ${(e.joined || []).length} người <button data-ev="${esc(e.id)}">Tham gia</button></div>`).join("");
+    for (const b of document.querySelectorAll("[data-ev]"))
+      b.onclick = async () => { await nb("nbEventJoin", { id: b.dataset.ev }); refresh(); };
+  }
+  const rank = await nb("nbRankings", {});
+  if (rank?.ok) $("rankings-view").textContent =
+    `🏆 Trang trí: ${(rank.decor || []).slice(0, 3).map((r) => `${r.name} ${r.value}`).join(", ") || "—"}` +
+    ` · Giúp đỡ: ${(rank.help || []).slice(0, 3).map((r) => `${r.name} ${r.value}`).join(", ") || "—"}` +
+    ` · Bán gian: ${(rank.sales || []).slice(0, 3).map((r) => `${r.name} ${fmt(r.value)}`).join(", ") || "—"}`;
+  const show = await nb("nbShowcase", {});
+  if (show?.ok) $("showcase-view").innerHTML = (show.showcase || []).map((h) =>
+    `<div class="item">🏡 <b>${esc(h.owner)}</b> ${esc(h.district)} lô ${h.lot} · ⭐${h.score} · ${h.online ? "🟢" : "⚪"}</div>`).join("");
+  const notify = await nb("nbNotifyList", {});
+  if (notify?.ok) $("notify-view").innerHTML =
+    `<div class="item">Chưa đọc: <b>${notify.unread}</b></div>` +
+    (notify.notifies || []).map((n) =>
+      `<div class="item">${n.read ? "" : "🔴 "}<b>${esc(n.kind)}</b> ${esc(n.text)}</div>`).join("");
+}
+
+$("btn-map").onclick = refresh;
+$("district").onchange = refresh;
+$("btn-claim").onclick = async () => {
+  const res = await nb("nbHouseClaim", { channel: $("district").value, id: $("house-type").value });
+  if (res?.ok) toast(`🏠 Đã mua nhà lô ${res.house.lot}!`);
+  else if (res) toast(`🚫 Mua nhà thất bại (${res.reason})`);
+  refresh();
+};
+$("btn-request").onclick = async () => { await nb("nbRequest", { target: $("nb-target").value.trim() }); refresh(); };
+$("btn-accept").onclick = async () => {
+  await nb("nbRequestRespond", { target: $("nb-target").value.trim(), accept: true }); refresh();
+};
+$("btn-visit").onclick = async () => {
+  const res = await nb("nbVisit", { target: $("nb-target").value.trim() });
+  $("visit-view").innerHTML = res?.ok
+    ? `🏠 Nhà <b>${esc(res.house.owner)}</b> ${res.house.online ? "🟢 online" : "⚪ offline (nhà vẫn thăm/mua được)"}
+       · ⭐${res.house.score}<br>Gian hàng: ${(res.shop || []).map((s) =>
+         `${esc(s.itemId)} ×${s.qty} · ${fmt(s.price)}`).join(", ") || "đóng/trống"}`
+    : `🚫 Không thăm được (${res?.reason ?? "offline"})`;
+};
+$("btn-buy").onclick = async () => {
+  const res = await nb("nbShopBuy", { target: $("nb-target").value.trim(),
+    itemId: $("buy-item").value.trim(), qty: Number($("buy-qty").value) || 0 });
+  if (res?.ok) toast(`🛒 Đã mua, tổng ${fmt(res.total)} — tiền vào chủ gian kể cả khi họ offline.`);
+  else if (res) toast(`🚫 Mua thất bại (${res.reason})`);
+  refresh();
+};
+$("btn-help").onclick = async () => {
+  const res = await nb("nbHelp", { target: $("nb-target").value.trim(), id: $("help-task").value });
+  if (res?.ok) toast(`🤝 Đã giúp! Thưởng ${fmt(res.reward)}`);
+  else if (res) toast(`🚫 Giúp thất bại (${res.reason})`);
+  refresh();
+};
+$("btn-mail").onclick = async () => {
+  await nb("nbGiftMailbox", { target: $("nb-target").value.trim(), text: $("mail-text").value });
+};
+$("btn-mailbox").onclick = async () => {
+  const res = await nb("nbMailbox", {});
+  if (res?.ok) toast(`📬 Hộp thư: ${(res.mail || []).join(" | ") || "trống"}`, 6000);
+};
+$("btn-undo").onclick = async () => {
+  const prev = undoStack.pop();
+  if (!prev) return;
+  redoStack.push(JSON.stringify(myDecor));
+  await nb("nbDecorate", { id: "clear" });
+  for (const d of JSON.parse(prev))
+    await nb("nbDecorate", { id: "place", text: d.item, qty: d.y * 8 + d.x, accept: d.rot === 90 });
+  refresh();
+};
+$("btn-redo").onclick = async () => {
+  const next = redoStack.pop();
+  if (!next) return;
+  undoStack.push(JSON.stringify(myDecor));
+  await nb("nbDecorate", { id: "clear" });
+  for (const d of JSON.parse(next))
+    await nb("nbDecorate", { id: "place", text: d.item, qty: d.y * 8 + d.x, accept: d.rot === 90 });
+  refresh();
+};
+$("visit-perm").onchange = async () => { await nb("nbHouseSet", { id: "visitPerm", channel: $("visit-perm").value }); };
+$("shop-open").onchange = async () => { await nb("nbHouseSet", { id: "shopOpen", accept: $("shop-open").checked }); };
+$("btn-quest").onclick = async () => {
+  const res = await nb("nbQuestClaim", {});
+  if (res?.ok) toast(`🎁 Nhiệm vụ hàng xóm +${fmt(res.reward)}`);
+  else if (res) toast(`🚫 Chưa đủ điều kiện (${res.reason})`);
+};
+$("btn-board").onclick = async () => { await nb("nbBoardPost", { text: $("board-text").value }); refresh(); };
+$("btn-donate").onclick = async () => {
+  await nb("nbBuildingDonate", { channel: $("district").value, text: $("building").value,
+    cash: Number($("donate").value) || 0 });
+  refresh();
+};
+$("btn-event-create").onclick = async () => {
+  await nb("nbEventCreate", { channel: $("district").value, text: $("event-kind").value });
+  refresh();
+};
+$("btn-notify-read").onclick = async () => { await nb("nbNotifyRead", {}); refresh(); };
+
+connectOnline("neighborhood", {
+  onSocial: (msg) => { if (String(msg.event || "").startsWith("NEIGHBOR_")) refresh(); },
+});
+renderGrid();
+setTimeout(refresh, 1200);
+window.__neighbor = { state: () => ({ online: online.connected, blockedRoute,
+  name: store.s.name, level: store.s.level }), refresh, nb };
+</script>
+</body>
+</html>

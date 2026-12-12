@@ -6,7 +6,7 @@
  * net/ (online), ui/ (ui).
  */
 import { Camera, Color, Ray, Script, Vector2, Vector3, WebGLEngine } from "@galacean/engine";
-import { GOODS, GOOD_BY_ID, iconStyle } from "./data/catalog.js";
+import { GOODS, GOOD_BY_ID, goodIconHtml } from "./data/catalog.js";
 import { ACHIEVEMENTS, AREAS, BALANCE, DAILY_QUESTS, DECORS, DISTRICTS, FASHION, FIGHTERS, NEIGHBORS, STALL_TIERS, } from "./data/config.js";
 import { Store, fmt } from "./core/state.js";
 import { audio, haptic } from "./core/audio.js";
@@ -19,6 +19,9 @@ import { OAN_LABEL, oanTuTi, simulateBattle } from "./social/battle.js";
 import { OnlineClient } from "./net/online.js";
 import { UI, esc } from "./ui/ui.js";
 import { ACTOR_RADIUS, buildColliders, collides, moveWithCollision, nearestFreePoint, steerTarget, } from "./world/collision.js";
+import { MAX_LEVEL, TITLES, equippedTitle, titleById, titleForLevel, titleTier } from "./data/titles.js";
+import { LEVEL_TABLE } from "./data/levels.js";
+import { buildAura } from "./world/aura.js";
 const $ = (id) => document.getElementById(id);
 const SLOT_XS = [-20, -12, -4, 4, 12, 20];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -75,6 +78,10 @@ class Game {
         this.destMarker = null;
         this.destMarkerT = 0;
         this.playerLabel = null;
+        this.playerAura = null;
+        this.playerAuraKey = "";
+        this.auraPreviewUntil = 0;
+        this.auraPreviewTitleId = "";
         this.bubbleAnchors = new Map();
         // ---------------- Sự kiện đời thường ----------------
         this.fining = false;
@@ -85,7 +92,10 @@ class Game {
         return Math.round((250000 + (store.s.day - 1) * 120000) * store.district().customerMul);
     }
     hour() {
-        return BALANCE.dayStartHour + this.dayT * (BALANCE.dayEndHour - BALANCE.dayStartHour);
+        // Online: giờ chuẩn server (performance.now nội suy, tab nền rAF treo
+        // vẫn đúng); offline: dayT local.
+        const t = (online.connected ? online.gameDayTNow(BALANCE.dayLengthSec) : null) ?? this.dayT;
+        return BALANCE.dayStartHour + t * (BALANCE.dayEndHour - BALANCE.dayStartHour);
     }
     weatherLabel() {
         return store.s.weather === "mua" ? "🌧️ Mưa" : store.s.weather === "nang-gat" ? "☀️ Nắng gắt" : "🌤️ Nắng đẹp";
@@ -149,6 +159,7 @@ class Game {
         step(80, "Chuẩn bị gian hàng…");
         this.wireUi();
         this.wireInput();
+        online.installLifecycleHooks();
         this.wireOnline();
         this.refreshHud();
         this.refreshShelf();
@@ -172,7 +183,19 @@ class Game {
     }
     registerPwa() {
         if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-            navigator.serviceWorker.register("sw.js").catch(() => { });
+            navigator.serviceWorker.register("sw.js").then((reg) => {
+                // Bản mới sẵn sàng: báo người chơi tải lại để không kẹt client cũ
+                // (client cũ có thể không thấy người chơi/client mới).
+                reg.addEventListener("updatefound", () => {
+                    const sw = reg.installing;
+                    sw?.addEventListener("statechange", () => {
+                        if (sw.state === "installed" && navigator.serviceWorker.controller) {
+                            ui?.toast("🔄 Có bản cập nhật mới! Tải lại trang để chơi bản mới nhất.", 9000);
+                        }
+                    });
+                });
+                void reg.update().catch(() => { });
+            }).catch(() => { });
         }
     }
     buildWorld() {
@@ -210,6 +233,9 @@ class Game {
             this.playerLabel = this.makeLabel(store.s.name);
             this.playerLabel.classList.add("player-tag");
         }
+        this.playerAura = null;
+        this.playerAuraKey = "";
+        this.refreshPlayerTitle(true);
         this.buildCart();
     }
     /**
@@ -300,8 +326,89 @@ class Game {
         $("bubbles").appendChild(el);
         return el;
     }
+    /** Nhãn trên đầu: dòng danh hiệu màu theo bậc + Lv + tên (không che bong bóng rao/chat ở trên). */
+    titleLabelHtml(name, level, titleId) {
+        const t = titleById(titleId) ?? titleForLevel(level);
+        const tier = titleTier(t.level);
+        return `<span class="title-line${tier.glow ? " title-glow" : ""}" style="color:${tier.color}">${t.icon} ${esc(t.name)}</span>` +
+            `<span class="name-line">Lv${level} · ${esc(name)}</span>`;
+    }
+    myTitle() { return equippedTitle(store.s.level, store.s.selectedTitle); }
+    /** Cập nhật nhãn + HUD + hào quang của mình theo danh hiệu đang đeo. */
+    refreshPlayerTitle(forceAura = false) {
+        const t = this.myTitle();
+        if (this.playerLabel) {
+            this.playerLabel.innerHTML = this.titleLabelHtml(store.s.name, store.s.level, t.id);
+        }
+        const hudTitle = document.getElementById("hud-title");
+        if (hudTitle) {
+            const tier = titleTier(t.level);
+            hudTitle.textContent = `${t.icon} ${t.name}`;
+            hudTitle.style.color = tier.color;
+            hudTitle.classList.toggle("title-glow", tier.glow);
+        }
+        const preview = this.auraPreviewTitleId && this.time < this.auraPreviewUntil
+            ? titleById(this.auraPreviewTitleId) : null;
+        const auraTitle = preview ?? t;
+        const key = `${auraTitle.id}|${store.s.auraOn !== false}|${this.quality}|${this.area}`;
+        if (!forceAura && key === this.playerAuraKey)
+            return;
+        this.playerAuraKey = key;
+        if (this.playerAura) {
+            this.playerAura.destroy();
+            this.playerAura = null;
+        }
+        if (store.s.auraOn === false || !this.player)
+            return;
+        // Trong quán cà phê (không gian hẹp) giảm hào quang cho đỡ che người.
+        const quality = this.area === "cafe" ? Math.min(1, this.quality) : this.quality;
+        this.playerAura = buildAura(this.engine, this.player.root, titleTier(auraTitle.level), quality);
+    }
+    /** Thông báo lên cấp + mở danh hiệu mới (âm thanh, confetti, bong bóng). */
+    notifyLevelUp(prevLevel) {
+        if (store.s.level <= prevLevel)
+            return;
+        const before = titleForLevel(prevLevel);
+        const now = titleForLevel(store.s.level);
+        const newTitle = now.id !== before.id;
+        ui.toast(newTitle
+            ? `🏅 Lên cấp ${store.s.level}! Mở danh hiệu mới: ${now.icon} ${now.name}${now.reward ? ` — vào Hồ sơ nhận thưởng ${fmt(now.reward)}!` : ""}`
+            : `🎉 Lên cấp ${store.s.level}!`, 5200);
+        audio.happy();
+        this.confetti();
+        this.showBubbleAt(this.playerPos.x, 2.45, this.playerPos.z, newTitle ? `${now.icon} ${now.name}` : `🎉 Lv${store.s.level}`, 3200, this.playerAnchor(2.45), "emote");
+        if (online.connected)
+            void online.social("feedPost", { text: `vừa lên cấp ${store.s.level}${newTitle ? `, mở danh hiệu ${now.name}` : ""}! 🎉` });
+        this.refreshPlayerTitle(true);
+        this.refreshHud();
+    }
+    /** Cộng EXP đúng nguồn: online nhiệm vụ/battle NPC qua xpGain server kẹp trần;
+     *  bán hàng online server tự cộng trong tx; offline cộng local. */
+    async gainXp(amount, source) {
+        const prev = store.s.level;
+        if (online.connected) {
+            const res = await online.social("xpGain", { source, amount });
+            if (res?.ok) {
+                store.s.level = Number(res.level ?? store.s.level);
+                store.s.xp = Number(res.xp ?? store.s.xp);
+                store.save();
+            }
+            else {
+                // Server từ chối (cooldown): không cộng local để tránh lệch nguồn chân lý.
+                return false;
+            }
+        }
+        else {
+            store.addXp(amount);
+            store.save();
+        }
+        this.notifyLevelUp(prev);
+        this.refreshHud();
+        return store.s.level > prev;
+    }
     buildNpcs() {
         for (const n of this.npcs) {
+            n.aura?.destroy();
             n.parts.root.destroy();
             n.label.remove();
         }
@@ -312,7 +419,18 @@ class Game {
             const parts = buildChibi(this.engine, scene.createRootEntity(`Npc-${name}`), app, scale);
             parts.root.transform.setPosition(x, 0, z);
             const label = this.makeLabel(name);
-            this.npcs.push({ parts, name, homeX: x, wanderT: rand(2, 6), targetX: x, role, label });
+            // NPC quan trọng có danh hiệu + hào quang riêng theo cấp NPC.
+            const npcLevel = role.startsWith("fighter:")
+                ? (FIGHTERS.find((f) => `fighter:${f.id}` === role)?.level ?? 20)
+                : role.startsWith("neighbor:")
+                    ? (NEIGHBORS.find((n) => `neighbor:${n.id}` === role)?.level ?? 8)
+                    : role === "cafe-owner" ? 25 : 0;
+            let aura = null;
+            if (npcLevel > 0) {
+                label.innerHTML = this.titleLabelHtml(name, npcLevel);
+                aura = buildAura(this.engine, parts.root, titleTier(titleForLevel(npcLevel).level), 1);
+            }
+            this.npcs.push({ parts, name, homeX: x, wanderT: rand(2, 6), targetX: x, role, label, aura });
         };
         if (this.area === "street") {
             const freeSlots = SLOT_XS.map((_, i) => i).filter((i) => i !== store.s.stallSlot);
@@ -537,7 +655,8 @@ class Game {
         const s = store.s;
         $("hud-cash").textContent = fmt(s.cash);
         $("hud-level").textContent = String(s.level);
-        $("xp-bar").style.width = `${Math.min(100, (s.xp / store.xpNeed()) * 100)}%`;
+        this.refreshPlayerTitle();
+        $("xp-bar").style.width = `${s.level >= MAX_LEVEL ? 100 : Math.min(100, (s.xp / store.xpNeed()) * 100)}%`;
         const h = Math.floor(this.hour());
         const m = Math.floor((this.hour() - h) * 60);
         const icon = h < 9 ? "🌅" : h < 16 ? "☀️" : h < 19 ? "🌇" : "🌙";
@@ -545,6 +664,20 @@ class Game {
         $("hud-goal").textContent = `${fmt(s.today.revenue)}/${fmt(this.goalRevenue())}`;
         $("goal-bar").style.width = `${Math.min(100, (s.today.revenue / this.goalRevenue()) * 100)}%`;
         $("hud-health").textContent = `${Math.max(0, Math.round(s.health))}/${store.healthMax}`;
+        // Presence: số người CÙNG KHU thấy được + người gần nhất ở hướng nào
+        // (tránh hiểu lầm "online mà không thấy ai" khi họ ở khu khác/xa camera).
+        if (online.connected) {
+            const sameArea = [...online.players.values()].filter((r) => !r.area || r.area === this.area);
+            let nearest = null;
+            for (const r of sameArea) {
+                const d = Math.hypot(r.x - this.playerPos.x, r.z - this.playerPos.z);
+                if (!nearest || d < nearest.d) {
+                    nearest = { name: r.name, d, dir: r.x < this.playerPos.x - 1 ? "⬅️" : r.x > this.playerPos.x + 1 ? "➡️" : "📍" };
+                }
+            }
+            $("hud-status").textContent = `🟢 ${i18n.t("online")} · 👥 ${sameArea.length + 1} cùng khu` +
+                (nearest && nearest.d > 9 ? ` · ${nearest.dir} ${nearest.name} cách ${Math.round(nearest.d)}m` : "");
+        }
         const banner = $("event-banner");
         if (online.connected && online.serverEvent.name) {
             banner.style.display = "block";
@@ -590,6 +723,7 @@ class Game {
             b.classList.toggle("sel", b.dataset.area === area);
         });
         this.refreshShelf();
+        this.refreshPlayerTitle(true);
         const names = {
             street: store.district().name, market: "Chợ đầu mối — nhập hàng giá biến động theo ngày",
             fashion: "Khu thời trang — mặc đẹp, chỉ số tăng", cafe: "Quán cà phê — gặp gỡ, nghỉ ngơi hồi sức",
@@ -851,8 +985,9 @@ class Game {
     connectOnline() {
         const params = new URLSearchParams(location.search);
         const isLocal = location.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
-        // Host công khai (https, vd tunnel/Pages kèm server cùng origin):
-        // wss cùng host; ?ws= ghi đè. GitHub Pages tĩnh -> offline chơi đơn.
+        // Host công khai (https, vd tunnel kèm server cùng origin): mặc định
+        // wss cùng host; ?ws= vẫn ghi đè được. GitHub Pages là host tĩnh không
+        // có server Go -> vào thẳng offline chơi đơn, không kẹt reconnect.
         const isStaticPages = location.hostname.endsWith(".github.io");
         const sameOrigin = location.protocol === "https:" && !isStaticPages ? `wss://${location.host}/ws` : null;
         const url = params.get("ws") ?? (isLocal ? BALANCE.defaultWs : sameOrigin);
@@ -861,6 +996,7 @@ class Game {
             return;
         }
         online.area = this.area;
+        online.helloProfile = { level: store.s.level, xp: store.s.xp, selectedTitle: store.s.selectedTitle ?? "" };
         online.connect(url, store.s.name, store.s.appearance.gender === "nu" ? 0 : 1, store.s.token);
     }
     setOnlineStatus(on, note) {
@@ -877,8 +1013,9 @@ class Game {
         online.onWelcome = (account) => {
             // Tab thứ 2 cùng tài khoản: server cấp vị trí spawn lệch để không
             // chồng khít nhân vật tab kia (thấy nhau ngay khi vào).
-            if (online.spawn && Math.abs(online.spawn.x) > 0.01) {
+            if (online.spawn) {
                 this.playerPos = { x: online.spawn.x, z: online.spawn.z };
+                this.camX = clamp(this.playerPos.x * 0.88, -21, 21);
             }
             // Đồng bộ + báo xung đột: server là nguồn chân lý tiền/kho khi online.
             const localCash = store.s.cash;
@@ -889,7 +1026,18 @@ class Game {
             // giữ local bằng cách... không tự tạo tiền: vẫn nhận server và báo rõ.
             store.s.cash = account.cash;
             store.s.inventory = { ...account.inventory };
+            // Cấp/EXP/danh hiệu: server đã nhận mốc cao hơn từ hello, giờ là chuẩn.
+            if (typeof account.level === "number" && account.level >= 1) {
+                store.s.level = Math.min(MAX_LEVEL, account.level);
+                store.s.xp = Number(account.xp ?? store.s.xp);
+                if (account.selectedTitle !== undefined)
+                    store.s.selectedTitle = account.selectedTitle;
+                if (Array.isArray(account.titleRewards)) {
+                    store.s.titleRewardsClaimed = [...new Set([...(store.s.titleRewardsClaimed ?? []), ...account.titleRewards])];
+                }
+            }
             store.save();
+            this.refreshPlayerTitle(true);
             this.refreshHud();
             this.buildCart();
             if (diverged) {
@@ -903,10 +1051,14 @@ class Game {
             });
             void ui.refreshSocial();
         };
-        online.onChat = (name, text) => {
-            if (name)
-                this.addChat("world", name, text);
-            const remote = [...this.remotes.entries()].find(([, r]) => r.label.textContent?.includes(name));
+        online.onChat = (name, text, meta) => {
+            if (name) {
+                const t = titleById(meta?.titleId);
+                const prefix = t ? `${t.icon} ` : meta?.level ? `Lv${meta.level} ` : "";
+                this.addChat("world", `${prefix}${name}`, text);
+            }
+            const remote = (meta?.fromId ? [...this.remotes.entries()].find(([id]) => id === meta.fromId) : undefined) ??
+                [...this.remotes.entries()].find(([, r]) => r.label.textContent?.includes(name));
             if (remote)
                 this.showBubbleAt(remote[1].tx, 2.1, remote[1].tz, text.slice(0, 40), 2600, this.actorAnchor(remote[1].parts, 2.1), text.trim().length <= 2 ? "emote" : "");
         };
@@ -1019,8 +1171,13 @@ class Game {
             }
             // Áp lịch sử + thống kê local, tiền/kho lấy chuẩn server.
             const beforeCash = store.s.cash;
+            const prevLevel = store.s.level;
             store.s.cash = res.cash;
             store.s.inventory = { ...res.inventory };
+            if (typeof res.level === "number" && res.level >= 1) {
+                store.s.level = Math.min(MAX_LEVEL, res.level);
+                store.s.xp = Number(res.xp ?? store.s.xp);
+            }
             if (kind === "sell") {
                 store.s.today.revenue += amount;
                 store.s.totals.revenue += amount;
@@ -1034,6 +1191,7 @@ class Game {
                 store.s.history.length = 200;
             store.save();
             this.refreshHud();
+            this.notifyLevelUp(prevLevel);
             return true;
         }
         const ok = store.applyTx(kind, label, amount, itemId || undefined, qtyDelta);
@@ -1098,9 +1256,7 @@ class Game {
         const g = GOOD_BY_ID[c.itemId];
         const pct = clamp((c.patience / c.patienceMax) * 100, 0, 100);
         const color = pct > 50 ? "#37b24d" : pct > 25 ? "#f59f00" : "#e03131";
-        const icon = g.iconCell >= 0
-            ? `<span class="icon" style="${iconStyle(g)}"></span>`
-            : `<span class="icon">${g.emoji}</span>`;
+        const icon = goodIconHtml(g, "", "icon");
         return `${icon}<span>${g.name}${c.qty > 1 ? ` ×${c.qty}` : ""}<br>
       <span class="patience"><i style="width:${pct}%;background:${color}"></i></span></span>`;
     }
@@ -1205,7 +1361,9 @@ class Game {
         store.s.totals.served++;
         store.s.health = Math.max(0, store.s.health - 1.2);
         store.s.reputation += c.kind === "VIP" ? 3 : 1;
-        const leveled = store.addXp(c.kind === "VIP" ? 14 : 7);
+        const prevLevel = store.s.level;
+        if (!online.connected)
+            store.addXp(7 * c.qty + (c.kind === "VIP" ? 7 : 0));
         store.save();
         const p = c.parts.root.transform.position;
         this.floatMoney(p.x, 2.0, p.z, `+${fmt(amount + comboBonus)}${this.combo >= 2 ? ` 🔥×${this.combo}` : ""}`);
@@ -1214,13 +1372,7 @@ class Game {
         setAnim(this.player, "Happy", this.time, 0.9);
         audio.ting();
         haptic(25);
-        if (leveled) {
-            ui.toast(`🎉 Lên cấp ${store.s.level}! Món mới có thể đã mở khóa ở chợ đầu mối.`, 4500);
-            audio.happy();
-            this.confetti();
-            if (online.connected)
-                void online.social("feedPost", { text: `vừa lên cấp ${store.s.level}! 🎉` });
-        }
+        this.notifyLevelUp(prevLevel);
         this.checkAchievements();
         this.customerLeave(c);
         this.refreshHud();
@@ -1389,7 +1541,8 @@ class Game {
         s.health = store.healthMax;
         store.rollMarket();
         store.rollWeather();
-        this.dayT = 0;
+        if (!online.connected)
+            this.dayT = 0;
         this.baoKeUntil = 0;
         store.save();
         void idbSet("save", store.s);
@@ -1550,12 +1703,24 @@ class Game {
         this.camZShift += (wantShift - this.camZShift) * Math.min(1, dt * 3);
         this.cameraEntity.transform.setPosition(this.camX, camY, this.camDist + this.camZShift);
         this.cameraEntity.transform.lookAt(new Vector3(this.camX, 1.15, -0.6 + this.camZShift));
-        // Ngày/đêm + ánh sáng
-        if (this.started && !ui.modalOpen()) {
-            this.dayT += dt / BALANCE.dayLengthSec;
-            if (this.dayT >= 1) {
-                this.dayT = 0.999;
-                void this.endDay();
+        // Ngày/đêm + ánh sáng: online dùng giờ game chuẩn SERVER (mọi máy
+        // thống nhất, lệch giờ hệ thống không ảnh hưởng); offline chạy local.
+        {
+            const serverDayT = online.connected ? online.gameDayTNow(BALANCE.dayLengthSec) : null;
+            if (serverDayT !== null) {
+                // Đồng bộ giờ server ngay cả ở menu (mọi máy cùng ngày/đêm).
+                const prev = this.dayT;
+                this.dayT = serverDayT;
+                // Chu kỳ server qua ngày mới (wrap 0.99→0.01): tổng kết ngày 1 lần.
+                if (this.started && !ui.modalOpen() && prev > 0.9 && serverDayT < 0.1 && this.time > 5)
+                    void this.endDay();
+            }
+            else if (this.started && !ui.modalOpen()) {
+                this.dayT += dt / BALANCE.dayLengthSec;
+                if (this.dayT >= 1) {
+                    this.dayT = 0.999;
+                    void this.endDay();
+                }
             }
         }
         this.applyDaylight();
@@ -1681,6 +1846,13 @@ class Game {
         this.updateNpcs(dt);
         this.updatePolice(dt);
         this.updateRemotes(dt);
+        if (this.auraPreviewTitleId && this.time >= this.auraPreviewUntil) {
+            this.auraPreviewTitleId = "";
+            this.refreshPlayerTitle(true);
+        }
+        this.playerAura?.update(this.time);
+        for (const n of this.npcs)
+            n.aura?.update(this.time);
         // Sự kiện ngẫu nhiên
         this.eventTimer -= dt;
         if (this.eventTimer <= 0 && this.area === "street") {
@@ -1888,7 +2060,7 @@ class Game {
                 box(parts.root, this.engine, "remoteCartTop", 1.05, 0.07, 0.75, 0, 0.84, 0.92, [0.3, 0.65, 0.95]);
                 cone(parts.root, this.engine, "remoteUmbrella", 0.85, 0.32, 0, 1.78, 0.85, [0.3, 0.65, 0.95], 12);
                 const label = this.makeLabel(rp.name);
-                actor = { parts, label, tx: rp.x, tz: rp.z, yaw: rp.yaw };
+                actor = { parts, label, tx: rp.x, tz: rp.z, yaw: rp.yaw, aura: null, auraKey: "" };
                 parts.root.transform.setPosition(rp.x, 0, rp.z);
                 this.remotes.set(id, actor);
                 ui.toast(`👋 ${rp.name} đang ở cùng khu với bạn!`);
@@ -1903,13 +2075,30 @@ class Game {
             actor.parts.root.transform.setPosition(nx, 0, nz);
             actor.parts.root.transform.setRotation(0, (actor.yaw * 180) / Math.PI, 0);
             updateAnim(actor.parts, dt, this.time, clamp(speed, 0, 5));
-            actor.label.innerHTML = `${esc(rp.name)}${this.couplePartner === rp.name ? '<span class="couple">💕 Cặp đôi của bạn</span>' : ""}`;
+            actor.label.innerHTML = this.titleLabelHtml(rp.name, rp.level ?? 1, rp.titleId) +
+                (this.couplePartner === rp.name ? '<span class="couple">💕 Cặp đôi của bạn</span>' : "");
+            // Hào quang remote theo danh hiệu họ đeo; cài đặt giảm/tắt + quality scaler.
+            const othersQuality = Math.min(store.s.auraOthers ?? 2, this.quality);
+            const auraKey = `${rp.titleId ?? ""}|${rp.level ?? 1}|${othersQuality}`;
+            if (auraKey !== actor.auraKey) {
+                actor.auraKey = auraKey;
+                if (actor.aura) {
+                    actor.aura.destroy();
+                    actor.aura = null;
+                }
+                if ((store.s.auraOthers ?? 2) > 0) {
+                    const rt = titleById(rp.titleId) ?? titleForLevel(rp.level ?? 1);
+                    actor.aura = buildAura(this.engine, actor.parts.root, titleTier(rt.level), othersQuality);
+                }
+            }
+            actor.aura?.update(this.time);
             actor.label.dataset.wx = String(nx);
             actor.label.dataset.wy = "2.0";
             actor.label.dataset.wz = String(nz);
         }
         for (const [id, actor] of [...this.remotes]) {
             if (!seen.has(id)) {
+                actor.aura?.destroy();
                 actor.parts.root.destroy();
                 actor.label.remove();
                 this.remotes.delete(id);
@@ -1932,10 +2121,8 @@ class Game {
             const show = this.started && !this.creating;
             this.playerLabel.style.display = show ? "block" : "none";
             if (show) {
-                if (this.playerLabel.textContent !== store.s.name)
-                    this.playerLabel.textContent = store.s.name;
                 this.playerLabel.dataset.wx = String(this.playerPos.x);
-                this.playerLabel.dataset.wy = "1.92";
+                this.playerLabel.dataset.wy = "1.98";
                 this.playerLabel.dataset.wz = String(this.playerPos.z);
             }
         }
@@ -2292,8 +2479,7 @@ class Game {
                 store.s.questsClaimed.push(`${store.s.day}:${id}`);
                 store.save();
                 await game.transact("earn", `Thưởng nhiệm vụ: ${quest.name}`, quest.rewardCash);
-                const leveled = store.addXp(quest.rewardXp);
-                store.save();
+                const leveled = await game.gainXp(quest.rewardXp, "quest");
                 ui.toast(`📜 Hoàn thành "${quest.name}"! +${fmt(quest.rewardCash)} +${quest.rewardXp} XP${leveled ? ` · Lên cấp ${store.s.level}!` : ""}`);
                 audio.happy();
                 game.refreshHud();
@@ -2305,7 +2491,8 @@ class Game {
                 store.s.achievementsClaimed.push(id);
                 store.save();
                 await game.transact("earn", `Thưởng thành tựu: ${ach.name}`, ach.rewardCash);
-                ui.toast(`🏅 Thành tựu "${ach.name}"! +${fmt(ach.rewardCash)}`);
+                await game.gainXp(30, "achievement");
+                ui.toast(`🏅 Thành tựu "${ach.name}"! +${fmt(ach.rewardCash)} +30 XP`);
                 audio.happy();
                 game.confetti();
             },
@@ -2447,6 +2634,7 @@ class Game {
                             store.s.reputation += fighter.rewardRep;
                             store.save();
                             await game.transact("earn", `Thắng Bụi Đời: ${fighter.name}`, fighter.rewardCash);
+                            await game.gainXp(20, "battleNpc");
                             setAnim(game.player, "Victory", game.time, 2.4);
                             if (npc)
                                 setAnim(npc.parts, "Defeat", game.time, 2.4);
@@ -2456,6 +2644,7 @@ class Game {
                                 void online.social("feedPost", { text: `vừa thắng ${fighter.name} ở Bụi Đời Chợ Cá! 🐟🏆` });
                         }
                         else {
+                            await game.gainXp(6, "battleNpc");
                             store.s.health = Math.max(5, store.s.health - 15);
                             store.save();
                             setAnim(game.player, "Defeat", game.time, 2.4);
@@ -2471,6 +2660,121 @@ class Game {
                         game.checkAchievements();
                     })();
                 }, 900);
+            },
+            async selectTitle(id) {
+                if (!id) { // bỏ chọn: tự đeo danh hiệu cao nhất theo cấp
+                    if (online.connected)
+                        await online.social("titleSelect", { id: "" });
+                    store.s.selectedTitle = "";
+                    store.save();
+                    game.refreshPlayerTitle(true);
+                    if (ui.panelOpen())
+                        ui.renderPanel();
+                    return;
+                }
+                const t = titleById(id);
+                if (!t || store.s.level < t.level) {
+                    ui.toast("🔒 Danh hiệu chưa mở khóa.");
+                    return;
+                }
+                if (online.connected) {
+                    const res = await online.social("titleSelect", { id });
+                    if (!res?.ok) {
+                        ui.toast(`🚫 Server từ chối đeo danh hiệu (${String(res?.reason ?? "lỗi")}).`);
+                        return;
+                    }
+                }
+                store.s.selectedTitle = id;
+                store.save();
+                game.refreshPlayerTitle(true);
+                audio.happy();
+                ui.toast(`🏅 Đã đeo danh hiệu ${t.icon} ${t.name} — hào quang đã đổi theo bậc!`);
+                if (ui.panelOpen())
+                    ui.renderPanel();
+            },
+            async claimTitleReward(id) {
+                const t = titleById(id);
+                if (!t || store.s.level < t.level) {
+                    ui.toast("🔒 Danh hiệu chưa mở khóa.");
+                    return;
+                }
+                if ((store.s.titleRewardsClaimed ?? []).includes(id)) {
+                    ui.toast("Đã nhận thưởng danh hiệu này rồi.");
+                    return;
+                }
+                if (online.connected) {
+                    const res = await online.social("titleClaim", { id });
+                    if (!res?.ok) {
+                        ui.toast(`🚫 Server từ chối nhận thưởng (${String(res?.reason ?? "lỗi")}).`);
+                        return;
+                    }
+                    store.s.cash = Number(res.cash ?? store.s.cash);
+                    if (Array.isArray(res.titleRewards))
+                        store.s.titleRewardsClaimed = res.titleRewards;
+                }
+                else {
+                    store.s.titleRewardsClaimed = [...(store.s.titleRewardsClaimed ?? []), id];
+                    store.applyTx("earn", `Thưởng danh hiệu ${t.name}`, t.reward);
+                }
+                if (!(store.s.titleRewardsClaimed ?? []).includes(id)) {
+                    store.s.titleRewardsClaimed = [...(store.s.titleRewardsClaimed ?? []), id];
+                }
+                store.save();
+                audio.coin();
+                game.confetti();
+                ui.toast(`🎁 Nhận thưởng danh hiệu ${t.icon} ${t.name}: +${fmt(t.reward)}!`);
+                game.refreshHud();
+                if (ui.panelOpen())
+                    ui.renderPanel();
+            },
+            async allocPotential(key) {
+                if (online.connected) {
+                    const res = await online.social("potentialAlloc", { id: key });
+                    if (!res?.ok) {
+                        ui.toast(`🚫 Server từ chối phân bổ điểm (${String(res?.reason ?? "lỗi")}).`);
+                        return;
+                    }
+                    if (res.potential)
+                        store.s.potential = res.potential;
+                    if (typeof res.cash === "number")
+                        store.s.cash = res.cash;
+                }
+                else if (key === "reset") {
+                    if (store.s.cash < 50000) {
+                        ui.toast("Không đủ 50.000đ để tẩy điểm.");
+                        return;
+                    }
+                    store.applyTx("spend", "Tẩy điểm tiềm năng", -50000);
+                    store.s.potential = { str: 0, vit: 0, agi: 0, int: 0, luk: 0 };
+                }
+                else if (!store.allocPotential(key)) {
+                    ui.toast("Hết điểm tiềm năng — lên cấp để có thêm (+3/cấp).");
+                    return;
+                }
+                store.save();
+                audio.happy();
+                ui.toast(key === "reset" ? "↩️ Đã tẩy điểm tiềm năng." : "✨ Đã cộng điểm tiềm năng!");
+                game.refreshHud();
+                if (ui.panelOpen())
+                    ui.renderPanel();
+            },
+            previewTitle(id) {
+                const t = titleById(id);
+                if (!t || store.s.level < t.level) {
+                    ui.toast("🔒 Mở khóa danh hiệu rồi mới xem trước được.");
+                    return;
+                }
+                game.auraPreviewTitleId = id;
+                game.auraPreviewUntil = game.time + 6;
+                game.refreshPlayerTitle(true);
+                ui.toast(`👁️ Xem trước hào quang ${t.icon} ${t.name} trong 6 giây.`, 4200);
+            },
+            auraSettingsChanged() {
+                game.refreshPlayerTitle(true);
+                for (const actor of game.remotes.values())
+                    actor.auraKey = "";
+                if (ui.panelOpen())
+                    ui.renderPanel();
             },
             settingsChanged() {
                 audio.enabled = store.s.soundOn;
@@ -2546,12 +2850,21 @@ class Game {
                 game.startGame();
             },
             state: () => ({
-                cash: store.s.cash, day: store.s.day, level: store.s.level,
+                cash: store.s.cash, day: store.s.day, level: store.s.level, xp: store.s.xp,
+                title: game.myTitle(), selectedTitle: store.s.selectedTitle ?? "",
+                titleRewardsClaimed: [...(store.s.titleRewardsClaimed ?? [])],
+                aura: { on: store.s.auraOn !== false, others: store.s.auraOthers ?? 2,
+                    tier: game.playerAura?.tierName ?? null, preview: game.auraPreviewTitleId },
+                remotesInfo: [...online.players.values()].map((r) => ({ name: r.name, level: r.level ?? null, titleId: r.titleId ?? null, area: r.area ?? null })),
                 inventory: { ...store.s.inventory }, stallSlot: store.s.stallSlot,
                 area: game.area, mapModel: game.mapModelLoaded, customers: game.customers.length,
                 waiting: game.customers.filter((c) => c.state === "waiting").length,
                 playerX: game.playerPos.x, playerZ: game.playerPos.z,
                 online: online.connected, remotes: online.players.size, sessionId: online.sessionId, myId: online.myId,
+                remotesHere: [...online.players.values()].filter((r) => !r.area || r.area === game.area).length,
+                renderedRemotes: game.remotes.size, dayT: game.dayT, hour: game.hour(),
+                serverClock: online.serverClock ? { dayT: online.gameDayTNow(), hour: online.serverClock.hour } : null,
+                pingMs: online.pingMs,
                 policeX: game.policeX, spread: store.s.spread,
                 today: { ...store.s.today }, reputation: store.s.reputation,
                 moveTarget: game.moveTarget ? { ...game.moveTarget } : null,
@@ -2597,6 +2910,22 @@ class Game {
             movePlayer: (x, z) => { game.playerPos = { x, z }; },
             setCash: (n) => { store.s.cash = n; store.save(); game.refreshHud(); },
             social: (action, payload) => game.api().social(action, payload),
+            levelTable: () => LEVEL_TABLE.map((r) => ({ ...r })),
+            potential: () => ({ ...store.potential, free: store.potentialFree }),
+            allocPotential: (key) => game.api().allocPotential(key),
+            titles: () => TITLES.map((t) => ({ ...t, tier: titleTier(t.level).name, color: titleTier(t.level).color })),
+            selectTitle: (id) => game.api().selectTitle(id),
+            claimTitle: (id) => game.api().claimTitleReward(id),
+            previewTitle: (id) => game.api().previewTitle(id),
+            gainXp: (n, source = "quest") => game.gainXp(n, source),
+            setLevel: (level, xp = 0) => {
+                store.s.level = Math.max(1, Math.min(MAX_LEVEL, Math.round(level)));
+                store.s.xp = xp;
+                store.save();
+                game.refreshPlayerTitle(true);
+                game.refreshHud();
+            },
+            openProfile: () => ui.openPanel("profile"),
             chat: (text) => game.sendChat(text),
             setChannel: (chan, target = "") => { ui.chatChannel = chan; ui.chatTarget = target; game.renderChatChannels(); },
             idbTest: async () => {

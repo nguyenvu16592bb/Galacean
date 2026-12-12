@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>🤝 Xã hội Pro — Ông Chủ Chợ Lớn</title>
+<meta name="description" content="Social System Pro: hồ sơ, bạn bè, presence, chat 11 kênh, nhóm, quà, thăm nhà, emote, bang hội, tổ đội, sự kiện, bảng tin — chung một server Go với game.">
+<link rel="stylesheet" href="common.css">
+<style>
+  body { margin:0; font-family:system-ui,sans-serif; background:#241207; color:#fff8ee; }
+  body.light { background:#fff3df; color:#3a2a1c; }
+  #stage { max-width:980px; margin:0 auto; padding:8px; box-sizing:border-box; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+  button, select, input, textarea { font:inherit; border-radius:12px; border:2px solid #f0dcc0;
+    padding:8px 12px; background:#fff8ee; color:#3a2a1c; font-weight:700; max-width:100%; box-sizing:border-box; }
+  button.primary { background:#e8572a; color:#fff; border-color:#e8572a; }
+  button.sel { background:#ffb300; }
+  .card { background:rgba(255,248,238,.1); border:1px solid rgba(255,248,238,.35);
+    border-radius:14px; padding:10px 12px; margin:8px 0; }
+  body.light .card { background:#fff; border-color:#f0dcc0; }
+  .muted { opacity:.82; font-size:13px; }
+  .tabs { display:flex; gap:6px; flex-wrap:wrap; }
+  .list { max-height:320px; overflow-y:auto; font-size:14px; }
+  .item { padding:6px 4px; border-bottom:1px solid rgba(255,248,238,.18); }
+  #chat-log { height:240px; overflow-y:auto; background:rgba(0,0,0,.18); border-radius:12px; padding:8px; }
+  body.light #chat-log { background:#fff8ee; }
+  .bar { height:10px; background:rgba(255,255,255,.2); border-radius:6px; overflow:hidden; }
+  .bar > div { height:100%; background:#ffb300; transition:width .2s; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <h1 id="title" style="margin:6px 0">🤝 Xã hội Pro</h1>
+  <div class="muted" id="status">Đang nối server chung…</div>
+  <div class="bar" id="loadbar" hidden><div style="width:40%"></div></div>
+  <div class="row">
+    <button id="btn-theme">🌙/☀️ Giao diện</button>
+    <button id="btn-lang">🇻🇳/🇬🇧 Ngôn ngữ</button>
+    <button id="btn-refresh" class="primary">↻ Tải lại dữ liệu</button>
+  </div>
+  <div class="tabs" id="tabs"></div>
+
+  <section class="card" data-tab="profile">
+    <b>👤 Hồ sơ chi tiết + quyền riêng tư</b>
+    <div id="profile-view" class="muted">Đang tải…</div>
+    <div class="row">
+      <input id="bio" placeholder="Giới thiệu bản thân (tối đa 160 ký tự)" style="flex:1;min-width:180px">
+      <button id="btn-bio">Lưu giới thiệu</button>
+    </div>
+    <div class="row">
+      <label>Trạng thái <select id="presence"></select></label>
+      <label>Riêng tư <select id="privacy">
+        <option value="public">Công khai</option><option value="friends">Bạn bè</option>
+        <option value="private">Riêng tư</option></select></label>
+      <label>Cho thăm <select id="visit-perm">
+        <option value="everyone">Mọi người</option><option value="friends">Bạn bè</option>
+        <option value="guild">Bang hội</option><option value="nobody">Không ai</option></select></label>
+      <label><input type="checkbox" id="show-cash"> Hiện tiền</label>
+    </div>
+    <div class="row">
+      <input id="lookup" placeholder="Tên người chơi cần xem hồ sơ">
+      <button id="btn-lookup">Xem hồ sơ</button>
+      <button id="btn-relation">💞 Điểm thân thiết</button>
+      <button id="btn-rate">⭐ Đánh giá 5 sao</button>
+      <button id="btn-report">🚩 Báo cáo</button>
+    </div>
+    <div id="lookup-view" class="muted"></div>
+  </section>
+
+  <section class="card" data-tab="friends" hidden>
+    <b>👥 Bạn bè + Presence (ai đang ở đâu)</b>
+    <div id="presence-view" class="muted">Đang tải…</div>
+    <div id="friends-view" class="list"></div>
+    <div class="row">
+      <input id="friend-target" placeholder="Tên bạn">
+      <select id="friend-cat"><option value="close">Thân</option>
+        <option value="trade">Buôn bán</option><option value="guild">Bang hội</option>
+        <option value="other">Khác</option></select>
+      <input id="friend-note" placeholder="Ghi chú">
+      <button id="btn-friend-meta">Lưu phân loại/ghi chú</button>
+    </div>
+    <p class="muted">Kết bạn/chặn/bỏ bạn dùng hệ bạn bè sẵn có ở trang chính (cùng dữ liệu, không hệ trùng lặp).</p>
+  </section>
+
+  <section class="card" data-tab="chat" hidden>
+    <b>💬 Chat 11 kênh</b>
+    <div class="row">
+      <select id="chat-channel"></select>
+      <input id="chat-target" placeholder="Người nhận / mã nhóm (DM/nhóm)">
+      <input id="chat-search" placeholder="Tìm trong kênh">
+      <button id="btn-chat-search">🔎 Tìm</button>
+    </div>
+    <div id="chat-log"></div>
+    <div class="row">
+      <input id="chat-text" placeholder="Nhắn… dùng @Tên để nhắc, 😀 emoji gõ trực tiếp" style="flex:1;min-width:160px">
+      <select id="chat-sticker"><option value="">Sticker</option>
+        <option>🏮</option><option>🍜</option><option>💰</option><option>❤️</option><option>🔥</option></select>
+      <button class="primary" id="btn-chat-send">Gửi</button>
+    </div>
+    <p class="muted">Reply: bấm ↩ ở tin · Thu hồi trong 5 phút · Đã xem hiện ở tin · Chống spam 10 tin/10s phía server.</p>
+  </section>
+
+  <section class="card" data-tab="groups" hidden>
+    <b>👥 Nhóm + 🎯 Tổ đội</b>
+    <div class="row">
+      <input id="group-name" placeholder="Tên nhóm mới">
+      <button id="btn-group-create">Tạo nhóm</button>
+      <button id="btn-party-create">Tạo tổ đội</button>
+    </div>
+    <div id="groups-view" class="list"></div>
+    <div class="row">
+      <input id="party-target" placeholder="Tên người mời vào tổ đội">
+      <button id="btn-party-invite">Mời tổ đội</button>
+      <input id="party-id" placeholder="Mã tổ đội được mời">
+      <button id="btn-party-join">Nhận vào tổ đội</button>
+      <button id="btn-party-leave">Rời tổ đội</button>
+    </div>
+  </section>
+
+  <section class="card" data-tab="gift" hidden>
+    <b>🎁 Quà (server validate kho/tiền) + 🏠 Thăm + 😀 Emote</b>
+    <div class="row">
+      <input id="gift-target" placeholder="Tên người nhận">
+      <input id="gift-cash" type="number" min="0" max="1000000" value="10000" style="width:110px">
+      <input id="gift-item" placeholder="Mã hàng (vd tra-da)">
+      <input id="gift-qty" type="number" min="0" max="100" value="0" style="width:70px">
+      <button class="primary" id="btn-gift">Tặng quà</button>
+    </div>
+    <div class="row">
+      <select id="visit-place"><option value="stall">Gian hàng</option>
+        <option value="home">Nhà</option><option value="cafe">Cà phê</option>
+        <option value="garden">Vườn</option><option value="guild">Bang hội</option></select>
+      <button id="btn-visit">Xin thăm người ở ô trên</button>
+      <input id="visit-id" placeholder="Mã lượt thăm cần duyệt">
+      <button id="btn-visit-yes">Đồng ý thăm</button>
+      <button id="btn-visit-no">Từ chối</button>
+    </div>
+    <div class="row" id="emotes"></div>
+    <div class="row">
+      <button id="btn-duo">🕺 Mời emote đôi người ở ô trên</button>
+      <input id="duo-id" placeholder="Mã emote đôi">
+      <button id="btn-duo-yes">Đồng ý emote đôi</button>
+    </div>
+  </section>
+
+  <section class="card" data-tab="guild" hidden>
+    <b>🏮 Bang hội mở rộng (6 chức vụ · quỹ · kho · nhiệm vụ)</b>
+    <div id="guild-view" class="muted">Đang tải…</div>
+    <div class="row">
+      <input id="guild-target" placeholder="Tên thành viên">
+      <select id="guild-role"></select>
+      <button id="btn-guild-role">Bổ nhiệm</button>
+    </div>
+    <div class="row">
+      <input id="wh-item" placeholder="Mã hàng kho bang" value="tra-da">
+      <input id="wh-qty" type="number" value="5" min="1" max="500" style="width:80px">
+      <button id="btn-wh-deposit">Gửi kho bang</button>
+      <button id="btn-wh-withdraw">Rút kho bang</button>
+      <button id="btn-guild-quest">🎁 Nhận nhiệm vụ bang 20.000đ/ngày</button>
+    </div>
+    <p class="muted">Tạo/vào/rời bang + quyên quỹ dùng hệ bang sẵn có (cùng quỹ/members).</p>
+  </section>
+
+  <section class="card" data-tab="feed" hidden>
+    <b>📰 Bảng tin + 🎉 Sự kiện xã hội</b>
+    <div class="row">
+      <input id="feed-text" placeholder="Đăng tin…" style="flex:1;min-width:160px">
+      <button class="primary" id="btn-feed-post">Đăng</button>
+    </div>
+    <div id="feed-view" class="list"></div>
+    <div class="row">
+      <input id="event-title" placeholder="Tên sự kiện">
+      <input id="event-place" placeholder="Địa điểm/khu">
+      <button id="btn-event-create">Tạo sự kiện</button>
+    </div>
+    <div id="events-view" class="list"></div>
+  </section>
+
+  <section class="card" data-tab="notify" hidden>
+    <b>🔔 Trung tâm thông báo</b>
+    <div class="row"><button id="btn-notify-read">Đánh dấu đã đọc tất cả</button></div>
+    <div id="notify-view" class="list"></div>
+  </section>
+</div>
+
+<script type="module">
+import { $, esc, store, online, connectOnline, renderNav, toast, fmt } from "./common.js";
+import { SOC_CHANNELS, SOC_EMOTES, SOC_PRESENCE, SOC_GUILD_ROLES, SOC_I18N } from "./social-core.js";
+
+renderNav("social");
+let lang = localStorage.getItem("hangrong.social.lang") || "vi";
+let replyTo = "";
+let blockedRoute = false;
+const T = () => SOC_I18N[lang];
+const TAB_KEYS = ["profile", "friends", "chat", "groups", "gift", "guild", "feed", "notify"];
+
+function renderTabs() {
+  $("title").textContent = T().title;
+  $("tabs").innerHTML = TAB_KEYS.map((k, i) =>
+    `<button data-tab-btn="${k}" class="${i === 0 ? "sel" : ""}">${T()[k]}</button>`).join("");
+  for (const btn of document.querySelectorAll("[data-tab-btn]")) {
+    btn.onclick = () => {
+      for (const b of document.querySelectorAll("[data-tab-btn]")) b.classList.toggle("sel", b === btn);
+      for (const s of document.querySelectorAll("[data-tab]")) s.hidden = s.dataset.tab !== btn.dataset.tabBtn;
+      refresh();
+    };
+  }
+}
+
+async function soc(action, payload = {}) {
+  if (!online.connected) { toast(T().offline); return null; }
+  $("loadbar").hidden = false;
+  try {
+    const res = await online.social(action, payload);
+    if (res && res.ok === false && res.reason === "unknown_action") {
+      blockedRoute = true;
+      $("status").textContent = "⚠️ Server chưa nối route Social Pro (cần phê duyệt 3 điểm nối file cũ — xem docs/social/INTEGRATION.md). Dữ liệu dưới đây không giả lập.";
+    }
+    return res;
+  } finally { $("loadbar").hidden = true; }
+}
+
+function profileHtml(p) {
+  if (!p) return `<span class="muted">${T().empty}</span>`;
+  return `<b>${esc(p.name)}</b> · Lv${p.level} · ${esc(p.presence)}${p.area ? " @ " + esc(p.area) : ""}
+    <br><span class="muted">${esc(p.bio || "Chưa có giới thiệu")} · Bang: ${esc(p.guild || "—")} ·
+    Cặp: ${esc(p.couple || "—")} · Bạn: ${p.friends} · Thắng battle: ${p.battleWins} · KO: ${p.battleKOs}
+    ${p.cash !== undefined ? " · Tiền: " + fmt(p.cash) : ""}</span>`;
+}
+
+async function refresh() {
+  if (!online.connected) { $("status").textContent = T().offline; return; }
+  if (!blockedRoute) $("status").textContent = `🟢 Online server chung · ${store.s.name} · Lv${store.s.level}`;
+  const me = await soc("socProfile", {});
+  if (me?.ok) $("profile-view").innerHTML = profileHtml(me.profile);
+  const pres = await soc("socPresence", {});
+  if (pres?.ok) {
+    $("presence-view").innerHTML = `Tổng online: <b>${pres.total}</b> · Theo khu: ` +
+      Object.entries(pres.byArea || {}).map(([a, n]) => `${esc(a || "street")}: ${n}`).join(" · ") +
+      "<br>" + (pres.people || []).map((p) => `${esc(p.name)} (${esc(p.presence)}${p.area ? "@" + esc(p.area) : ""})`).join(", ");
+  }
+  const fr = await soc("socFriends", {});
+  if (fr?.ok) {
+    $("friends-view").innerHTML = (fr.friends || []).map((f) =>
+      `<div class="item"><b>${esc(f.name)}</b> Lv${f.level} · ${esc(f.presence)}${f.area ? "@" + esc(f.area) : ""}
+       · ${esc(f.category)} · thân ${f.relation}${f.note ? " · " + esc(f.note) : ""}</div>`).join("") ||
+      `<div class="item muted">${T().empty}</div>`;
+  }
+  await refreshChat();
+  const groups = await soc("socGroupList", {});
+  if (groups?.ok) {
+    $("groups-view").innerHTML = (groups.groups || []).map((g) =>
+      `<div class="item"><b>${esc(g.name)}</b> (${g.members.length} người) · chủ ${esc(g.owner)} · mã ${esc(g.id)}
+       <button data-group-join="${esc(g.id)}">Vào</button>
+       <button data-group-leave="${esc(g.id)}">Rời</button></div>`).join("") ||
+      `<div class="item muted">${T().empty}</div>`;
+    for (const b of document.querySelectorAll("[data-group-join]"))
+      b.onclick = async () => { await soc("socGroupJoin", { id: b.dataset.groupJoin }); refresh(); };
+    for (const b of document.querySelectorAll("[data-group-leave]"))
+      b.onclick = async () => { await soc("socGroupLeave", { id: b.dataset.groupLeave }); refresh(); };
+  }
+  const guild = await soc("socGuildPro", {});
+  $("guild-view").innerHTML = guild?.ok
+    ? `<b>${esc(guild.guild)}</b> Lv${guild.level ?? "?"} · Quỹ ${fmt(guild.fund ?? 0)} · Chức của bạn: ${esc(guild.myRole)}
+       <br><span class="muted">Kho bang: ${Object.entries(guild.warehouse || {}).map(([k, v]) => `${esc(k)}×${v}`).join(", ") || "trống"}
+       · Chức vụ: ${Object.entries(guild.roles || {}).map(([k, v]) => `${esc(k)}=${esc(v)}`).join(", ") || "—"}</span>`
+    : `<span class="muted">Chưa vào bang (tạo/vào bang ở trang chính).</span>`;
+  const feed = await soc("socFeedList", {});
+  if (feed?.ok) {
+    $("feed-view").innerHTML = (feed.posts || []).map((p) =>
+      `<div class="item"><b>${esc(p.from)}</b>: ${esc(p.text)}
+       <button data-like="${esc(p.id)}">❤️ ${(p.likes || []).length}</button>
+       <span class="muted">${(p.comments || []).map((c) => `${esc(c.from)}: ${esc(c.text)}`).join(" · ")}</span>
+       <button data-comment="${esc(p.id)}">💬 Bình luận</button></div>`).join("") ||
+      `<div class="item muted">${T().empty}</div>`;
+    for (const b of document.querySelectorAll("[data-like]"))
+      b.onclick = async () => { await soc("socFeedLike", { id: b.dataset.like }); refresh(); };
+    for (const b of document.querySelectorAll("[data-comment]"))
+      b.onclick = async () => {
+        const text = prompt("Bình luận:");
+        if (text) { await soc("socFeedComment", { id: b.dataset.comment, text }); refresh(); }
+      };
+  }
+  const events = await soc("socEventList", {});
+  if (events?.ok) {
+    $("events-view").innerHTML = (events.events || []).map((e) =>
+      `<div class="item">🎉 <b>${esc(e.title)}</b> @ ${esc(e.place)} · chủ ${esc(e.host)} ·
+       ${(e.joined || []).length} người <button data-event-join="${esc(e.id)}">Tham gia</button></div>`).join("") ||
+      `<div class="item muted">${T().empty}</div>`;
+    for (const b of document.querySelectorAll("[data-event-join]"))
+      b.onclick = async () => { await soc("socEventJoin", { id: b.dataset.eventJoin }); refresh(); };
+  }
+  const notify = await soc("socNotifyList", {});
+  if (notify?.ok) {
+    $("notify-view").innerHTML = `<div class="item">Chưa đọc: <b>${notify.unread}</b></div>` +
+      (notify.notifies || []).map((n) =>
+        `<div class="item">${n.read ? "" : "🔴 "}<b>${esc(n.kind)}</b> ${esc(n.text)}
+         <span class="muted">${new Date(n.ts).toLocaleString()}</span></div>`).join("");
+  }
+}
+
+async function refreshChat() {
+  const channel = $("chat-channel").value || "world";
+  const res = await soc("socChatList", { channel, q: $("chat-search").value || "" });
+  if (!res?.ok) return;
+  $("chat-log").innerHTML = (res.messages || []).map((m) =>
+    `<div class="item"><b>${esc(m.from)}</b> <span class="muted">Lv${m.level}</span>:
+     ${m.recalled ? "<i>(đã thu hồi)</i>" : esc(m.text)} ${esc(m.sticker || "")}
+     <span class="muted">${(m.readBy || []).length ? "· đã xem: " + m.readBy.map(esc).join(",") : ""}</span>
+     <button data-reply="${esc(m.id)}">↩</button>
+     ${m.from === store.s.name && !m.recalled ? `<button data-recall="${esc(m.id)}">Thu hồi</button>` : ""}
+     <button data-read="${esc(m.id)}">Đã xem</button></div>`).join("") ||
+    `<div class="muted">${T().empty}</div>`;
+  for (const b of document.querySelectorAll("[data-reply]"))
+    b.onclick = () => { replyTo = b.dataset.reply; toast("Đang trả lời tin đã chọn — gõ rồi Gửi."); };
+  for (const b of document.querySelectorAll("[data-recall]"))
+    b.onclick = async () => { await soc("socChatRecall", { id: b.dataset.recall }); refreshChat(); };
+  for (const b of document.querySelectorAll("[data-read]"))
+    b.onclick = async () => { await soc("socChatRead", { id: b.dataset.read }); refreshChat(); };
+}
+
+// Khởi tạo controls.
+$("presence").innerHTML = SOC_PRESENCE.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+$("chat-channel").innerHTML = SOC_CHANNELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+$("guild-role").innerHTML = SOC_GUILD_ROLES.filter(([v]) => v !== "leader")
+  .map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+$("emotes").innerHTML = SOC_EMOTES.map((e, i) =>
+  `<button data-emote="${i}">${e}</button>`).join("");
+for (const b of document.querySelectorAll("[data-emote]"))
+  b.onclick = async () => {
+    const res = await soc("socEmote", { id: b.dataset.emote });
+    if (res?.ok) toast(res.emote);
+  };
+renderTabs();
+
+$("btn-theme").onclick = () => document.body.classList.toggle("light");
+$("btn-lang").onclick = () => {
+  lang = lang === "vi" ? "en" : "vi";
+  localStorage.setItem("hangrong.social.lang", lang);
+  renderTabs(); refresh();
+};
+$("btn-refresh").onclick = refresh;
+$("btn-bio").onclick = async () => { await soc("socProfileSet", { text: $("bio").value }); refresh(); };
+$("presence").onchange = async () => { await soc("socProfileSet", { id: "presence", channel: $("presence").value }); refresh(); };
+$("privacy").onchange = async () => { await soc("socProfileSet", { id: "privacy", channel: $("privacy").value }); refresh(); };
+$("visit-perm").onchange = async () => { await soc("socProfileSet", { id: "visitPerm", channel: $("visit-perm").value }); refresh(); };
+$("show-cash").onchange = async () => { await soc("socProfileSet", { id: "showCash", accept: $("show-cash").checked }); refresh(); };
+$("btn-lookup").onclick = async () => {
+  const res = await soc("socProfile", { target: $("lookup").value.trim() });
+  $("lookup-view").innerHTML = res?.ok ? profileHtml(res.profile) +
+    `<br>Điểm thân thiết với bạn: ${res.relation}` : "Không tìm thấy người chơi.";
+};
+$("btn-relation").onclick = async () => {
+  const res = await soc("socRelation", { target: $("lookup").value.trim() });
+  if (res?.ok) toast(`💞 ${res.points} điểm · ${res.tier} · Cặp: ${res.couple || "—"} · Thân mật cặp: ${res.affection}`);
+};
+$("btn-rate").onclick = async () => {
+  const res = await soc("socReputation", { target: $("lookup").value.trim(), qty: 5, text: "Uy tín" });
+  if (res?.ok) toast(`⭐ Uy tín trung bình ${res.avg.toFixed(1)} (${res.count} lượt)`);
+};
+$("btn-report").onclick = async () => {
+  const reason = prompt("Lý do báo cáo:");
+  if (reason) await soc("socReport", { target: $("lookup").value.trim(), text: reason });
+};
+$("btn-friend-meta").onclick = async () => {
+  await soc("socFriendMeta", { target: $("friend-target").value.trim(),
+    channel: $("friend-cat").value, text: $("friend-note").value });
+  refresh();
+};
+$("chat-channel").onchange = refreshChat;
+$("btn-chat-search").onclick = refreshChat;
+$("btn-chat-send").onclick = async () => {
+  const res = await soc("socChatSend", { channel: $("chat-channel").value,
+    target: $("chat-target").value.trim(), text: $("chat-text").value,
+    subject: $("chat-sticker").value, id: replyTo });
+  if (res?.ok) { $("chat-text").value = ""; replyTo = ""; refreshChat(); }
+  else if (res) toast(`🚫 Không gửi được (${res.reason})`);
+};
+$("btn-group-create").onclick = async () => { await soc("socGroupCreate", { text: $("group-name").value }); refresh(); };
+$("btn-party-create").onclick = async () => {
+  const res = await soc("socPartyCreate", {});
+  if (res?.ok) { $("party-id").value = res.party.id; toast(`🎯 Tổ đội ${res.party.id}`); }
+};
+$("btn-party-invite").onclick = async () => { await soc("socPartyInvite", { target: $("party-target").value.trim() }); };
+$("btn-party-join").onclick = async () => { await soc("socPartyJoin", { id: $("party-id").value.trim() }); refresh(); };
+$("btn-party-leave").onclick = async () => { await soc("socPartyLeave", {}); refresh(); };
+$("btn-gift").onclick = async () => {
+  const res = await soc("socGift", { target: $("gift-target").value.trim(),
+    cash: Number($("gift-cash").value) || 0, itemId: $("gift-item").value.trim(),
+    qty: Number($("gift-qty").value) || 0,
+    txId: `gift-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` });
+  if (res?.ok) toast("🎁 Đã tặng quà!");
+  else if (res) toast(`🚫 Tặng quà thất bại (${res.reason})`);
+  refresh();
+};
+$("btn-visit").onclick = async () => {
+  const res = await soc("socVisitRequest", { target: $("gift-target").value.trim(),
+    channel: $("visit-place").value });
+  if (res?.ok) toast(`🏠 Đã xin thăm, mã ${res.visit.id}`);
+  else if (res) toast(`🚫 Không thăm được (${res.reason})`);
+};
+$("btn-visit-yes").onclick = async () => { await soc("socVisitRespond", { id: $("visit-id").value.trim(), accept: true }); refresh(); };
+$("btn-visit-no").onclick = async () => { await soc("socVisitRespond", { id: $("visit-id").value.trim(), accept: false }); refresh(); };
+$("btn-duo").onclick = async () => {
+  const res = await soc("socEmoteDuo", { target: $("gift-target").value.trim(), text: "🕺 Nhảy đôi" });
+  if (res?.ok) toast(`🕺 Đã mời emote đôi, mã ${res.duo.id}`);
+};
+$("btn-duo-yes").onclick = async () => { await soc("socEmoteDuoRespond", { id: $("duo-id").value.trim(), accept: true }); refresh(); };
+$("btn-guild-role").onclick = async () => {
+  await soc("socGuildRole", { target: $("guild-target").value.trim(), channel: $("guild-role").value });
+  refresh();
+};
+$("btn-wh-deposit").onclick = async () => {
+  await soc("socGuildWarehouse", { id: "deposit", itemId: $("wh-item").value.trim(), qty: Number($("wh-qty").value) || 0 });
+  refresh();
+};
+$("btn-wh-withdraw").onclick = async () => {
+  await soc("socGuildWarehouse", { id: "withdraw", itemId: $("wh-item").value.trim(), qty: Number($("wh-qty").value) || 0 });
+  refresh();
+};
+$("btn-guild-quest").onclick = async () => {
+  const res = await soc("socGuildQuestClaim", {});
+  if (res?.ok) toast("🎁 +20.000đ nhiệm vụ bang!");
+  refresh();
+};
+$("btn-feed-post").onclick = async () => {
+  await soc("socFeedPost", { text: $("feed-text").value });
+  $("feed-text").value = "";
+  refresh();
+};
+$("btn-event-create").onclick = async () => {
+  await soc("socEventCreate", { text: $("event-title").value, channel: $("event-place").value });
+  refresh();
+};
+$("btn-notify-read").onclick = async () => { await soc("socNotifyRead", {}); refresh(); };
+
+connectOnline("social", {
+  onSocial: (msg) => {
+    if (String(msg.event || "").startsWith("SOCIAL_")) refresh();
+  },
+});
+setTimeout(refresh, 1200);
+window.__social = { state: () => ({ online: online.connected, blockedRoute,
+  name: store.s.name, level: store.s.level, lang }), refresh, soc };
+</script>
+</body>
+</html>

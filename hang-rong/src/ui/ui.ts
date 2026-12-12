@@ -3,7 +3,7 @@
  * nhiệm vụ/xếp hạng/hồ sơ/cài đặt, modal đối thoại, chat đa kênh, toast.
  * Mọi nút đều gọi GameApi thật (main.ts) — không nút giả.
  */
-import { GOODS, GOOD_BY_ID, CATEGORY_LABEL, iconStyle } from "../data/catalog.js";
+import { GOODS, GOOD_BY_ID, CATEGORY_LABEL, goodIconHtml } from "../data/catalog.js";
 import type { Category } from "../data/catalog.js";
 import {
   ACHIEVEMENTS, BALANCE, DAILY_QUESTS, DECORS, DISTRICTS, FASHION, FIGHTERS,
@@ -12,6 +12,9 @@ import {
 import { fmt } from "../core/state.js";
 import type { Store } from "../core/state.js";
 import { i18n } from "../core/i18n.js";
+import { MAX_LEVEL, TITLES, equippedTitle, titleById, titleForLevel, titleTier } from "../data/titles.js";
+import { POTENTIAL_LABEL } from "../data/levels.js";
+import type { Potential } from "../data/levels.js";
 
 export interface GameApi {
   online(): boolean;
@@ -39,6 +42,11 @@ export interface GameApi {
   resetGame(): void;
   coupleNpc(action: string): Promise<void>;
   guildWelfarePct(): number;
+  selectTitle(id: string): Promise<void>;
+  claimTitleReward(id: string): Promise<void>;
+  previewTitle(id: string): void;
+  allocPotential(key: string): Promise<void>;
+  auraSettingsChanged(): void;
   questProgress(metric: string): number;
   achievementProgress(metric: string): number;
 }
@@ -108,7 +116,7 @@ export class UI {
   private goodIcon(id: string): string {
     const g = GOOD_BY_ID[id];
     if (!g) return `<div class="good-icon">❓</div>`;
-    return `<div class="good-icon" style="${iconStyle(g)}">${g.iconCell < 0 ? g.emoji : ""}</div>`;
+    return goodIconHtml(g);
   }
 
   private tabsHtml(tabs: Array<[string, string]>): string {
@@ -351,15 +359,20 @@ export class UI {
       void this.api.social("rankings").then((res) => {
         const el = document.getElementById("rankings-extra");
         if (!el || !res) return;
-        const section = (title: string, list: Array<{ name: string; value: number }> | undefined, money = false): string =>
-          `<h3 style="margin-top:12px">${title}</h3>` + ((list ?? []).slice(0, 10).map((r, i) =>
-            `<div class="row" style="padding:3px 2px"><span>#${i + 1}</span><div class="grow"><b>${esc(r.name)}</b></div><span>${money ? fmt(r.value) : r.value.toLocaleString("vi-VN")}</span></div>`).join("") || "<p class='muted'>Chưa có dữ liệu.</p>");
+        type RankRow = { name: string; value: number; level?: number; titleId?: string };
+        const section = (title: string, list: RankRow[] | undefined, money = false): string =>
+          `<h3 style="margin-top:12px">${title}</h3>` + ((list ?? []).slice(0, 10).map((r, i) => {
+            const t = titleById(r.titleId);
+            const badge = t ? ` <span style="color:${titleTier(t.level).color};font-weight:700">${t.icon} ${esc(t.name)}</span>` : "";
+            return `<div class="row" style="padding:3px 2px"><span>#${i + 1}</span><div class="grow"><b>${esc(r.name)}</b>${r.level ? ` <span class="muted">Lv${r.level}</span>` : ""}${badge}</div><span>${money ? fmt(r.value) : r.value.toLocaleString("vi-VN")}</span></div>`;
+          }).join("") || "<p class='muted'>Chưa có dữ liệu.</p>");
         el.innerHTML =
-          section("💰 Giàu nhất", res.rich as Array<{ name: string; value: number }>, true) +
-          section("🌟 Danh tiếng", res.reputation as Array<{ name: string; value: number }>) +
-          section("🐟 Bụi Đời Chợ Cá", res.battle as Array<{ name: string; value: number }>) +
-          section("🏮 Hội buôn", res.guilds as Array<{ name: string; value: number }>, true) +
-          section("💕 Cặp đôi", res.couples as Array<{ name: string; value: number }>);
+          section("🏅 Cấp & danh hiệu", res.level as RankRow[]) +
+          section("💰 Giàu nhất", res.rich as RankRow[], true) +
+          section("🌟 Danh tiếng", res.reputation as RankRow[]) +
+          section("🐟 Bụi Đời Chợ Cá", res.battle as RankRow[]) +
+          section("🏮 Hội buôn", res.guilds as RankRow[], true) +
+          section("💕 Cặp đôi", res.couples as RankRow[]);
       });
     } else {
       html = html.replace("Đang tải xếp hạng giàu nhất / danh tiếng / Bụi Đời / hội / cặp đôi…",
@@ -372,10 +385,37 @@ export class UI {
   private renderProfile(): string {
     const s = this.store.s;
     const st = this.store;
-    return `<div class="card row"><img src="assets/img/characters.webp" alt="" style="width:110px;border-radius:13px">
+    const cur = equippedTitle(s.level, s.selectedTitle);
+    const curTier = titleTier(cur.level);
+    const next = TITLES.find((t) => t.level > s.level);
+    const claimed = new Set(s.titleRewardsClaimed ?? []);
+    const titleRows = TITLES.map((t) => {
+      const tier = titleTier(t.level);
+      const unlocked = s.level >= t.level;
+      const wearing = cur.id === t.id;
+      return `<div class="card row" style="${unlocked ? "" : "opacity:.55"}">
+        <span style="font-size:24px">${unlocked ? t.icon : "🔒"}</span>
+        <div class="grow"><b style="color:${tier.color};${tier.glow ? `text-shadow:0 0 8px ${tier.color}` : ""}">${esc(t.name)}</b>
+        <span class="muted"> · Lv${t.level} · bậc ${tier.name}</span><br>
+        <span class="muted">${esc(t.desc)}${t.reward ? ` Thưởng mở khóa: ${fmt(t.reward)}.` : ""}</span>
+        ${unlocked ? `<div class="chip-row" style="margin-top:6px">
+          <button class="chip${wearing ? " sel" : ""}" data-act="title-select" data-id="${t.id}" ${wearing ? "disabled" : ""}>${wearing ? "Đang đeo" : "Đeo danh hiệu"}</button>
+          <button class="chip" data-act="title-preview" data-id="${t.id}">👁️ Xem hào quang</button>
+          ${t.reward && !claimed.has(t.id) ? `<button class="chip" data-act="title-claim" data-id="${t.id}">🎁 Nhận ${fmt(t.reward)}</button>` : t.reward ? "<span class='muted'>Đã nhận thưởng ✓</span>" : ""}
+        </div>` : `<br><span class="muted">Cần cấp ${t.level} (bạn đang cấp ${s.level}).</span>`}
+        </div></div>`;
+    }).join("");
+    return `<div class="card row"><img src="assets/img/characters.webp" alt="Nhân vật phố hàng rong" style="width:110px;border-radius:13px" onerror="this.outerHTML='<div style=\'width:110px;height:82px;border-radius:13px;background:linear-gradient(135deg,#ffd43b,#ff8a3d);display:flex;align-items:center;justify-content:center;font-size:40px\'>🧑‍🌾🏮</div>'">
       <div class="grow"><b style="font-size:18px">${esc(s.name)}</b><br>
-      <span class="muted">Cấp ${s.level} · ${s.xp}/${st.xpNeed()} XP · ${esc(s.businessType)}<br>
+      <span style="color:${curTier.color};font-weight:900;${curTier.glow ? `text-shadow:0 0 10px ${curTier.color}` : ""}">${cur.icon} ${esc(cur.name)}</span>
+      <span class="muted"> · bậc ${curTier.name}</span><br>
+      <span class="muted">Cấp ${s.level}/${MAX_LEVEL} · ${s.level >= MAX_LEVEL ? "MAX" : `${s.xp}/${st.xpNeed()} XP`} · ${esc(s.businessType)}<br>
+      ${next ? `Danh hiệu tiếp theo: ${next.icon} ${esc(next.name)} ở cấp ${next.level}.` : "Đã chạm đỉnh danh hiệu!"}<br>
       ${this.store.district().name} · ${tierName(s.stallTier)}</span></div></div>
+      <h3 style="margin:14px 0 4px">🏅 Danh hiệu Bụi Đời Chợ Lớn (cấp 1→${MAX_LEVEL})</h3>
+      <p class="muted">Đeo danh hiệu nào, hào quang + vòng pháp trận dưới chân theo bậc danh hiệu đó. Thưởng tiền nhận 1 lần, server validate khi online.</p>
+      ${titleRows}
+      ${this.potentialHtml()}
       <div class="stat-grid">
         <div class="stat-box"><b>${st.beauty}</b>💄 Beauty<br><span class="muted">hút khách</span></div>
         <div class="stat-box"><b>${st.intelligence}</b>🧠 Intelligence<br><span class="muted">giảm giá nhập</span></div>
@@ -401,6 +441,24 @@ export class UI {
         : "<p class='muted'>Chưa thăm ai. Qua gian hàng xóm chào hỏi đi!</p>"}`;
   }
 
+  private potentialHtml(): string {
+    const st = this.store;
+    const full = st.fullStats();
+    const pot = st.potential;
+    const rows = (Object.keys(POTENTIAL_LABEL) as Array<keyof Potential>).map((k) =>
+      `<div class="row" style="padding:4px 0"><span class="grow">${POTENTIAL_LABEL[k]}</span>
+       <b>${pot[k]}</b>
+       <button class="chip" data-act="potential-alloc" data-id="${k}" ${st.potentialFree <= 0 ? "disabled" : ""}>+1</button></div>`).join("");
+    return `<h3 style="margin:14px 0 4px">📊 Chỉ số cấp ${full.level}/200 + điểm tiềm năng</h3>
+      <p class="muted">EXP cấp tiếp theo: ${full.level >= MAX_LEVEL ? "MAX" : `${this.store.s.xp}/${full.xpNeed}`} ·
+      HP ${full.hp} · Energy ${full.energy} · ATK ${full.atk} · DEF ${full.def} ·
+      Crit ${full.crit}% · Accuracy ${full.accuracy}% · Evasion ${full.evasion}% ·
+      Tốc độ ${full.speed} m/s · Thể lực ${full.stamina} · Danh tiếng ${full.reputation}</p>
+      <p class="muted">Điểm tiềm năng chưa dùng: <b>${st.potentialFree}</b> (mỗi cấp +3 điểm; online server validate).</p>
+      ${rows}
+      <div class="row" style="margin-top:6px"><button class="chip" data-act="potential-alloc" data-id="reset">↩️ Tẩy điểm (50.000đ)</button></div>`;
+  }
+
   // ---------------- Cài đặt ----------------
   private renderSettings(): string {
     const s = this.store.s;
@@ -411,6 +469,12 @@ export class UI {
       <div class="card"><b>Âm thanh &amp; nhạc</b><div class="chip-row" style="margin-top:8px">
         <button class="chip${s.soundOn ? " sel" : ""}" data-act="sound">${s.soundOn ? "🔊 Âm thanh: Bật" : "🔇 Âm thanh: Tắt"}</button>
         <button class="chip${s.musicOn ? " sel" : ""}" data-act="music">🎵 Nhạc nền: <span id="music-state">${s.musicOn ? "Bật" : "Tắt"}</span></button></div></div>
+      <div class="card"><b>✨ Hào quang &amp; vòng pháp trận</b><div class="chip-row" style="margin-top:8px">
+        <button class="chip${s.auraOn !== false ? " sel" : ""}" data-act="aura-self">${s.auraOn !== false ? "✨ Hào quang của mình: Bật" : "🚫 Hào quang của mình: Tắt"}</button></div>
+        <p class="muted" style="margin:8px 0 4px">Hiệu ứng của người chơi khác:</p><div class="chip-row">
+        <button class="chip${(s.auraOthers ?? 2) === 2 ? " sel" : ""}" data-act="aura-others" data-id="2">Đầy đủ</button>
+        <button class="chip${(s.auraOthers ?? 2) === 1 ? " sel" : ""}" data-act="aura-others" data-id="1">Giảm hạt</button>
+        <button class="chip${(s.auraOthers ?? 2) === 0 ? " sel" : ""}" data-act="aura-others" data-id="0">Tắt</button></div></div>
       <div class="card"><b>Giao diện</b><div class="chip-row" style="margin-top:8px">
         <button class="chip" data-act="dark">🌙 Chế độ tối panel</button>
         <button class="chip" data-act="font-dec">A− Chữ nhỏ</button>
@@ -429,7 +493,7 @@ export class UI {
       Mặc thêm thời trang để tăng chỉ số. PvP người thật ở mục Xã hội → PvP.</p>`;
     for (const f of FIGHTERS) {
       html += `<div class="card row"><span style="font-size:32px">🐟</span>
-        <div class="grow"><b>${f.name}</b> <span class="muted">Lv${f.level} · ${f.title}</span><br>
+        <div class="grow"><b>${f.name}</b> <span class="muted">Lv${f.level} · ${f.title} · ${titleForLevel(f.level).icon} ${titleForLevel(f.level).name}</span><br>
         <span class="muted">"${f.quote}"</span><br>
         ⚔️ ${f.damage} · 🛡️ ${f.defense} · ❤️ ${f.health} · Thưởng ${fmt(f.rewardCash)} + ${f.rewardRep} danh tiếng</div>
         <button class="btn primary" data-act="battle-npc" data-id="${f.id}">Đấu</button></div>`;
@@ -444,7 +508,7 @@ export class UI {
     for (const n of NEIGHBORS) {
       const friendly = s.friendliness[n.id] ?? 0;
       html += `<div class="card"><div class="row"><span style="font-size:30px">🧑‍🌾</span>
-        <div class="grow"><b>${n.name}</b> <span class="muted">Lv${n.level} · 🌟 ${n.reputation}</span><br>
+        <div class="grow"><b>${n.name}</b> <span class="muted">Lv${n.level} · ${titleForLevel(n.level).icon} ${titleForLevel(n.level).name} · 🌟 ${n.reputation}</span><br>
         <span class="muted">${n.stallName} · chuyên ${n.specialty} · thân thiện ${friendly}</span></div></div>
         <div class="chip-row" style="margin-top:8px">
           <button class="chip" data-act="neighbor" data-id="${n.id}" data-sub="visit">👋 Thăm</button>
@@ -736,6 +800,12 @@ export class UI {
       case "buy-fashion": await api.buyFashion(id); break;
       case "equip": api.equipFashion(id); break;
       case "claim-quest": await api.claimQuest(id); break;
+      case "title-select": await api.selectTitle(id); break;
+      case "title-claim": await api.claimTitleReward(id); break;
+      case "potential-alloc": await api.allocPotential(id); break;
+      case "title-preview": api.previewTitle(id); this.closePanel(); return;
+      case "aura-self": this.store.s.auraOn = this.store.s.auraOn === false; this.store.save(); api.auraSettingsChanged(); break;
+      case "aura-others": this.store.s.auraOthers = Number(id); this.store.save(); api.auraSettingsChanged(); break;
       case "claim-ach": await api.claimAchievement(id); break;
       case "neighbor": await api.neighborAction(id, sub); break;
       case "battle-npc": await api.battleNpc(id); break;
