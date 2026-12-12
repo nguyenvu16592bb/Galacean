@@ -1,0 +1,135 @@
+# probe-all base=http://127.0.0.1:8084 started=2026-12-12T05:45:54.059Z tag=zrhxn
+PASS boot: __hangrong hook xuất hiện
+PASS menu: hiện menu, nút tạo mới, chưa có Chơi tiếp (save trống) — {"menuVisible":true,"newVisible":true,"continueHidden":true,"lang":"EN"}
+PASS creator: mở màn tạo nhân vật
+PASS creator: start vào game, HUD hiện, tiền đầu 500.000, offline — cash=500000 online=false
+PASS creator: ngoại hình đã chọn được lưu (nam/mặt1/tóc2) — {"gender":"nam","face":1,"hairStyle":2,"hairColor":[0.3,0.5,0.9],"skin":[0.94,0.72,0.55],"shirt":[0.3,0.6,0.95],"pants":[0.25,0.25,0.3]}
+PASS HUD: tiền/cấp/đồng hồ+mục tiêu/sức/trạng thái hiển thị — {"cash":"500.000đ","level":"1","clock":"🌅 Ngày 1 · 06:00 · 🌤️ Nắng đẹp","goal":"0đ/250.000đ","health":"50/50","status":"🟡 Offline — thử nối lại sau 1s (lần 1)","panelBtns":10,"areaBtns":5,"sell":"BÁN","rao":"RAO HÀNG"}
+PASS HUD: 10 nút panel + 5 nút khu vực — panel=10 area=5
+PASS hook screenOf(x,y,z) trả pixel màn hình — {"x":480,"y":266.6004340913983}
+PASS hook bubbleInfo() trả dữ liệu bong bóng — {"bubble":null,"head":{"x":480,"y":270.111587735527}}
+PASS state() có moveTarget
+FAIL state() có colliders — n=null
+PASS WASD: giữ D nhân vật đi sang phải — x 0.00 -> 0.46
+PASS WASD: giữ A đi sang trái — x 0.46 -> 0.00
+PASS joystick: kéo phải nhân vật di chuyển — x 0.00 -> 3.38
+PASS zoom: lăn chuột đổi khoảng cách camera — camDist 15.5 -> 16.7
+PASS click-to-move: click mặt đất bên phải -> nhân vật đi tới — click=(540,349) x -2.00 -> -1.07 z 1.40 -> 1.41 moveTarget={"x":0.6749348042942723,"z":1.420463944892509}
+PASS va chạm: đi thẳng vào gian hàng bị chặn (không xuyên) — z cuối=-0.18 (gian ở z=-1.9, kẹp biên cũ -1.6) x=4.00 colliders=không có hook
+FAIL gánh hàng tier0: 2 thúng đối xứng qua đòn, đòn ở tâm — tier=0 cartLocal={"x":0,"y":0,"z":0} baskets=[{"name":"basket","x":0.13,"y":0.42,"z":-0.72},{"name":"basket","x":0.13,"y":0.42,"z":0.72}] pole={"name":"pole","x":0.13,"y":0.94,"z":0} active=true
+PASS setTier(1): xe đẩy hiện (cartBody/cartUmbrella) — {"tier":1,"names":["cartBody","cartTop","cartCloth","wheel","hub","wheel","hub","leg","handle","leg","handle","cartGoods","cartGoods","cartGoods","cartGoods"]}
+PASS emote: mở menu emote
+PASS bong bóng: tâm ngang trùng đầu nhân vật (lệch < 40px), đáy sát trên đầu (< 70px) — {"found":true,"text":"👋","cx":479.984375,"bottom":266.765625,"head":{"x":479.99983974100155,"y":266.77351290886537},"dx":0.015464741001551374,"dy":0.007887908865370719,"bubbleInfo":{"bubble":{"x":479.984375,"y":266.765625,"text":"👋"},"head":{"x":479.99984042951866,"y":274.1056840573967}}}
+PASS khu market: chuyển tới đúng khu + panel market tự mở — area=market panel=market npcs=6
+PASS khu fashion: chuyển tới đúng khu + panel fashion tự mở — area=fashion panel=fashion npcs=6
+PASS khu cafe: chuyển tới đúng khu — area=cafe panel=(đóng) npcs=5
+PASS khu buidoi: chuyển tới đúng khu + panel buidoi tự mở — area=buidoi panel=buidoi npcs=5
+PASS khu street: chuyển tới đúng khu — area=street panel=(đóng) npcs=5
+PASS cà phê: có NPC quán (chủ quán + bạn bè) — ["cafe-friend","cafe-friend","cafe-friend","cafe-friend","cafe-owner"]
+FAIL cà phê: ở quán sức bền hồi lại (toast hứa 'nghỉ ngơi hồi sức') — health 10 -> 10 sau 6s ở quán
+PASS chợ: món cấp cao (giày thể thao Lv5) bị khóa ở Lv1 — disabled=true
+PASS chợ: mua 10 bánh mì -> kho +10, tiền giảm (hàng + vận chuyển 15.000) — kho 10->20 cash 500000->385000 hist=transport:-15000,buy:-100000
+PASS chợ: lịch sử ghi buy + transport — histLen 0->2 transport:-15000,buy:-100000
+PASS chợ: mua 1 trà đá -> kho +1 — kho 20->21 cash 385000->368900
+PASS gian: mua gian số 3 trừ 100.000 — slot=2 cash 368900->268900
+PASS gian: đổi mức giá Rẻ< Vừa <Chát — sellPrice tra-da re/vua/chat=2400/3100/4300
+PASS gian: đổi loại hình kinh doanh — Tạp hóa
+PASS gian: gỡ món khỏi kệ rồi bày lại — tra-da,banh-mi,kem-chuoi,nuoc-mia -> tra-da,banh-mi,nuoc-mia -> tra-da,banh-mi,nuoc-mia,kem-chuoi
+PASS gian: đóng gian khách không ghé, mở lại được — open false->true spawnKhiDong=false
+PASS gian: nâng cấp bậc gian hàng — tier 0->1
+PASS gian: mua trang trí ghế nhựa — ["ghe-nhua"]
+PASS gian: mở khóa Khu phố 2 (Lv3) — ["khu1","khu2"]
+PASS gian: chuyển tới Khu phố 2 — khu2
+PASS gian: chuyển về Khu phố 1 — khu1
+PASS túi: hiện món trong kho + mục lịch sử — Tổng 61 món · giá trị kho 261.000đ         Kem chuối × 10         Đồ ăn · Thường · bán 7.200đ/món         Gỡ khỏi kệ         Bánh mì thịt × 
+PASS khách VIP: nút BÁN sáng khi khách chờ gần + bán thành công — spawn=true sellEnabled=true cash 2370000->2386700 kho tra-da 21->18 served=1
+FAIL mặc cả: khách Bargain mở modal mặc cả — sau 8 lượt ép kind=Bargain
+FAIL hết hàng: bấm bán không thu tiền + toast báo hết — cash 2386700->2386700 toast="📍 Đã chuyển tới Khu phố 1 — Phố Hàng Rong. Thuê 20.000đ/ngà"
+FAIL kiên nhẫn: khách chờ quá lâu bỏ đi (lost+1) — lost 0->0
+PASS rao: today.rao+1, khách kéo tới — rao 0->1 customers=3
+PASS rao: bong bóng chữ rao neo đúng đầu nhân vật (lệch ngang <40px) — {"text":"📣 Ai kem chuối, bắp luộc, bánh mì nóng hổi hông…!","dx":0.0037660470064224683,"dy":0.005213421987093625}
+PASS rao: bấm lại trong hồi chiêu không tính thêm — rao=1
+FAIL công an: bày rộng bị phạt, tiền giảm, hết bày rộng, modal hiện — cash 2386700->2386700 spread=true modal=""Bớt chút đi chủ quán, khách quen mà!"Giá hiện tại 15.400đ, khách xin "
+FAIL bảo kê: modal hiện + đóng tiền bị trừ — cash 2331700->2331700
+PASS bảo kê: chọn Đuổi khéo -> modal đóng, danh tiếng đổi (+6 hoặc -5) — rep 3->0 btns=Đóng 55.000đ cho yên|Đuổi khéo
+PASS ăn quỵt: chạm khách chạy thu được tiền + thưởng — cash 2345600->2368100
+PASS thời tiết mua: banner + đồng hồ HUD cập nhật — banner="🌧️ Trời mưa — khách vắng hơn, nhớ che dù cho hàng!" clock="🌅 Ngày 1 · 07:44 · 🌧️ Mưa"
+PASS thời tiết nang-gat: banner + đồng hồ HUD cập nhật — banner="☀️ Nắng gắt — nhu cầu nước mía, trà đá, kem chuối tăng cao!" clock="🌅 Ngày 1 · 07:47 · ☀️ Nắng gắt"
+PASS qua ngày: ngày+1, modal tổng kết doanh thu, giá chợ biến động lại, thời tiết hợp lệ — day 1->2 weather=nang
+PASS thời trang: mua kính râm tự mặc, Beauty +12 — beauty 10->22
+PASS thời trang: tháo/mặc lại chỉ số giảm/tăng tương ứng — beauty mua=22 thao=10 macLai=22
+PASS Bụi Đời panel: liệt kê đối thủ + chỉ số người chơi — Đấu chỉ số minh bạch (bản dựng lại — luật gốc Bụi Đời Chợ Cá chưa có tư liệu xác minh).       Chỉ số của bạn: ⚔️ 14 · 🛡
+PASS Bụi Đời: đấu Tý Chuột ra log từng lượt + kết quả — ⚔️ Bé Ba Probe zrhxn (HP 60) đấu Tý Chuột (HP 45)Lượt 1: Bé Ba Probe zrhxn ra đòn −11 HP  (Tý Chuột còn 34)Lượ
+PASS hàng xóm panel: 5 hàng xóm + đủ nút tương tác
+PASS hàng xóm thăm: visits+1 + modal chào — visits 0->1
+PASS hàng xóm tặng quà: gifts+1 — gifts 0->1
+PASS hàng xóm oẳn tù tì: modal ra chiêu + phân xử tiền (thắng +20k/thua -10k/hòa 0) — cash delta=-10000
+PASS hàng xóm trông hàng hộ: nhận hoa hồng — cash 720000->755732
+PASS hàng xóm trêu chọc: modal phản ứng — Bạn rao to át cả phố. Chú Sáu giày dép cười: "Chạy đuổi khách ăn quỵt 
+PASS hàng xóm hồ sơ: modal cấp/danh tiếng/thân thiện — Xe nước mía Bà BảyCấp 4 · Danh tiếng 150 · Chuyên Nước mía              Thân thiện với bạn
+PASS nhiệm vụ panel: nhiệm vụ ngày + thành tựu + tiến độ — Nhiệm vụ ngày 2Phục vụ tận tình         Phục vụ khách trong ngày: 15/15                  50.000đ         Doanh
+PASS nhiệm vụ: nhận thưởng q-serve +50.000 — cash 755732->805732
+PASS thành tựu: nhận thưởng a-gift10 +80.000 — cash 805732->885732
+PASS xếp hạng offline: hiện doanh thu của mình + ghi chú cần online — Doanh thu hôm nay (offline — nối server để xếp hạng với người chơi khác)🥇         Bé Ba Probe zrhxn (bạn)0đXếp hạng nhiều hạng mụ
+PASS hồ sơ: 6 chỉ số Beauty/Intelligence/Health/Damage/Defense/Reputation —        Bé Ba Probe zrhxn       Cấp 3 · 51/220 XP · Tạp hóa       Khu phố 1 — Phố Hàng Rong · Xe đẩy                22💄 Beautyhút khách         16🧠 I
+PASS hồ sơ: chụp gian hàng tải PNG về — download=none toast="📸 Đã chụp gian hàng và tải ảnh về máy!"
+PASS cài đặt âm thanh: tắt/bật lưu state — soundOn true->false->true
+FAIL cài đặt nhạc nền: bật được (nhãn đổi) — music=Tắt
+PASS cài đặt dark: panel tối bật/tắt — body.dark=true
+PASS cài đặt cỡ chữ: A+ tăng, A- giảm — --fs goc=14px A+=15px A-=14px
+PASS i18n EN: nhãn BÁN -> SELL — sell=SELL panelTitle=⚙️ Settings
+PASS i18n VI: nhãn quay lại BÁN — sell=BÁN
+FAIL cài đặt toàn màn hình: vào fullscreen hoặc toast báo không cho — fullscreenElement=false toast="🎵 Nhạc nền: Tắt"
+PASS xã hội: đủ 7 tab bạn/hội/cặp đôi/thư/chợ/PvP/feed — friends,guild,couple,mail,playermarket,pvp,feed
+PASS xã hội tab friends (offline): render nội dung, không trắng — 📴 Đang Offline. Phần xã hội với người chơi thật (kết bạn, hội, chợ người chơi, PvP)      
+PASS xã hội tab guild (offline): render nội dung, không trắng — 📴 Đang Offline. Phần xã hội với người chơi thật (kết bạn, hội, chợ người chơi, PvP)      
+PASS xã hội tab couple (offline): render nội dung, không trắng — Chưa có cặp đôi         Tỏ tình với người chơi khác (online) hoặc hàng xóm NPC. Cặp đôi có
+PASS xã hội tab mail (offline): render nội dung, không trắng — 📴 Đang Offline. Phần xã hội với người chơi thật (kết bạn, hội, chợ người chơi, PvP)      
+PASS xã hội tab playermarket (offline): render nội dung, không trắng — 📴 Đang Offline. Phần xã hội với người chơi thật (kết bạn, hội, chợ người chơi, PvP)      
+PASS xã hội tab pvp (offline): render nội dung, không trắng — 📴 Đang Offline. Phần xã hội với người chơi thật (kết bạn, hội, chợ người chơi, PvP)      
+PASS xã hội tab feed (offline): render nội dung, không trắng — 📴 Đang Offline. Phần xã hội với người chơi thật (kết bạn, hội, chợ người chơi, PvP)      
+PASS cặp đôi NPC: tỏ tình hàng xóm thân thiện>=10 thành công — toast="💕 Cô Ba trái cây đồng ý ghép đôi với bạn! Danh hiệu cặp đôi hiện trên đầu."
+PASS chat offline: tin của mình + NPC trả lời — Bé Ba Probe zrhxn vừa mở hàng ở phố Hàng Rong!Chào Bé Ba Probe zrhxn! Gõ /help để xem lệnh chat.Bé Ba Probe zrhxn: Chào phố zrhxn
+PASS chat lệnh /help: hiện hướng dẫn lệnh — án được 15 khách rồi hả? Giỏi quá!Lệnh: /rao (rao hàng) · /emote wave|happy|dance · /khu street|market|fashion|cafe|buidoi · /dm <tên> <tin>
+PASS chat: đổi kênh Thế giới/Khu phố — channel=area
+PASS chat: ẩn/hiện khung chat — hidden=true shown=true
+PASS PWA manifest: tải được, có icon 192/512 fetch 200 — {"ok":true,"name":"Hàng Rong","icons":2,"iconOk":[true,true],"display":"standalone"}
+PASS PWA service worker: đã đăng ký/active — active
+PASS IndexedDB: ghi/đọc lại được
+PASS lưu: reload xong menu hiện Chơi tiếp
+PASS lưu: Chơi tiếp giữ nguyên tiền + tên nhân vật — cash=777000 name=Bé Ba Probe zrhxn
+PASS offline: console/page errors = 0 — 0 lỗi
+PASS mobile 390: phố không tràn ngang — overflow=0px
+PASS mobile 390: panel gian hàng không tràn ngang — overflow=0px
+PASS mobile: console/page errors = 0 — 0 lỗi
+PASS online: 2 client nối server — A=true B=true (server http://127.0.0.1:8084)
+PASS online: thấy nhau + vị trí đồng bộ sai số nhỏ — remotes=3 B thấy A tại (6.00,1.50) (đích 6,1.5)
+PASS online chat thế giới A->B
+FAIL online tìm người chơi qua panel
+FAIL online kết bạn: mời + nhận -> danh sách bạn có nhau — []
+PASS online DM A->B
+PASS online đánh giá gian hàng bạn (5 sao) — null
+PASS online trêu bạn — null
+PASS online gian lận bị server từ chối (bán món không có kho) — reason=timeout
+FAIL online bán thật + leaderboard cập nhật doanh thu — served=0 lb=[{"name":"Bé Ba Map 1ld5m","revenue":15500},{"name":"ProbeAzrhxn","revenue":0},{"name":"ProbeBzrhxn","revenue":0}]
+PASS online thư quà tới hộp thư B — mail=1
+PASS online nhận quà thư: kho B +1 trà đá — tra-da 0->1
+FAIL chợ người chơi: A rao bán, B thấy listing — listings=0
+PASS chợ người chơi: hủy rao hoàn hàng — null
+PASS feed bạn bè: B thấy bài đăng của A — feed=1 bài
+PASS PvP oẳn tù tì: phân xử + modal kết quả (Búa thắng Kéo) — Bạn ra ✊ Búa · ProbeBzrhxn ra ✂️ Kéo🏆 Bạn thắng 10.000đ!
+PASS PvP Bụi Đời: cả hai sẵn sàng -> có kết quả trận — A="Bạn ra ✊ Búa · ProbeBzrhxn ra ✂️ Kéo🏆 Bạn thắng 10.000đ!" B="ProbeAzrhxn (HP 120) đấu ProbeBzrhxn (HP 120)ProbeAzrhxn đánh ProbeBzr"
+PASS hội: A tạo hội — {"action":"guildCreate","cash":855500,"guild":{"color":"#e8572a","createdDay":"2026-12-12","fund":0,"leader":"ProbeAzrhx
+PASS hội: B gia nhập — {"action":"guildJoin","guild":{"color":"#e8572a","createdDay":"2026-12-12","fund":0,"leader":"ProbeAzrhxn","level":1,"me
+PASS hội: B đóng quỹ 50.000 — {"action":"guildDonate","cash":440000,"fund":50000,"level":1,"ok":true,"reason":"","type":"socialResult","welfarePct":2}
+PASS hội: info có quỹ/thành viên/phúc lợi — fund=50000 members=2 welfare=2%
+FAIL hội panel: hiện tên hội + thành viên — Tạo hội buôn (tốn 500.000đ, phúc lợi giảm giá nhập theo cấp hội)                           TạoBảng xếp hạng hộ
+PASS cặp đôi online: tỏ tình + đồng ý -> partner đúng — propose=null respond=null partner=ProbeBzrhxn
+PASS cặp đôi: tặng quà tăng tình cảm — null
+PASS xếp hạng online: giàu/danh tiếng/Bụi Đời/hội/cặp đôi — keys=action,battle,couples,guilds,ok,reason,reputation,rich,type
+PASS xếp hạng panel online: hiện các hạng mục — Doanh thu hôm nay (online, server ghi nhận)🥇         Bé Ba Map 1ld5m15.500đ🥈         ProbeAzrhxn (bạn)0đ🥉         ProbeBzrhxn0đ
+PASS online: server lái công an dùng chung (có tọa độ) — {"x":-24.160085260799647,"event":""}
+FAIL online: A rời -> B thấy biến mất — remotes=2
+PASS online: console/page errors B = 0 — 0 lỗi
+
+=== 116 PASS / 16 FAIL / 0 SKIP (tổng 132) — base=http://127.0.0.1:8084 started=2026-12-12T05:45:54.059Z finished=2026-12-12T06:48:30.239Z ===

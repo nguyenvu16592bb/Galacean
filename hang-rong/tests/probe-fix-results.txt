@@ -1,0 +1,19 @@
+PASS ganh-bac-0-can-chinh {"parent":"Body","x":0,"y":0,"z":0}
+PASS ganh-bac-1-can-chinh {"parent":"Chibi","x":0,"y":0,"z":1.04}
+PASS ganh-bac-2-can-chinh {"parent":"Chibi","x":0,"y":0,"z":1.04}
+PASS ganh-bac-3-can-chinh {"parent":"Chibi","x":0,"y":0,"z":1.04}
+PASS bang-rao-neo-nhan-vat {"found":true,"cx":806.328125,"bottom":337.734375,"head":{"x":806.3399565839164,"y":337.74076413953026},"text":"📣 Hàng ngon giá rẻ đây bà con"}
+PASS va-cham-sap-chan x=-6.45 z=-1.65 colliding=null colliders=28
+FAIL va-cham-truot-doc-sap x=-4.82 z=-0.78 colliding=null
+PASS click-chuot-di-chuyen click=(995,473) pos=(2.90,1.40) target={"x":4.236697140576252,"z":1.399995680737618}
+PASS click-gian-hang-tuong-tac pos=(4.02,-0.07)
+PASS offline-0-loi 
+FAIL tap-cam-ung-di-chuyen tap=(8,555) pos=(0.00,1.40)
+PASS 2tab-cung-may-thay-nhau A remotes=1 B remotes=1 sessionKhac=true
+PASS 2tab-ten-phan-biet B thay: HaiTab | A thay: HaiTab (2)
+PASS 2tab-di-chuyen-thay-bong B thay A o (5.5,2.0)
+PASS 2tab-chat-qua-lai 
+PASS 2tab-giao-dich-khong-nhan-doi cash truoc=500000 A=483900 B=467800 khoA=21 khoB=22
+PASS 2tab-dong-tab-bien-mat remotes=0
+PASS 2tab-0-loi 
+TONG: 16 PASS / 2 FAIL

@@ -1,0 +1,27 @@
+PASS boot+start offline cash=500000
+PASS move WASD x 0.00 -> 0.92
+PASS buy stall slot slot=2 cash=400000
+PASS serve customer cash 400000->416700 kho tra-da 20->17
+PASS buy wholesale kho 10->20 cash 416700->340700
+PASS out of stock cannot sell cash giu nguyen 340700
+PASS rao hang rao=1 customers=4
+PASS police fine when spread cash 340700->285700 modal="Bày hàng lấn hết vỉa hè rồi đó! Phạt 55
+PASS bao ke dialog + pay cash 285700->240700
+PASS catch runner cash 240700->263200
+PASS fashion changes stats beauty 10->22
+PASS gift neighbor NPC gifts 0->1
+PASS oan tu ti NPC dialog 
+PASS bui doi battle log ⚔️ Bé Ba (HP 50) đấu Tý Chuột (HP 45)Lượt 1: Bé Ba ra đòn −7
+PASS switch area market 
+PASS switch area fashion 
+PASS switch area cafe 
+PASS switch area buidoi 
+PASS switch area street 
+PASS unlock district 2 
+PASS end day summary day 1->2
+PASS indexeddb save/load 
+PASS pwa manifest {"ok":true,"name":"Hàng Rong","icons":2}
+PASS pwa service worker active
+PASS i18n EN sell label SELL
+PASS offline console errors = 0 
+=== 26 PASS / 0 FAIL ===

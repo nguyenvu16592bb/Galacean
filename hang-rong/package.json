@@ -1,0 +1,1 @@
+{"dependencies":{"@galacean/engine":"^1.6.14"},"description":"Hàng Rong Zing Me — Legacy Remake 2.5D/3D, Galacean code thuần TypeScript, online Go WebSocket","devDependencies":{"typescript":"^5.6.0"},"name":"hang-rong-zing-me-remake","private":true,"scripts":{"build":"tsc","serve":"npx --yes serve -l 8090 ."},"type":"module","version":"1.0.0"}

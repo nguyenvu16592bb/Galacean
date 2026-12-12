@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<link rel="icon" href="../assets/img/icon-192.png" />
+<meta name="theme-color" content="#e8572a" />
+<title>Chợ bán đồ — Ông Chủ Chợ Lớn</title>
+<link rel="stylesheet" href="common.css" />
+<style>
+  body { background: linear-gradient(180deg, #a8d8f0, #f7e3c3 55%, #f3d9ae); }
+  .hero { text-align: center; padding: 14px 10px 2px; }
+  .hero h1 { font-size: clamp(26px, 7vw, 42px); color: #a83a14;
+    text-shadow: 0 2px 0 #fff3e0, 0 5px 14px rgba(122,52,16,.35); }
+  .hero p { font-weight: 700; color: #6b4a26; }
+  .cats { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 4px 0 8px; }
+  .cats::-webkit-scrollbar { display: none; }
+  .cat-btn { flex: 0 0 auto; padding: 7px 14px; border-radius: 16px; background: #f3e6d2;
+    font-weight: 800; color: #6b4a26; font-size: 13px; border: 2px solid #ecd9ba; }
+  .cat-btn.sel { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .goods { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+  .good { background: rgba(255,255,255,.72); border: 2px solid #f0dcc0; border-radius: 15px; padding: 11px; }
+  .good-icon { width: 56px; height: 56px; border-radius: 13px; background-color: #fff; flex: 0 0 auto;
+    display: flex; align-items: center; justify-content: center; font-size: 34px; border: 2px solid #f0dcc0; }
+  .price-up { color: #d6336c; font-weight: 800; }
+  .price-down { color: #1a9e8f; font-weight: 800; }
+  .lot-row { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+  .lot-row .mg-btn { padding: 7px 10px; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="mg-wrap">
+  <div class="hero">
+    <h1>🧺 CHỢ BÁN ĐỒ</h1>
+    <p>Chợ đầu mối: nhập hàng theo lô, bán lại hàng tồn — giá biến động theo ngày</p>
+  </div>
+
+  <div class="mg-card">
+    <div class="mg-row">
+      <span class="mg-pill">💰 <span id="s-cash">0đ</span></span>
+      <span class="mg-pill">🧺 Túi đồ <span id="s-stock">0</span> món · trị giá <span id="s-value">0đ</span></span>
+      <span class="mg-pill" id="status-pill">🟡 Đang nối…</span>
+    </div>
+    <div class="mg-muted" style="margin-top:8px" id="s-note">
+      Phí vận chuyển mỗi đơn nhập: 15.000đ. Online: server validate mọi giao dịch;
+      offline: áp vào save local, không âm tiền/kho.
+    </div>
+    <div id="bag" style="margin-top:8px"></div>
+  </div>
+
+  <div class="cats" id="cats"></div>
+  <div class="goods" id="goods"></div>
+</div>
+
+<script type="module">
+import { store, online, fmt, esc, toast, renderNav, connectOnline, transact,
+  profileState, guildWelfare, $ } from "./common.js";
+import { GOODS, GOOD_BY_ID, CATEGORY_LABEL, iconStyle } from "../dist/data/catalog.js";
+import { BALANCE } from "../dist/data/config.js";
+
+renderNav("shop");
+let cat = "all";
+let busy = false;
+
+function unitBuy(id) {
+  return Math.round(store.buyPrice(id) * (1 - guildWelfare / 100));
+}
+
+function renderCats() {
+  const cats = [["all", "Tất cả"], ...Object.entries(CATEGORY_LABEL)];
+  $("cats").innerHTML = cats.map(([id, label]) =>
+    `<button class="cat-btn ${id === cat ? "sel" : ""}" data-cat="${id}">${label}</button>`).join("");
+  for (const b of document.querySelectorAll("[data-cat]")) {
+    b.onclick = () => { cat = b.dataset.cat; render(); };
+  }
+}
+
+function render() {
+  $("s-cash").textContent = fmt(store.s.cash);
+  $("s-stock").textContent = store.totalStock();
+  $("s-value").textContent = fmt(store.inventoryValue());
+  const bag = Object.entries(store.s.inventory).filter(([, q]) => q > 0);
+  $("bag").innerHTML = bag.length === 0
+    ? `<span class="mg-muted">Túi đồ trống — nhập hàng bên dưới để bày bán ở Khu phố.</span>`
+    : bag.map(([id, q]) => `<span class="mg-pill" style="margin:2px">${GOOD_BY_ID[id]?.emoji ?? "📦"} ${esc(GOOD_BY_ID[id]?.name ?? id)} ×${q}</span>`).join("");
+  renderCats();
+  const list = GOODS.filter((g) => cat === "all" || g.category === cat);
+  $("goods").innerHTML = list.map((g) => {
+    const buy = unitBuy(g.id);
+    const sell = store.sellPrice(g.id);
+    const mul = store.s.marketMul[g.id] ?? 1;
+    const trend = mul > 1.05 ? `<span class="price-up">▲ giá nhập cao</span>`
+      : mul < 0.95 ? `<span class="price-down">▼ giá nhập rẻ</span>` : `<span class="mg-muted">giá ổn định</span>`;
+    const locked = store.s.level < g.unlockLevel;
+    const stock = store.stock(g.id);
+    const icon = g.iconCell >= 0
+      ? `<div class="good-icon" style="${iconStyle(g).replace("assets/img/goods.webp", "../assets/img/goods.webp")}"></div>`
+      : `<div class="good-icon">${g.emoji}</div>`;
+    const buyBtns = [1, 5, 10].map((n) =>
+      `<button class="mg-btn small" data-buy="${g.id}" data-qty="${n}" ${locked || busy ? "disabled" : ""}>Nhập ×${n}</button>`).join("");
+    const sellBtns = [1, 5, 10].map((n) =>
+      `<button class="mg-btn small ghost" data-sell="${g.id}" data-qty="${n}" ${stock <= 0 || busy ? "disabled" : ""}>Bán ×${Math.min(n, Math.max(stock, 1))}</button>`).join("");
+    return `<div class="good" data-good="${g.id}">
+      <div class="mg-row">${icon}
+        <div class="mg-grow">
+          <b>${g.emoji} ${esc(g.name)}</b> <span class="mg-muted">${esc(g.rarity)} · ${CATEGORY_LABEL[g.category]}</span>
+          <div class="mg-muted">${esc(g.desc)}</div>
+        </div>
+      </div>
+      <div style="margin-top:7px;font-size:13px">
+        Nhập <b>${fmt(buy)}</b>/món · Bán lại <b>${fmt(sell)}</b>/món · ${trend}<br>
+        <span class="mg-muted">Tồn kho <b>${stock}</b>/${store.capacityOf(g.id)}${locked ? ` · 🔒 Mở ở cấp ${g.unlockLevel}` : ""}</span>
+      </div>
+      <div class="lot-row">${buyBtns}</div>
+      <div class="lot-row">${sellBtns}</div>
+    </div>`;
+  }).join("");
+  for (const b of document.querySelectorAll("[data-buy]")) {
+    b.onclick = () => void buyGood(b.dataset.buy, Number(b.dataset.qty));
+  }
+  for (const b of document.querySelectorAll("[data-sell]")) {
+    b.onclick = () => void sellGood(b.dataset.sell, Number(b.dataset.qty));
+  }
+}
+
+/** Nhập hàng như main.ts buyGood: giá nhập (giảm phúc lợi hội) + phí vận chuyển. */
+async function buyGood(id, qty) {
+  if (busy) return false;
+  const g = GOOD_BY_ID[id];
+  if (!g) return false;
+  if (store.s.level < g.unlockLevel) { toast(`🔒 ${g.name} mở ở cấp ${g.unlockLevel}.`); return false; }
+  const goodsCost = unitBuy(id) * qty;
+  const total = goodsCost + BALANCE.transportFee;
+  if (store.s.cash < total) {
+    toast(`Không đủ tiền! Cần ${fmt(total)} (hàng ${fmt(goodsCost)} + vận chuyển ${fmt(BALANCE.transportFee)}).`);
+    return false;
+  }
+  if (store.stock(id) + qty > store.capacityOf(id)) {
+    toast(`Kho ${g.name} đầy (${store.stock(id)}/${store.capacityOf(id)}). Nâng cấp gian để chứa thêm.`);
+    return false;
+  }
+  busy = true; render();
+  try {
+    const ok = await transact("buy", `Nhập ${g.name} ×${qty} từ chợ đầu mối`, -goodsCost, id, qty);
+    if (!ok) return false;
+    await transact("transport", "Phí vận chuyển chợ đầu mối", -BALANCE.transportFee);
+    toast(`🧺 Đã nhập ${g.name} ×${qty}. Kho hiện có ${store.stock(id)}.`);
+    if (!store.s.shelf.includes(id) && store.s.shelf.length < store.stallTierDef().shelfSlots) {
+      store.s.shelf.push(id);
+      store.save();
+    }
+    return true;
+  } finally { busy = false; render(); }
+}
+
+/** Bán lại hàng tồn cho chợ theo giá bán hiện tại. */
+async function sellGood(id, qty) {
+  if (busy) return false;
+  const g = GOOD_BY_ID[id];
+  if (!g) return false;
+  const n = Math.min(qty, store.stock(id));
+  if (n <= 0) { toast(`Không còn ${g.name} trong kho để bán.`); return false; }
+  const gain = store.sellPrice(id) * n;
+  busy = true; render();
+  try {
+    const ok = await transact("sell", `Bán lại ${g.name} ×${n} cho chợ`, gain, id, -n);
+    if (!ok) return false;
+    toast(`💵 Đã bán ${g.name} ×${n}, thu ${fmt(gain)}. Kho còn ${store.stock(id)}.`);
+    return true;
+  } finally { busy = false; render(); }
+}
+
+function renderStatus(on, note) {
+  const pill = $("status-pill");
+  pill.classList.toggle("online", on);
+  pill.textContent = on ? `🟢 Online · ${online.players.size + 1} người` : `🟡 ${note}`;
+}
+
+render();
+connectOnline("shop", {
+  onStatus: (on, note) => { renderStatus(on, note); render(); },
+  onWelcome: () => render(),
+});
+setInterval(() => { if (online.connected) renderStatus(true, ""); }, 3000);
+
+window.__mapgame = {
+  page: "shop", store, online, buyGood, sellGood,
+  state: () => ({ ...profileState(), goods: GOODS.length, busy,
+    prices: Object.fromEntries(GOODS.map((g) => [g.id, { buy: unitBuy(g.id), sell: store.sellPrice(g.id) }])) }),
+};
+</script>
+</body>
+</html>

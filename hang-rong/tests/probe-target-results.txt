@@ -1,0 +1,23 @@
+PASS doi-ten-trang-chu — title=Ông Chủ Chợ Lớn — buôn bán, phá chợ, kết bạn khắp phố h1=ÔNG CHỦ CHỢ LỚN
+PASS doi-ten-pwa — {"name":"Ông Chủ Chợ Lớn","short":"Chợ Lớn"}
+PASS emote-neo-dau — dx=0.064px text=👋
+FAIL di-xuong-long-duong-wasd — z=3.93
+FAIL xe-dam-tru-tien — cash 500000->500000 stun=-0.05 invuln=-0.00 z=8.80
+FAIL xe-dam-bat-tu-khong-tru-lan-2 — cash=450000 invuln=1.30
+PASS cafe-hoi-suc — health 10->11.0
+PASS mac-ca-modal
+PASS het-hang-toast — toast=😅 Hết Chè đậu xanh rồi! Qua Chợ đầu mối nhập thêm (khách đa
+PASS kien-nhan-bo-di — lost 0->1
+PASS cong-an-phat-bay-rong — cash=445000 spread=false
+PASS bao-ke-dong-tien — btn=Đóng 45.000đ cho yên cash=455000
+PASS nhac-nen-nhan — {"label":"Bật","saved":true}
+PASS offline-0-loi
+PASS online-2-client
+PASS online-tim-nguoi-choi — {"action":"search","ok":true,"players":[{"area":"street","level":1,"name":"ProbeB31i0u","online":true,"reputation":0}],"reason":"","type":"socialResult"}
+PASS online-ket-ban — {"action":"friends","friends":[{"area":"street","friendliness":5,"level":1,"name":"ProbeB31i0u","online":true}],"ok":true,"reason":"","requests":[],"suggestions
+PASS cho-nguoi-choi-listing — sell={"action":"marketSell","listing":{"id":"ld6e37858ea72","itemId":"tra-da","price":9000,"qty":2,"seller":"ProbeA31i0u"},"o n=2
+FAIL hoi-panel-hien-ten — Chị Năm quần áo Chú Sáu giày dép Bà Bảy nước mía ProbeA31i0u ProbeB31i0u 💰 900.000đ ⭐ Lv 1 🌅 Ngày 1 · 06:11 · 🌤️ Nắng
+FAIL online-ban-that-leaderboard — sold=true lb=null
+PASS online-a-roi-b-thay-bien-mat
+PASS online-0-loi
+=== probe-target: 17 PASS / 5 FAIL (tổng 22) base=http://127.0.0.1:8084 tag=31i0u ===

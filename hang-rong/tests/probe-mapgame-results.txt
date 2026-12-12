@@ -1,0 +1,50 @@
+# probe-mapgame base=http://127.0.0.1:8084 tag=1ld5m name=Bé Ba Map 1ld5m
+PASS cấu trúc: /mapgame/index.html trả 404 (index duy nhất ở gốc) — status=404
+PASS cấu trúc: /mapgame/home.html trả 200 — status=200
+PASS cấu trúc: /mapgame/shop.html trả 200 — status=200
+PASS cấu trúc: /mapgame/battle.html trả 200 — status=200
+PASS trang chủ: boot __hangrong
+PASS trang chủ menu: hiện menu + Chơi tiếp + nav 3 mục mapgame — {"menuVisible":true,"continueVisible":true,"navLinks":["mapgame/home.html","mapgame/shop.html","mapgame/battle.html"],"navVisible":true}
+PASS home: hook __mapgame
+PASS home: online nối tự động
+PASS home: nhân vật/tiền giữ nguyên, hồ sơ + chỉ số + nhiệm vụ + thư — {"name":"Bé Ba Map 1ld5m","cash":500000,"dmg":18,"def":15,"hp":75,"mail":0,"players":3}
+PASS shop: hook + online
+PASS shop: đủ 26 mặt hàng, tiền giữ nguyên khi chuyển trang — cards=26 cash=500000
+PASS shop: nhập trà đá ×5 vào kho
+PASS shop: tiền trừ = hàng (server kẹp giá) + vận chuyển 15.000 — buyUnit=800 spent=19000 cash=481000
+PASS shop: bán lại ×5 hết kho
+PASS shop: tiền bán lại tăng đúng giá bán ×5 — sellUnit=3100 gain=15500 cash=496500
+PASS battle: hook + nhân vật + online
+PASS battle NPC: vào trận với Bà Bảy
+PASS battle NPC: HP đối thủ giảm khi trúng đòn — foeHp=0/77 meHp=65
+PASS battle NPC: có kết quả thắng/thua rõ ràng — {"win":true,"title":"🏆 KO! Bạn thắng!","text":"Bà Bảy nước mía ngồi bệt xuống vỉa hè cười trừ. Thưởng <b>40.000đ</b>, +2 danh tiếng, +10 XP.<br>Tiền hiện có: <b>536.500đ</b>"}
+PASS battle NPC: thắng + thưởng 40.000đ + battleWins=1 — cash 496500->536500
+FAIL PvP tab B: hook + online
+PASS PvP: 2 tab khác session, thấy nhau trong khu battle — A=s-a35711d0-aa9b-4242-b966-9aca1af04e16 B=s-cf6fcd5c-bc38-4d7d-8391-64f72846038e seenA=1 seenB=1
+PASS PvP: tiền 2 tab khớp (chung account) — cashA=536500 cashB=536500
+PASS PvP: tab B nhận thách đấu + banner Chấp nhận hiện
+WARN PvP chưa vào trận sau click Chấp nhận: A=pvp-wait B=pvp-wait
+WARN PvP thách lại: A=pvp-wait B=idle
+PASS PvP: cả 2 vào trận — A=pvp B=pvp
+FAIL PvP: đòn bị đỡ vẫn trừ HP theo server (giảm 70%) — B hp 75->65.2, A thấy foe hp=65.2
+PASS PvP: KO phân xử A thắng B thua — A="🏆 KO! Bạn thắng PvP!" B="😵 Bạn thua PvP" foeHpA=0 meHpB=0
+PASS PvP: thưởng +30.000đ đúng 1 lần vào account chung — cash 536500 -> A=566500 B=566500
+PASS PvP: battleWins tăng (NPC 1 + PvP 1 = 2 ở tab thắng)
+PASS về trang chủ: menu + Chơi tiếp
+PASS trang chủ HUD: hiện HUD + thanh Mapgame + online lại
+PASS trang chủ HUD: nhân vật/tiền giữ nguyên sau vòng mapgame — name=Bé Ba Map 1ld5m cash=566500 expect=566500
+PASS HUD nav -> shop
+PASS shop nav -> battle
+PASS battle nút Khu phố -> trang chủ index gốc
+PASS quay vòng đủ trang: nhân vật không tạo lại — name=Bé Ba Map 1ld5m
+PASS desktop: 0 pageerror/console error
+PASS mobile trang chủ menu: tràn ngang 0 — scrollWidth=390
+PASS mobile sảnh home: tràn ngang 0 — scrollWidth=390
+PASS mobile chợ shop: tràn ngang 0 — scrollWidth=390
+PASS mobile battle: tràn ngang 0 — scrollWidth=390
+PASS mobile battle: joystick + nút Đấm + nav hiện — {"joy":true,"punch":true,"nav":true}
+PASS shop offline: trạng thái offline rõ — online=false
+PASS shop offline: mua ×1 trừ hàng + vận chuyển đúng — cash 500000->484000
+PASS shop offline: bán lại ×1 cộng đúng giá bán — cash 484000->487100
+PASS mobile: 0 pageerror/console error
+# TỔNG: 44 PASS / 2 FAIL

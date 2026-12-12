@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<link rel="icon" href="../assets/img/icon-192.png" />
+<meta name="theme-color" content="#e8572a" />
+<title>Sảnh Mapgame — Ông Chủ Chợ Lớn</title>
+<link rel="stylesheet" href="common.css" />
+<style>
+  body { background: linear-gradient(rgba(60,30,10,.18), rgba(60,30,10,.42)),
+    url(../assets/img/key-art.webp) center top/cover fixed, #87bfe8; }
+  .hero { text-align: center; color: #fff; padding: 16px 10px 4px; }
+  .hero h1 { font-size: clamp(30px, 8vw, 50px); letter-spacing: 1px;
+    text-shadow: 0 3px 0 #b23c14, 0 6px 18px rgba(0,0,0,.55); }
+  .hero p { font-weight: 700; text-shadow: 0 2px 6px rgba(0,0,0,.75); }
+  .chars { width: 100%; border-radius: 14px; border: 3px solid rgba(255,255,255,.85);
+    box-shadow: 0 8px 24px rgba(0,0,0,.4); display: block; }
+  .big-nav { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+  @media (max-width: 430px) { .big-nav { grid-template-columns: 1fr; } }
+  .big-nav a { display: block; text-align: center; color: #fff; font-weight: 900; font-size: 17px;
+    padding: 17px 10px; border-radius: 22px; box-shadow: 0 5px 0 rgba(0,0,0,.28), 0 10px 22px rgba(0,0,0,.35); }
+  .big-nav a:active { transform: translateY(3px); box-shadow: none; }
+  .big-nav .sub { display: block; font-size: 12px; font-weight: 700; opacity: .92; margin-top: 3px; }
+  .bn-street { background: linear-gradient(180deg, #ff8a3d, #e8572a); }
+  .bn-shop { background: linear-gradient(180deg, #2fc4b2, #15917f); }
+  .bn-battle { background: linear-gradient(180deg, #b197fc, #7048e8); }
+  .bn-main { background: linear-gradient(180deg, #4dabf7, #1971c2); }
+  .quest { padding: 8px 0; border-bottom: 1.5px dashed #ecd9ba; }
+  .quest:last-child { border-bottom: none; }
+</style>
+</head>
+<body>
+<div class="mg-wrap">
+  <div class="hero">
+    <h1>🏮 SẢNH MAPGAME</h1>
+    <p>Ông Chủ Chợ Lớn — khu phố, chợ bán đồ, đánh nhau đường phố</p>
+  </div>
+
+  <div class="mg-card hidden" id="create-card">
+    <h2>👋 Chưa có nhân vật</h2>
+    <p style="margin-bottom:10px">Bạn chưa tạo nhân vật. Về trang chủ tạo nhân vật trước,
+      rồi quay lại sảnh này — tiền/kho/chỉ số dùng chung một save.</p>
+    <a class="mg-btn primary" id="btn-create" href="../index.html" style="display:inline-block">🎭 Tạo nhân vật ở Trang chủ</a>
+  </div>
+
+  <div class="mg-card" id="profile-card">
+    <img class="chars" src="../assets/img/characters.webp" alt="Nhân vật phố hàng rong" />
+    <div class="mg-row" style="margin-top:12px">
+      <div class="mg-grow">
+        <div style="font-size:21px;font-weight:900" id="p-name">Người bán rong</div>
+        <div class="mg-muted" id="p-sub">Cấp 1 · Ngày 1</div>
+      </div>
+      <span class="mg-pill" id="status-pill">🟡 Đang nối…</span>
+    </div>
+    <div class="mg-row" style="margin-top:9px">
+      <span class="mg-pill">💰 <span id="p-cash">0đ</span></span>
+      <span class="mg-pill">⭐ Danh tiếng <span id="p-rep">0</span></span>
+      <span class="mg-pill">🧺 Kho <span id="p-stock">0</span> món</span>
+      <span class="mg-pill">🥊 Thắng <span id="p-wins">0</span> trận</span>
+    </div>
+    <div class="mg-stat-grid" style="margin-top:11px" id="p-stats"></div>
+  </div>
+
+  <div class="big-nav">
+    <a class="bn-street" data-big="street" href="../index.html">🏘️ Khu phố
+      <span class="sub">Trang chủ chính — bày gian, bán hàng, gặp người chơi</span></a>
+    <a class="bn-shop" data-big="shop" href="shop.html">🧺 Chợ bán đồ
+      <span class="sub">Nhập hàng giá chợ + bán lại hàng tồn</span></a>
+    <a class="bn-battle" data-big="battle" href="battle.html">🥊 Đánh nhau đường phố
+      <span class="sub">Đấu hàng xóm NPC + thách người chơi khác</span></a>
+    <a class="bn-main" data-big="main" href="../index.html">🏠 Trang chủ
+      <span class="sub">Game chính Ông Chủ Chợ Lớn</span></a>
+  </div>
+
+  <div class="mg-card">
+    <h2>📜 Nhiệm vụ ngày <span class="mg-muted" id="quest-day"></span></h2>
+    <div id="quest-list"></div>
+  </div>
+
+  <div class="mg-card">
+    <h2>✉️ Hộp thư</h2>
+    <div id="mail-box" class="mg-muted">Đang kiểm tra thư…</div>
+  </div>
+</div>
+
+<script type="module">
+import { store, online, fmt, esc, renderNav, pageHref, connectOnline, profileState, $ } from "./common.js";
+import { DAILY_QUESTS } from "../dist/data/config.js";
+
+renderNav("home");
+for (const a of document.querySelectorAll("[data-big]")) {
+  a.href = pageHref(a.getAttribute("href"));
+}
+$("btn-create").href = pageHref("../index.html");
+
+let mailUnread = null; // null = chưa biết (offline)
+
+function questProgress(metric) {
+  const t = store.s.today;
+  return metric === "served" ? t.served : metric === "revenue" ? t.revenue
+    : metric === "items" ? t.items : metric === "rao" ? t.rao : 0;
+}
+
+function render() {
+  const s = store.s;
+  $("create-card").classList.toggle("hidden", s.created);
+  $("p-name").textContent = s.name;
+  $("p-sub").textContent = `Cấp ${s.level} · Ngày ${s.day} · ${store.district().name}`;
+  $("p-cash").textContent = fmt(s.cash);
+  $("p-rep").textContent = s.reputation;
+  $("p-stock").textContent = store.totalStock();
+  $("p-wins").textContent = s.totals.battleWins;
+  const stats = [
+    ["💄 Beauty", store.beauty], ["🧠 Intelligence", store.intelligence],
+    ["❤️ Health", store.healthMax], ["🥊 Damage", store.damage],
+    ["🛡️ Defense", store.defense], ["⭐ Reputation", s.reputation],
+  ];
+  $("p-stats").innerHTML = stats.map(([label, v]) =>
+    `<div class="mg-stat"><b>${v}</b><span>${label}</span></div>`).join("");
+  $("quest-day").textContent = `(Ngày ${s.day})`;
+  $("quest-list").innerHTML = DAILY_QUESTS.map((q) => {
+    const cur = questProgress(q.metric);
+    const claimed = s.questsClaimed.includes(`${s.day}:${q.id}`);
+    const done = cur >= q.target;
+    const pct = Math.min(100, Math.round((cur / q.target) * 100));
+    return `<div class="quest">
+      <div class="mg-row"><b class="mg-grow">${esc(q.name)}</b>
+        <span class="mg-muted">${claimed ? "✅ Đã nhận thưởng" : done ? "🎁 Đủ điều kiện — nhận ở game chính" : `${fmt(cur).replace("đ", "")}/${fmt(q.target).replace("đ", "")}`}</span></div>
+      <div class="mg-muted">${esc(q.desc)} · Thưởng ${fmt(q.rewardCash)} + ${q.rewardXp} XP</div>
+      <div class="mg-progress"><i style="width:${pct}%"></i></div>
+    </div>`;
+  }).join("");
+}
+
+function renderStatus(on, note) {
+  const pill = $("status-pill");
+  pill.classList.toggle("online", on);
+  pill.textContent = on
+    ? `🟢 Online · ${online.players.size + 1} người đang chơi`
+    : `🟡 ${note}`;
+  if (!on) {
+    mailUnread = null;
+    $("mail-box").textContent = "Offline — hộp thư cần nối server mới xem được. Vào game chính hoặc thử lại khi có mạng.";
+  }
+}
+
+async function refreshMail() {
+  const res = await online.social("mailList");
+  if (!res?.ok) return;
+  const mail = Array.isArray(res.mail) ? res.mail : [];
+  mailUnread = mail.filter((m) => !m.claimed).length;
+  $("mail-box").innerHTML = mail.length === 0
+    ? "Hộp thư trống — chưa có thư nào."
+    : `Có <b>${mail.length}</b> thư, <b>${mailUnread}</b> thư/quà chưa nhận. ` +
+      `Mở game chính → Xã hội → Hộp thư để đọc và nhận quà.`;
+}
+
+render();
+connectOnline("home", {
+  onStatus: (on, note) => { renderStatus(on, note); render(); },
+  onWelcome: () => { render(); void refreshMail(); },
+  onSocial: (msg) => { if (msg.event === "mail") void refreshMail(); },
+});
+setInterval(() => { if (online.connected) renderStatus(true, ""); }, 3000);
+
+window.__mapgame = {
+  page: "home", store, online,
+  state: () => ({ ...profileState(), mailUnread,
+    quests: DAILY_QUESTS.map((q) => ({ id: q.id, cur: questProgress(q.metric), target: q.target })) }),
+  refreshMail,
+};
+</script>
+</body>
+</html>

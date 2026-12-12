@@ -1,0 +1,1206 @@
+// Hàng Rong Zing Me — server Go stdlib-only.
+//
+// Server là nguồn chân lý cho vị trí (kẹp biên + tốc độ), tài khoản
+// (tiền/kho/doanh thu — mọi giao dịch validate phía server theo
+// catalog giá gốc), công an tuần tra và bảng xếp hạng. Tài khoản
+// nhận diện bằng hash SHA-256 của token client tự sinh (không lưu
+// token thô), snapshot JSON ra file để restart còn dữ liệu.
+// Giao thức JSON qua WebSocket /ws, snapshot 10 Hz. Xem README.md.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log"
+	"math"
+	mrand "math/rand"
+	"net/http"
+	"os"
+	"os/signal"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	// Biên thế giới (mét).
+	worldMinX, worldMaxX = -30.0, 30.0
+	worldMinZ, worldMaxZ = -6.0, 6.0
+	maxSpeed             = 8.0 // m/s
+	moveDtMin            = 0.01
+	moveDtMax            = 0.5
+
+	// Công an tuần tra.
+	policeMinX, policeMaxX = -28.0, 28.0
+	policeZ                = 2.2
+	policeSpeed            = 1.6 // m/s
+
+	maxNameRunes   = 20
+	maxChatRunes   = 200
+	chatHistoryMax = 30
+	chatSpamMax    = 5
+	chatSpamWindow = 5 * time.Second
+	tickInterval   = 100 * time.Millisecond // snapshot 10 Hz
+	saveDebounce   = time.Second
+	startingCash   = 500000
+	txIDHistoryMax = 500
+	auditMax       = 200
+	txRateMax      = 30 // tx/giây/account
+	earnRateMax    = 20 // earn/phút/account
+	maxSpendAmount = 5000000.0
+	maxEarnAmount  = 200000.0
+	maxTxQty       = 100
+)
+
+// catalog: giá nhập gốc / giá bán gốc (đồng), chốt cứng khớp client.
+type catalogItem struct{ buy, sell int64 }
+
+var catalog = map[string]catalogItem{
+	"kem-chuoi":       {3000, 7000},
+	"bap-luoc":        {4000, 8000},
+	"banh-mi":         {8000, 15000},
+	"hu-tieu":         {15000, 30000},
+	"nuoc-mia":        {5000, 10000},
+	"tra-da":          {1000, 3000},
+	"xoi":             {7000, 14000},
+	"banh-trang-tron": {8000, 16000},
+	"che-dau-xanh":    {6000, 12000},
+	"ao-thun":         {40000, 80000},
+	"dep-to-ong":      {15000, 35000},
+	"giay-the-thao":   {120000, 220000},
+	"xoai-cat":        {10000, 20000},
+	"nuoc-cam":        {8000, 16000},
+	"ca-chua":         {6000, 12000},
+	"trung-ga":        {3000, 6000},
+	"mi-goi":          {3500, 7000},
+	"ca-phe":          {8000, 18000},
+	"sinh-to-bo":      {12000, 25000},
+	"banh-flan":       {6000, 13000},
+	"mu-luoi-trai":    {25000, 55000},
+	"kinh-mat":        {30000, 70000},
+	"quan-short":      {50000, 100000},
+	"tui-xach":        {80000, 160000},
+	"do-choi":         {20000, 45000},
+	"hoa-tuoi":        {15000, 35000},
+}
+
+// ---------- Kiểu JSON trên dây ----------
+
+type playerJSON struct {
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Char    int     `json:"char"`
+	X       float64 `json:"x"`
+	Z       float64 `json:"z"`
+	Yaw     float64 `json:"yaw"`
+	Spread  bool    `json:"spread"`
+	Revenue int64   `json:"revenue"`
+	Area    string  `json:"area"`
+}
+
+type policeJSON struct {
+	X float64 `json:"x"`
+	Z float64 `json:"z"`
+}
+
+type leaderboardEntry struct {
+	Name    string `json:"name"`
+	Revenue int64  `json:"revenue"`
+}
+
+type chatEntry struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+type accountJSON struct {
+	Cash       int64          `json:"cash"`
+	Inventory  map[string]int `json:"inventory"`
+	Revenue    int64          `json:"revenue"`
+	Reputation int64          `json:"reputation"`
+	Level      int            `json:"level"`
+	Friends    []string       `json:"friends"`
+	Blocked    []string       `json:"blocked"`
+	Guild      string         `json:"guild"`
+	Couple     string         `json:"couple"`
+	Affection  int            `json:"affection"`
+	Title      string         `json:"title"`
+	Status     string         `json:"status"`
+	Frame      string         `json:"frame"`
+	BattleWins int            `json:"battleWins"`
+	RpsWins    int            `json:"rpsWins"`
+}
+
+type welcomeMsg struct {
+	Type        string             `json:"type"`
+	ID          string             `json:"id"`
+	Players     []playerJSON       `json:"players"`
+	Police      policeJSON         `json:"police"`
+	Leaderboard []leaderboardEntry `json:"leaderboard"`
+	ChatHistory []chatEntry        `json:"chatHistory"`
+	Account     accountJSON        `json:"account"`
+	SpawnX      float64            `json:"spawnX"`
+	SpawnZ      float64            `json:"spawnZ"`
+}
+
+type snapshotMsg struct {
+	Type        string             `json:"type"`
+	Players     []playerJSON       `json:"players"`
+	Police      policeJSON         `json:"police"`
+	Leaderboard []leaderboardEntry `json:"leaderboard"`
+	Event       map[string]any     `json:"event"`
+	Community   map[string]any     `json:"community"`
+}
+
+type chatMsg struct {
+	Type string `json:"type"`
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+type txResultMsg struct {
+	Type      string         `json:"type"`
+	TxID      string         `json:"txId"`
+	OK        bool           `json:"ok"`
+	Reason    string         `json:"reason"`
+	Cash      int64          `json:"cash"`
+	Inventory map[string]int `json:"inventory"`
+	Revenue   int64          `json:"revenue"`
+}
+
+// Tin client gửi lên; trường nào không dùng cho type đó thì bỏ qua.
+type clientMsg struct {
+	Type    string  `json:"type"`
+	Name    string  `json:"name"`
+	Char    int     `json:"char"`
+	Token   string  `json:"token"`
+	Session string  `json:"session"` // session riêng mỗi tab, tách khỏi account token
+	X       float64 `json:"x"`
+	Z       float64 `json:"z"`
+	Yaw     float64 `json:"yaw"`
+	Spread  bool    `json:"spread"`
+	Text    string  `json:"text"`
+	TxID    string  `json:"txId"`
+	Kind    string  `json:"kind"`
+	ItemID  string  `json:"itemId"`
+	Qty     int     `json:"qty"`
+	Amount  float64 `json:"amount"`
+	Area    string  `json:"area"`
+
+	// Trường social (type="social"); xem social.go.
+	Action    string       `json:"action"`
+	Q         string       `json:"q"`
+	Target    string       `json:"target"`
+	Accept    bool         `json:"accept"`
+	Reason    string       `json:"reason"`
+	Color     string       `json:"color"`
+	Channel   string       `json:"channel"`
+	Subject   string       `json:"subject"`
+	Body      string       `json:"body"`
+	ID        string       `json:"id"`
+	ListingID string       `json:"listingId"`
+	Cash      float64      `json:"cash"`
+	Price     float64      `json:"price"`
+	Bet       float64      `json:"bet"`
+	Choice    int          `json:"choice"`
+	Stars     int          `json:"stars"`
+	Comment   string       `json:"comment"`
+	Title     string       `json:"title"`
+	Status    string       `json:"status"`
+	Frame     string       `json:"frame"`
+	Stats     *battleStats `json:"stats"`
+	// Đánh nhau đường phố theo SESSION (mapgame/battle.html).
+	TargetSession string `json:"targetSession"`
+	Move          string `json:"move"` // punch|kick|special
+}
+
+// ---------- Tài khoản + snapshot bền ----------
+
+// account là dữ liệu bền của 1 người chơi, khóa theo hash token.
+// Mọi truy cập đều dưới hub.mu. txAt/earnAt chỉ trong bộ nhớ.
+type account struct {
+	Name       string         `json:"name"`
+	Char       int            `json:"char"`
+	Cash       int64          `json:"cash"`
+	Inventory  map[string]int `json:"inventory"`
+	Revenue    int64          `json:"revenue"`
+	Reputation int64          `json:"reputation"`
+	Level      int            `json:"level"`
+	TxIDs      []string       `json:"txIds"`
+
+	// Xã hội (khóa theo tên; xem social.go).
+	NameSeq         int64          `json:"nameSeq"`
+	Friends         []string       `json:"friends"`
+	Blocked         []string       `json:"blocked"`
+	FriendRequests  []string       `json:"friendRequests"`
+	Friendliness    map[string]int `json:"friendliness"`
+	Guild           string         `json:"guild"`
+	Couple          string         `json:"couple"`
+	Affection       int            `json:"affection"`
+	Title           string         `json:"title"`
+	Status          string         `json:"status"`
+	Frame           string         `json:"frame"`
+	BattleWins      int            `json:"battleWins"`
+	RpsWins         int            `json:"rpsWins"`
+	Reports         int            `json:"reports"`
+	RatingsReceived []rating       `json:"ratingsReceived"`
+	Mail            []mailItem     `json:"mail"`
+
+	ephemeral bool        `json:"-"` // token không hợp lệ: không lưu file
+	txAt      []time.Time `json:"-"`
+	earnAt    []time.Time `json:"-"`
+}
+
+func newAccount(name string, char int) *account {
+	return &account{
+		Name: name, Char: char, Cash: startingCash,
+		Inventory: map[string]int{"tra-da": 20, "banh-mi": 10, "kem-chuoi": 10, "nuoc-mia": 10}, Level: 1,
+		Friends: []string{}, Blocked: []string{}, FriendRequests: []string{},
+		Friendliness: make(map[string]int), RatingsReceived: []rating{},
+		Mail: []mailItem{},
+	}
+}
+
+func (a *account) json() accountJSON {
+	inv := make(map[string]int, len(a.Inventory))
+	for k, v := range a.Inventory {
+		inv[k] = v
+	}
+	friends := append([]string{}, a.Friends...)
+	blocked := append([]string{}, a.Blocked...)
+	return accountJSON{Cash: a.Cash, Inventory: inv, Revenue: a.Revenue,
+		Reputation: a.Reputation, Level: a.Level, Friends: friends,
+		Blocked: blocked, Guild: a.Guild, Couple: a.Couple,
+		Affection: a.Affection, Title: a.Title, Status: a.Status,
+		Frame: a.Frame, BattleWins: a.BattleWins, RpsWins: a.RpsWins}
+}
+
+// tokenKey: hash SHA-256 của token (không bao giờ lưu token thô).
+// Token hợp lệ 8..64 ký tự; không hợp lệ -> khóa ngẫu nhiên dùng 1
+// phiên, account ephemeral không ghi file.
+func tokenKey(token string) (key string, ephemeral bool) {
+	if n := len([]rune(token)); n >= 8 && n <= 64 {
+		sum := sha256.Sum256([]byte(token))
+		return hex.EncodeToString(sum[:]), false
+	}
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return "ephemeral-" + hex.EncodeToString(b[:]), true
+}
+
+type diskSnapshot struct {
+	Accounts      map[string]*account `json:"accounts"`
+	Guilds        map[string]*guild   `json:"guilds"`
+	Listings      []*listing          `json:"listings"`
+	CommunitySold int64               `json:"communitySold"`
+}
+
+// ---------- State phiên ----------
+
+type player struct {
+	id       string // định danh SESSION (mỗi tab 1 id), không phải account
+	seq      int    // thứ tự kết nối, để hậu tố tên trùng ổn định
+	session  string
+	name     string
+	char     int
+	x, z     float64
+	yaw      float64
+	spread   bool
+	account  *account
+	conn     *WSConn
+	hello    bool // đã hello + đã nhận welcome (mới nhận snapshot/chat)
+	hasMoved bool
+	lastMove time.Time
+	chatAt   []time.Time
+
+	area       string
+	accountKey string
+	socialAt   []time.Time
+	feedAt     []time.Time
+	chatChanAt map[string][]time.Time
+}
+
+func (p *player) json() playerJSON {
+	var rev int64
+	if p.account != nil {
+		rev = p.account.Revenue
+	}
+	return playerJSON{ID: p.id, Name: p.name, Char: p.char, X: p.x, Z: p.z,
+		Yaw: p.yaw, Spread: p.spread, Revenue: rev, Area: p.area}
+}
+
+type police struct {
+	x   float64
+	dir float64 // +1 hoặc -1
+}
+
+func (p *police) json() policeJSON { return policeJSON{X: p.x, Z: policeZ} }
+
+// step tiến công an dt giây, ping-pong trong [policeMinX, policeMaxX]
+// (phản xạ tại biên để không bao giờ vượt).
+func (p *police) step(dt float64) {
+	p.x += p.dir * policeSpeed * dt
+	for p.x > policeMaxX || p.x < policeMinX {
+		if p.x > policeMaxX {
+			p.x = 2*policeMaxX - p.x
+			p.dir = -1
+		}
+		if p.x < policeMinX {
+			p.x = 2*policeMinX - p.x
+			p.dir = 1
+		}
+	}
+}
+
+type auditEntry struct {
+	At     time.Time
+	Player string
+	TxID   string
+	Kind   string
+	ItemID string
+	Qty    int
+	Amount float64
+	OK     bool
+	Reason string
+}
+
+type hub struct {
+	mu       sync.Mutex
+	players  map[string]*player
+	accounts map[string]*account // khóa = hash token
+	nextID   int
+	police   police
+	chat     []chatEntry
+	audit    []auditEntry
+	started  time.Time
+
+	dataFile  string
+	saveTimer *time.Timer
+
+	// Xã hội.
+	guilds        map[string]*guild
+	listings      []*listing
+	communitySold int64
+	feed          []feedEntry
+	nextNameSeq   int64
+	rpsPending    map[*account]*rpsChallenge
+	battlePending map[*account]*battleChallenge
+	couplePending map[*account]*coupleProposal
+	teaseAt       map[string]time.Time
+	rng           *mrand.Rand
+
+	// Đánh nhau đường phố: khóa theo player id (session tab), KHÔNG theo
+	// account — 2 tab cùng máy/cùng token vẫn thách/đánh nhau được.
+	streetPending map[string]*streetChallenge // challenger player id -> thách chờ
+	streetMatches map[string]*streetMatch     // player id -> trận (cả 2 phía)
+	streetSeq     int
+}
+
+func newHub(dataFile string) *hub {
+	h := &hub{
+		players:       make(map[string]*player),
+		accounts:      make(map[string]*account),
+		police:        police{x: 0, dir: 1},
+		started:       time.Now(),
+		dataFile:      dataFile,
+		guilds:        make(map[string]*guild),
+		rpsPending:    make(map[*account]*rpsChallenge),
+		battlePending: make(map[*account]*battleChallenge),
+		couplePending: make(map[*account]*coupleProposal),
+		teaseAt:       make(map[string]time.Time),
+		streetPending: make(map[string]*streetChallenge),
+		streetMatches: make(map[string]*streetMatch),
+		rng:           mrand.New(mrand.NewSource(time.Now().UnixNano())),
+	}
+	h.load()
+	return h
+}
+
+// load nạp snapshot từ file nếu có. File hỏng/thiếu: log rồi bắt đầu
+// trống (không crash server vì dữ liệu).
+func (h *hub) load() {
+	data, err := os.ReadFile(h.dataFile)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("đọc %s lỗi: %v (bắt đầu trống)", h.dataFile, err)
+		}
+		return
+	}
+	var snap diskSnapshot
+	if err := json.Unmarshal(data, &snap); err != nil {
+		log.Printf("parse %s lỗi: %v (bắt đầu trống)", h.dataFile, err)
+		return
+	}
+	for key, acc := range snap.Accounts {
+		if acc.Inventory == nil {
+			acc.Inventory = make(map[string]int)
+		}
+		if acc.Level < 1 {
+			acc.Level = 1
+		}
+		if acc.Friendliness == nil {
+			acc.Friendliness = make(map[string]int)
+		}
+		if acc.NameSeq > h.nextNameSeq {
+			h.nextNameSeq = acc.NameSeq
+		}
+		h.accounts[key] = acc
+	}
+	for name, g := range snap.Guilds {
+		h.guilds[name] = g
+	}
+	h.listings = snap.Listings
+	h.communitySold = snap.CommunitySold
+	log.Printf("đã nạp %d tài khoản từ %s", len(h.accounts), h.dataFile)
+}
+
+// markDirtyLocked lên lịch ghi file sau saveDebounce (gộp nhiều thay
+// đổi liên tiếp thành 1 lần ghi). Gọi dưới hub.mu.
+func (h *hub) markDirtyLocked() {
+	if h.saveTimer != nil {
+		return
+	}
+	h.saveTimer = time.AfterFunc(saveDebounce, func() {
+		h.mu.Lock()
+		h.saveTimer = nil
+		h.mu.Unlock()
+		h.saveNow()
+	})
+}
+
+// saveNow ghi snapshot nguyên tử (file tạm + rename). Account
+// ephemeral không được ghi.
+func (h *hub) saveNow() {
+	h.mu.Lock()
+	snap := diskSnapshot{
+		Accounts:      make(map[string]*account, len(h.accounts)),
+		Guilds:        make(map[string]*guild, len(h.guilds)),
+		CommunitySold: h.communitySold,
+	}
+	for key, acc := range h.accounts {
+		if acc.ephemeral {
+			continue
+		}
+		cp := *acc
+		cp.Inventory = make(map[string]int, len(acc.Inventory))
+		for k, v := range acc.Inventory {
+			cp.Inventory[k] = v
+		}
+		cp.TxIDs = append([]string(nil), acc.TxIDs...)
+		cp.Friends = append([]string(nil), acc.Friends...)
+		cp.Blocked = append([]string(nil), acc.Blocked...)
+		cp.FriendRequests = append([]string(nil), acc.FriendRequests...)
+		cp.Friendliness = make(map[string]int, len(acc.Friendliness))
+		for k, v := range acc.Friendliness {
+			cp.Friendliness[k] = v
+		}
+		cp.RatingsReceived = append([]rating(nil), acc.RatingsReceived...)
+		cp.Mail = append([]mailItem(nil), acc.Mail...)
+		snap.Accounts[key] = &cp
+	}
+	for name, g := range h.guilds {
+		cp := *g
+		cp.Officers = append([]string(nil), g.Officers...)
+		cp.Members = append([]string(nil), g.Members...)
+		snap.Guilds[name] = &cp
+	}
+	for _, l := range h.listings {
+		cp := *l
+		snap.Listings = append(snap.Listings, &cp)
+	}
+	h.mu.Unlock()
+
+	data, err := json.Marshal(snap)
+	if err != nil {
+		log.Printf("marshal snapshot lỗi: %v", err)
+		return
+	}
+	tmp := h.dataFile + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		log.Printf("ghi %s lỗi: %v", tmp, err)
+		return
+	}
+	if err := os.Rename(tmp, h.dataFile); err != nil {
+		log.Printf("rename snapshot lỗi: %v", err)
+	}
+}
+
+// displayNameLocked: 2 tab cùng tài khoản/tên -> "Tên", "Tên (2)", "Tên (3)"
+// theo thứ tự kết nối, để phân biệt nhân vật trên phố + chat.
+func (h *hub) displayNameLocked(p *player) string {
+	idx := 0
+	for _, o := range h.players {
+		if o.accountKey == p.accountKey && o.name == p.name && o.seq < p.seq {
+			idx++
+		}
+	}
+	if idx == 0 {
+		return p.name
+	}
+	return fmt.Sprintf("%s (%d)", p.name, idx+1)
+}
+
+// playersLocked: mọi SESSION đã hello (2 tab cùng account = 2 nhân vật),
+// sắp theo thứ tự kết nối để snapshot ổn định.
+func (h *hub) playersLocked() []playerJSON {
+	ps := make([]*player, 0, len(h.players))
+	for _, p := range h.players {
+		if p.hello {
+			ps = append(ps, p)
+		}
+	}
+	sort.Slice(ps, func(i, j int) bool { return ps[i].seq < ps[j].seq })
+	out := make([]playerJSON, 0, len(ps))
+	for _, p := range ps {
+		j := p.json()
+		j.Name = h.displayNameLocked(p)
+		out = append(out, j)
+	}
+	return out
+}
+
+// sanitizeSession: giữ [a-zA-Z0-9-], dài 8..64; không hợp lệ -> "".
+func sanitizeSession(s string) string {
+	if len(s) < 8 || len(s) > 64 {
+		return ""
+	}
+	for _, r := range s {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '-'
+		if !ok {
+			return ""
+		}
+	}
+	return s
+}
+
+func idNum(id string) int {
+	n := 0
+	fmt.Sscanf(id, "p%d", &n)
+	return n
+}
+
+// leaderboardLocked: top 10 account đang online theo revenue giảm dần
+// (hòa thì theo tên; 1 account 2 kết nối chỉ tính 1 lần).
+func (h *hub) leaderboardLocked() []leaderboardEntry {
+	seen := make(map[*account]bool)
+	out := make([]leaderboardEntry, 0, len(h.players))
+	for _, p := range h.players {
+		if p.hello && p.account != nil && !seen[p.account] {
+			seen[p.account] = true
+			out = append(out, leaderboardEntry{Name: p.name, Revenue: p.account.Revenue})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Revenue != out[j].Revenue {
+			return out[i].Revenue > out[j].Revenue
+		}
+		return out[i].Name < out[j].Name
+	})
+	if len(out) > 10 {
+		out = out[:10]
+	}
+	return out
+}
+
+func (h *hub) onlineCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, p := range h.players {
+		if p.hello {
+			n++
+		}
+	}
+	return n
+}
+
+// broadcast gửi payload cho mọi client đã hello (ghi ngoài khóa để
+// một client chậm không chặn hub; writeFrame tự có deadline 10s).
+func (h *hub) broadcast(payload []byte) {
+	h.mu.Lock()
+	conns := make([]*WSConn, 0, len(h.players))
+	for _, p := range h.players {
+		if p.hello {
+			conns = append(conns, p.conn)
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range conns {
+		_ = c.WriteText(payload)
+	}
+}
+
+// tickLoop: cập nhật công an + phát snapshot 10 Hz.
+func (h *hub) tickLoop() {
+	ticker := time.NewTicker(tickInterval)
+	defer ticker.Stop()
+	last := time.Now()
+	for now := range ticker.C {
+		dt := now.Sub(last).Seconds()
+		last = now
+		h.mu.Lock()
+		h.police.step(dt)
+		snap := snapshotMsg{
+			Type:        "snapshot",
+			Players:     h.playersLocked(),
+			Police:      h.police.json(),
+			Leaderboard: h.leaderboardLocked(),
+			Event:       eventInfo(now),
+			Community: map[string]any{"sold": h.communitySold,
+				"target": communityTarget},
+		}
+		h.mu.Unlock()
+		if len(snap.Players) == 0 {
+			continue
+		}
+		if payload, err := json.Marshal(snap); err == nil {
+			h.broadcast(payload)
+		}
+	}
+}
+
+// ---------- Hàm thuần (có test) ----------
+
+func clamp(v, lo, hi float64) float64 {
+	if math.IsNaN(v) {
+		return lo
+	}
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// clampToWorld kẹp vị trí vào biên thế giới.
+func clampToWorld(x, z float64) (float64, float64) {
+	return clamp(x, worldMinX, worldMaxX), clamp(z, worldMinZ, worldMaxZ)
+}
+
+// clampMove tính vị trí mới từ gói move: kẹp biên trước, rồi giới hạn
+// quãng đường theo maxSpeed * dt (dt kẹp [0.01, 0.5]s). Gói đầu tiên
+// (hasMoved=false) được đặt tự do trong biên.
+func clampMove(curX, curZ, targetX, targetZ, dt float64, hasMoved bool) (float64, float64) {
+	tx, tz := clampToWorld(targetX, targetZ)
+	if !hasMoved {
+		return tx, tz
+	}
+	dt = clamp(dt, moveDtMin, moveDtMax)
+	maxDist := maxSpeed * dt
+	dx, dz := tx-curX, tz-curZ
+	dist := math.Hypot(dx, dz)
+	if dist <= maxDist || dist == 0 {
+		return tx, tz
+	}
+	scale := maxDist / dist
+	return curX + dx*scale, curZ + dz*scale
+}
+
+// normalizeYaw đưa yaw về [-π, π].
+func normalizeYaw(yaw float64) float64 {
+	if math.IsNaN(yaw) || math.IsInf(yaw, 0) {
+		return 0
+	}
+	yaw = math.Mod(yaw+math.Pi, 2*math.Pi)
+	if yaw < 0 {
+		yaw += 2 * math.Pi
+	}
+	return yaw - math.Pi
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) > max {
+		r = r[:max]
+	}
+	return string(r)
+}
+
+// sanitizeName cắt 20 ký tự; rỗng (sau trim) -> "Người bán".
+func sanitizeName(name string) string {
+	name = truncateRunes(strings.TrimSpace(name), maxNameRunes)
+	if name == "" {
+		return "Người bán"
+	}
+	return name
+}
+
+// sanitizeChat cắt 200 ký tự.
+func sanitizeChat(text string) string {
+	return truncateRunes(strings.TrimSpace(text), maxChatRunes)
+}
+
+func clampChar(c int) int {
+	if c < 0 {
+		return 0
+	}
+	if c > 2 {
+		return 2
+	}
+	return c
+}
+
+func clampQty(q int) int {
+	if q < 1 {
+		return 1
+	}
+	if q > maxTxQty {
+		return maxTxQty
+	}
+	return q
+}
+
+// allowRate ghi nhận 1 sự kiện lúc now; trả false nếu đã chạm trần
+// max sự kiện trong cửa sổ window (sự kiện bị từ chối không ghi nhận).
+func allowRate(times *[]time.Time, now time.Time, max int, window time.Duration) bool {
+	cutoff := now.Add(-window)
+	kept := (*times)[:0]
+	for _, t := range *times {
+		if t.After(cutoff) {
+			kept = append(kept, t)
+		}
+	}
+	*times = kept
+	if len(kept) >= max {
+		return false
+	}
+	*times = append(*times, now)
+	return true
+}
+
+// ---------- Giao dịch (server validate) ----------
+
+// applyTx xử lý 1 tx trên account, trả (ok, reason). Gọi dưới hub.mu.
+// Không tin amount client: buy/sell kẹp amount quanh giá gốc catalog.
+func applyTx(acc *account, msg clientMsg, now time.Time) (bool, string) {
+	// Chống trùng: txId đã xử lý thì không áp lại.
+	for _, id := range acc.TxIDs {
+		if id == msg.TxID {
+			return false, "duplicate"
+		}
+	}
+	// Rate limit tổng; tx bị rate-limit không ghi txId (client thử lại được).
+	if !allowRate(&acc.txAt, now, txRateMax, time.Second) {
+		return false, "rate_limit"
+	}
+	// Từ đây tx được coi là đã xử lý (kể cả thất bại) để chống trùng.
+	acc.TxIDs = append(acc.TxIDs, msg.TxID)
+	if len(acc.TxIDs) > txIDHistoryMax {
+		acc.TxIDs = acc.TxIDs[len(acc.TxIDs)-txIDHistoryMax:]
+	}
+
+	qty := clampQty(msg.Qty)
+	switch msg.Kind {
+	case "buy", "sell", "gift":
+		item, known := catalog[msg.ItemID]
+		if !known {
+			return false, "unknown_item"
+		}
+		switch msg.Kind {
+		case "buy":
+			lo := math.Round(0.7 * float64(item.buy) * float64(qty))
+			hi := math.Round(1.4 * float64(item.buy) * float64(qty))
+			cost := int64(math.Round(clamp(msg.Amount, lo, hi)))
+			if acc.Cash < cost {
+				return false, "insufficient_cash"
+			}
+			acc.Cash -= cost
+			acc.Inventory[msg.ItemID] += qty
+		case "sell":
+			if acc.Inventory[msg.ItemID] < qty {
+				return false, "insufficient_inventory"
+			}
+			hi := math.Round(3 * float64(item.sell) * float64(qty))
+			gain := int64(math.Round(clamp(msg.Amount, 0, hi)))
+			acc.Inventory[msg.ItemID] -= qty
+			if acc.Inventory[msg.ItemID] == 0 {
+				delete(acc.Inventory, msg.ItemID)
+			}
+			acc.Cash += gain
+			acc.Revenue += gain
+		case "gift":
+			if acc.Inventory[msg.ItemID] < qty {
+				return false, "insufficient_inventory"
+			}
+			acc.Inventory[msg.ItemID] -= qty
+			if acc.Inventory[msg.ItemID] == 0 {
+				delete(acc.Inventory, msg.ItemID)
+			}
+		}
+		return true, ""
+	case "spend":
+		amount := int64(math.Round(clamp(msg.Amount, 0, maxSpendAmount)))
+		if acc.Cash < amount {
+			return false, "insufficient_cash"
+		}
+		acc.Cash -= amount
+		return true, ""
+	case "earn":
+		if !allowRate(&acc.earnAt, now, earnRateMax, time.Minute) {
+			return false, "rate_limit"
+		}
+		acc.Cash += int64(math.Round(clamp(msg.Amount, 0, maxEarnAmount)))
+		return true, ""
+	default:
+		return false, "unknown_kind"
+	}
+}
+
+func (h *hub) handleTx(p *player, msg clientMsg) {
+	now := time.Now()
+	h.mu.Lock()
+	if !p.hello || p.account == nil {
+		h.mu.Unlock()
+		return
+	}
+	acc := p.account
+	var ok bool
+	var reason string
+	if msg.TxID == "" || len(msg.TxID) > 128 {
+		ok, reason = false, "invalid_tx_id"
+	} else {
+		ok, reason = applyTx(acc, msg, now)
+	}
+	// Audit: giữ 200 gần nhất trong bộ nhớ + log ngắn ra stdout.
+	h.audit = append(h.audit, auditEntry{
+		At: now, Player: p.id, TxID: msg.TxID, Kind: msg.Kind,
+		ItemID: msg.ItemID, Qty: msg.Qty, Amount: msg.Amount,
+		OK: ok, Reason: reason,
+	})
+	if len(h.audit) > auditMax {
+		h.audit = h.audit[len(h.audit)-auditMax:]
+	}
+	log.Printf("tx player=%s id=%s kind=%s item=%s qty=%d amount=%.0f ok=%v reason=%s cash=%d",
+		p.id, msg.TxID, msg.Kind, msg.ItemID, msg.Qty, msg.Amount, ok, reason, acc.Cash)
+	if ok {
+		if msg.Kind == "sell" {
+			qty := int64(clampQty(msg.Qty))
+			h.communitySold += qty
+			if g, exists := h.guilds[acc.Guild]; exists {
+				g.SoldProgress += qty
+			}
+		}
+		h.markDirtyLocked()
+	}
+	result := txResultMsg{
+		Type: "txResult", TxID: msg.TxID, OK: ok, Reason: reason,
+		Cash: acc.Cash, Inventory: acc.json().Inventory, Revenue: acc.Revenue,
+	}
+	h.mu.Unlock()
+
+	if payload, err := json.Marshal(result); err == nil {
+		_ = p.conn.WriteText(payload) // chỉ client gửi
+	}
+}
+
+// ---------- HTTP / WebSocket handlers ----------
+
+func cors(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+}
+
+func (h *hub) handleRoot(w http.ResponseWriter, r *http.Request) {
+	cors(w)
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprintf(w, "Hàng Rong Zing Me server — %d người đang online\n", h.onlineCount())
+}
+
+func (h *hub) handleHealth(w http.ResponseWriter, r *http.Request) {
+	cors(w)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"ok":             true,
+		"players":        h.onlineCount(),
+		"uptime_seconds": int64(time.Since(h.started).Seconds()),
+	})
+}
+
+func (h *hub) handleWS(w http.ResponseWriter, r *http.Request) {
+	cors(w)
+	conn, err := UpgradeWebSocket(w, r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	h.serveClient(conn)
+}
+
+// serveClient vòng đời 1 kết nối: đọc tin, xử lý, ngắt thì xóa player
+// (account vẫn giữ trong bộ nhớ + file).
+func (h *hub) serveClient(conn *WSConn) {
+	p := &player{conn: conn}
+	// Read deadline 60s, gia hạn mỗi frame hợp lệ; ping WS mỗi 20s để
+	// trình duyệt trả pong (client chết bị phát hiện, client rảnh không rớt).
+	conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+	conn.SetActivityCallback(func() {
+		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+	})
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(20 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if err := conn.WritePing(); err != nil {
+					conn.Close()
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		close(done)
+		conn.Close()
+		h.mu.Lock()
+		// Ngắt kết nối giữa trận đường phố: đối thủ thắng (thưởng 1 lần).
+		pushes := h.streetDisconnectLocked(p, time.Now())
+		if p.id != "" {
+			delete(h.players, p.id)
+		}
+		h.mu.Unlock()
+		for _, push := range pushes {
+			for _, to := range push.to {
+				if to.conn != nil {
+					_ = to.conn.WriteText(push.payload)
+				}
+			}
+		}
+	}()
+
+	for {
+		raw, err := conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		var msg clientMsg
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			continue // JSON hỏng: bỏ qua, không ngắt kết nối
+		}
+		switch msg.Type {
+		case "ping":
+			_ = conn.WriteText([]byte(`{"type":"pong"}`))
+		case "hello":
+			h.handleHello(p, msg)
+		case "move":
+			h.handleMove(p, msg)
+		case "chat":
+			h.handleChat(p, msg)
+		case "tx":
+			h.handleTx(p, msg)
+		case "social":
+			h.handleSocial(p, msg)
+		}
+	}
+}
+
+func (h *hub) handleHello(p *player, msg clientMsg) {
+	h.mu.Lock()
+	if p.id != "" {
+		h.mu.Unlock()
+		return // hello lần 2: bỏ qua, giữ id cũ
+	}
+	h.nextID++
+	p.seq = h.nextID
+	// Định danh theo SESSION của tab, tách khỏi account token: 2 tab cùng
+	// máy (chung localStorage/token/tên) vẫn là 2 nhân vật thấy nhau.
+	p.session = sanitizeSession(msg.Session)
+	if p.session != "" {
+		p.id = "s-" + p.session
+	} else {
+		p.id = fmt.Sprintf("p%d", h.nextID)
+	}
+	// Session trùng đang sống (nối lại khi socket cũ chưa dọn): thêm hậu tố.
+	for n := 2; ; n++ {
+		if _, taken := h.players[p.id]; !taken {
+			break
+		}
+		p.id = fmt.Sprintf("s-%s-%d", p.session, n)
+	}
+	p.name = sanitizeName(msg.Name)
+	p.char = clampChar(msg.Char)
+
+	p.area = sanitizeArea(msg.Area)
+	key, ephemeral := tokenKey(msg.Token)
+	p.accountKey = key
+	acc, exists := h.accounts[key]
+	if !exists {
+		acc = newAccount(p.name, p.char)
+		acc.ephemeral = ephemeral
+		h.nextNameSeq++
+		acc.NameSeq = h.nextNameSeq
+		h.accounts[key] = acc
+		if !ephemeral {
+			h.markDirtyLocked()
+		}
+	} else {
+		// Đồng bộ tên/char mới nhất client chọn vào account.
+		acc.Name, acc.Char = p.name, p.char
+		if acc.NameSeq == 0 {
+			h.nextNameSeq++
+			acc.NameSeq = h.nextNameSeq
+		}
+		if !acc.ephemeral {
+			h.markDirtyLocked()
+		}
+	}
+	p.account = acc
+	// Spawn lệch theo số session cùng account đang online: tab 2 đứng cạnh
+	// tab 1 thay vì chồng khít một điểm (không nhìn thấy nhau).
+	sameAccount := 0
+	for _, o := range h.players {
+		if o.accountKey == key {
+			sameAccount++
+		}
+	}
+	p.x = float64(sameAccount) * 1.7
+	if p.x > 6.8 {
+		p.x = 6.8
+	}
+	p.z = 1.2
+	h.players[p.id] = p
+
+	history := make([]chatEntry, len(h.chat))
+	copy(history, h.chat)
+	welcome := welcomeMsg{
+		Type:        "welcome",
+		ID:          p.id,
+		Players:     append(h.playersLocked(), func() playerJSON { j := p.json(); j.Name = h.displayNameLocked(p); return j }()),
+		SpawnX:      p.x,
+		SpawnZ:      p.z,
+		Police:      h.police.json(),
+		Leaderboard: h.leaderboardLocked(),
+		ChatHistory: history,
+		Account:     acc.json(),
+	}
+	// playersLocked/leaderboardLocked chỉ gồm người đã hello; người mới
+	// chưa hello nên players tự thêm ở trên, leaderboard snapshot
+	// 100ms sau sẽ gồm người mới.
+	h.mu.Unlock()
+
+	payload, err := json.Marshal(welcome)
+	if err != nil {
+		return
+	}
+	if err := p.conn.WriteText(payload); err != nil {
+		return
+	}
+	// Chỉ sau khi welcome đã gửi mới nhận snapshot/chat, tránh tin
+	// snapshot chạy trước welcome.
+	h.mu.Lock()
+	p.hello = true
+	h.mu.Unlock()
+}
+
+func (h *hub) handleMove(p *player, msg clientMsg) {
+	now := time.Now()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !p.hello {
+		return
+	}
+	dt := 0.0
+	if p.hasMoved {
+		dt = now.Sub(p.lastMove).Seconds()
+	}
+	p.x, p.z = clampMove(p.x, p.z, msg.X, msg.Z, dt, p.hasMoved)
+	p.yaw = normalizeYaw(msg.Yaw)
+	p.spread = msg.Spread
+	if msg.Area != "" {
+		p.area = sanitizeArea(msg.Area)
+	}
+	p.hasMoved = true
+	p.lastMove = now
+}
+
+func (h *hub) handleChat(p *player, msg clientMsg) {
+	text := filterSensitive(sanitizeChat(msg.Text))
+	if text == "" {
+		return
+	}
+	h.mu.Lock()
+	if !p.hello || !allowRate(&p.chatAt, time.Now(), chatSpamMax, chatSpamWindow) {
+		h.mu.Unlock()
+		return
+	}
+	entry := chatEntry{Name: h.displayNameLocked(p), Text: text}
+	h.chat = append(h.chat, entry)
+	if len(h.chat) > chatHistoryMax {
+		h.chat = h.chat[len(h.chat)-chatHistoryMax:]
+	}
+	h.mu.Unlock()
+
+	payload, err := json.Marshal(chatMsg{Type: "chat", Name: entry.Name, Text: entry.Text})
+	if err == nil {
+		h.broadcast(payload) // kể cả người gửi
+	}
+}
+
+func main() {
+	host := os.Getenv("HOST")
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8084"
+	}
+	dataFile := os.Getenv("DATA_FILE")
+	if dataFile == "" {
+		dataFile = "./hangrong-data.json"
+	}
+	h := newHub(dataFile)
+	go h.tickLoop()
+
+	mux := http.NewServeMux()
+	if staticDir := os.Getenv("STATIC_DIR"); staticDir != "" {
+		// Một cổng phục vụ cả client tĩnh + /health + /ws (host công khai).
+		mux.HandleFunc("/", staticHandler(staticDir))
+		log.Printf("phục vụ client tĩnh từ %s", staticDir)
+	} else {
+		mux.HandleFunc("/", h.handleRoot)
+	}
+	mux.HandleFunc("/health", h.handleHealth)
+	mux.HandleFunc("/ws", h.handleWS)
+
+	addr := host + ":" + port
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	// Shutdown sạch: ghi snapshot lần cuối trước khi thoát.
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		log.Print("đang tắt server, ghi snapshot...")
+		h.saveNow()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}()
+
+	log.Printf("Hàng Rong Zing Me server nghe tại http://%s (ws: /ws, health: /health, data: %s)", addr, dataFile)
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
+}

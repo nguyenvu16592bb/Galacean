@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<link rel="icon" href="assets/img/icon-192.png" />
+<link rel="manifest" href="manifest.webmanifest" />
+<meta name="theme-color" content="#e8572a" />
+<title>Ông Chủ Chợ Lớn — buôn bán, phá chợ, kết bạn khắp phố</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  :root { --fs: 14px; --panel: #fff8ee; --ink: #3a2a1c; --accent: #e8572a; --accent2: #1a9e8f; }
+  body.dark { --panel: #23202b; --ink: #f2ead9; }
+  html, body { width: 100%; height: 100%; overflow: hidden; position: fixed; background: #87bfe8;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: var(--fs);
+    -webkit-user-select: none; user-select: none; color: var(--ink); }
+  #game-canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
+  button { font: inherit; cursor: pointer; border: none; }
+  input, select { font: inherit; }
+  .hidden { display: none !important; }
+
+  /* ---------- Loading ---------- */
+  #loading { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px; color: #fff; text-align: center;
+    background: linear-gradient(rgba(60,30,10,.45), rgba(60,30,10,.65)), url(assets/img/key-art.webp) center/cover; padding: 20px; }
+  #loading h1 { font-size: 30px; text-shadow: 0 2px 10px rgba(0,0,0,.6); }
+  #load-bar-wrap { width: min(420px, 86vw); height: 20px; background: rgba(0,0,0,.45); border-radius: 12px; overflow: hidden; border: 2px solid rgba(255,255,255,.7); }
+  #load-bar { height: 100%; width: 0%; background: linear-gradient(90deg, #ffb347, #e8572a); transition: width .25s; }
+  #load-cancel { background: rgba(255,255,255,.9); color: #7a3410; font-weight: 700; padding: 8px 22px; border-radius: 20px; }
+
+  /* ---------- Menu / Creator ---------- */
+  #menu { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center;
+    justify-content: flex-end; padding: 18px 14px calc(18px + env(safe-area-inset-bottom));
+    background: linear-gradient(rgba(0,0,0,0) 40%, rgba(50,25,5,.72)), url(assets/img/key-art.webp) center/cover; }
+  #menu .title { position: absolute; top: calc(16px + env(safe-area-inset-top)); left: 0; right: 0; text-align: center; color: #fff; }
+  #menu .title h1 { font-size: clamp(30px, 8vw, 54px); letter-spacing: 1px; text-shadow: 0 3px 0 #b23c14, 0 6px 18px rgba(0,0,0,.55); }
+  #menu .title p { font-weight: 700; text-shadow: 0 2px 6px rgba(0,0,0,.7); }
+  #menu .chars { width: min(560px, 94vw); border-radius: 16px; border: 3px solid rgba(255,255,255,.85); box-shadow: 0 8px 24px rgba(0,0,0,.45); margin-bottom: 12px; }
+  .big-btn { width: min(420px, 92vw); padding: 15px; margin: 5px 0; border-radius: 26px; font-size: 18px; font-weight: 900;
+    color: #fff; background: linear-gradient(180deg, #ff8a3d, #e8572a); box-shadow: 0 5px 0 #a83a14, 0 10px 22px rgba(0,0,0,.4); }
+  .big-btn.secondary { background: linear-gradient(180deg, #2fc4b2, #15917f); box-shadow: 0 5px 0 #0d6355, 0 10px 22px rgba(0,0,0,.4); }
+  .big-btn:active { transform: translateY(3px); }
+  #menu .note { color: #ffe9d2; font-size: 12px; text-align: center; margin-top: 8px; text-shadow: 0 1px 4px rgba(0,0,0,.8); max-width: 560px; }
+  #lang-toggle { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 12px; z-index: 2;
+    background: rgba(0,0,0,.45); color: #fff; font-weight: 800; padding: 7px 14px; border-radius: 18px; }
+
+  #creator { position: fixed; z-index: 50; right: 10px; top: calc(10px + env(safe-area-inset-top));
+    width: min(340px, calc(100vw - 20px)); max-height: calc(100dvh - 20px); overflow-y: auto;
+    background: var(--panel); border-radius: 18px; padding: 16px; box-shadow: 0 12px 36px rgba(0,0,0,.45); }
+  #creator h2 { margin-bottom: 10px; color: var(--accent); }
+  #creator label { display: block; font-weight: 700; margin: 10px 0 5px; font-size: 13px; }
+  #creator input[type=text] { width: 100%; padding: 10px; border-radius: 10px; border: 2px solid #e5d5bd; }
+  .chip-row { display: flex; gap: 7px; flex-wrap: wrap; }
+  .chip { padding: 8px 13px; border-radius: 18px; background: #f3e6d2; font-weight: 700; color: #6b4a26; }
+  body.dark .chip { background: #3a3548; color: #f2ead9; }
+  .chip.sel { background: var(--accent); color: #fff; }
+  .swatch { width: 34px; height: 34px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+  .swatch.sel { outline: 3px solid var(--accent); }
+
+  /* ---------- HUD ---------- */
+  #hud { position: fixed; top: 0; left: 0; right: 0; z-index: 20; pointer-events: none;
+    padding: calc(7px + env(safe-area-inset-top)) 8px 0; }
+  #hud-top { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .pill { pointer-events: auto; background: rgba(40,24,10,.72); color: #fff; border-radius: 16px;
+    padding: 5px 11px; font-weight: 800; font-size: 13px; display: inline-flex; gap: 5px; align-items: center;
+    box-shadow: 0 2px 8px rgba(0,0,0,.3); white-space: nowrap; }
+  .pill button { background: #ffb347; color: #5a2c05; font-weight: 900; border-radius: 12px; padding: 2px 9px; font-size: 12px; }
+  #xp-wrap { width: 74px; height: 8px; background: rgba(255,255,255,.35); border-radius: 5px; overflow: hidden; }
+  #xp-bar { height: 100%; background: #7ee787; width: 0%; }
+  #goal-wrap { width: 84px; height: 8px; background: rgba(255,255,255,.35); border-radius: 5px; overflow: hidden; }
+  #goal-bar { height: 100%; background: #ffd166; width: 0%; }
+  #status-pill.online { background: rgba(18,110,60,.82); }
+  #hud-btns { display: flex; gap: 6px; margin-top: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+  #hud-btns::-webkit-scrollbar { display: none; }
+  .hud-btn { pointer-events: auto; flex: 0 0 auto; background: rgba(255,248,238,.94); color: #6b3a14;
+    font-weight: 800; font-size: 12.5px; padding: 8px 12px; border-radius: 16px; box-shadow: 0 3px 9px rgba(0,0,0,.28);
+    border: 2px solid #f0dcc0; position: relative; }
+  .hud-btn .badge { position: absolute; top: -6px; right: -4px; background: #e03131; color: #fff; font-size: 10px;
+    min-width: 18px; height: 18px; border-radius: 9px; display: flex; align-items: center; justify-content: center; padding: 0 4px; }
+  #area-bar { display: flex; gap: 6px; margin-top: 6px; overflow-x: auto; scrollbar-width: none; }
+  #area-bar::-webkit-scrollbar { display: none; }
+  .area-btn { pointer-events: auto; flex: 0 0 auto; background: rgba(30,60,90,.78); color: #dff1ff; font-weight: 800;
+    font-size: 12.5px; padding: 7px 13px; border-radius: 16px; }
+  .area-btn.sel { background: var(--accent); color: #fff; }
+  /* Thanh điều hướng Mapgame: trang chủ này là Khu phố chính, 3 mục còn lại ở mapgame/ */
+  .mapgame-nav { display: flex; gap: 6px; }
+  .mapgame-nav a { flex: 0 0 auto; color: #fff; font-weight: 800; font-size: 13px; white-space: nowrap;
+    padding: 9px 14px; border-radius: 18px; text-decoration: none;
+    background: linear-gradient(180deg, rgba(184,72,24,.92), rgba(122,52,16,.92));
+    border: 1.5px solid rgba(255,255,255,.55); box-shadow: 0 3px 10px rgba(0,0,0,.35); }
+  .mapgame-nav a:active { transform: translateY(2px); }
+  #mapgame-nav-menu { flex-wrap: wrap; justify-content: center; margin-top: 12px; max-width: 560px; }
+  #mapgame-nav-hud { margin-top: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  #mapgame-nav-hud::-webkit-scrollbar { display: none; }
+  #mapgame-nav-hud a { pointer-events: auto; font-size: 12.5px; padding: 7px 12px; }
+  /* Menu màn thấp: thu ảnh/ghi chú để thanh Mapgame luôn bấm được, không bị đẩy khỏi màn hình */
+  #menu { overflow-y: auto; }
+  #menu .chars { max-height: 32dvh; object-fit: cover; }
+  @media (max-height: 600px) { #menu .chars, #menu .note { display: none; } }
+  #event-banner { margin-top: 6px; pointer-events: none; display: none; background: linear-gradient(90deg, #e8572a, #f59f00);
+    color: #fff; font-weight: 800; font-size: 12.5px; padding: 6px 12px; border-radius: 14px; max-width: 560px; }
+
+  /* ---------- Điều khiển cảm ứng ---------- */
+  #joystick { position: fixed; left: 16px; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 20;
+    width: 118px; height: 118px; border-radius: 50%; background: rgba(255,255,255,.22);
+    border: 2px solid rgba(255,255,255,.55); touch-action: none; }
+  #joy-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; border-radius: 50%;
+    background: rgba(255,248,238,.95); box-shadow: 0 4px 12px rgba(0,0,0,.35); transform: translate(-50%,-50%); }
+  #actions { position: fixed; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 20;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 9px; }
+  .act-row { display: flex; gap: 9px; align-items: flex-end; }
+  .act-btn { position: relative; overflow: hidden; color: #fff; font-weight: 900; border-radius: 50%;
+    box-shadow: 0 5px 14px rgba(0,0,0,.4); display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  #btn-sell { width: 92px; height: 92px; font-size: 19px; background: radial-gradient(circle at 35% 30%, #ffb347, #e8572a); }
+  #btn-sell:disabled { filter: grayscale(.7) brightness(.8); }
+  .act-small { width: 64px; height: 64px; font-size: 11.5px; background: radial-gradient(circle at 35% 30%, #4cc9b8, #15917f); padding: 4px; text-align: center; }
+  #btn-rao { background: radial-gradient(circle at 35% 30%, #b197fc, #7048e8); }
+  #btn-emote { background: radial-gradient(circle at 35% 30%, #ffd43b, #f08c00); color: #5a3a05; }
+  .cd-overlay { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.45); height: 0%; pointer-events: none; }
+  #emote-menu { position: fixed; right: 12px; bottom: calc(196px + env(safe-area-inset-bottom)); z-index: 21;
+    background: var(--panel); border-radius: 16px; padding: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.4); display: none; }
+  #emote-menu button { font-size: 24px; padding: 6px 8px; background: none; border-radius: 12px; }
+
+  /* ---------- Bong bóng / nhãn nổi ---------- */
+  #bubbles { position: fixed; inset: 0; z-index: 15; pointer-events: none; overflow: hidden; }
+  .bubble { position: absolute; transform: translate(-50%, -100%); background: #fff; color: #3a2a1c;
+    border-radius: 14px; padding: 5px 8px; font-size: 12px; font-weight: 700; box-shadow: 0 4px 12px rgba(0,0,0,.3);
+    display: flex; align-items: center; gap: 6px; max-width: 190px; }
+  .bubble::after { content: ""; position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%);
+    border: 8px solid transparent; border-top-color: #fff; border-bottom: none; }
+  .bubble .icon { width: 34px; height: 34px; border-radius: 9px; background-color: #fff; flex: 0 0 auto;
+    display: flex; align-items: center; justify-content: center; font-size: 22px; }
+  .bubble .patience { width: 52px; height: 6px; background: #eee0cb; border-radius: 4px; overflow: hidden; }
+  .bubble .patience i { display: block; height: 100%; background: #37b24d; }
+  .bubble.vip { outline: 2px solid #ffd43b; }
+  .bubble.emote { font-size: 26px; padding: 6px 10px; text-align: center; justify-content: center; }
+  .name-tag { position: absolute; transform: translate(-50%, -100%); color: #fff; font-size: 11.5px; font-weight: 800;
+    text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 7px rgba(0,0,0,.6); white-space: nowrap; text-align: center; }
+  .name-tag.player-tag { color: #ffe066; font-size: 12.5px; }
+  .name-tag .couple { color: #ffb3c6; font-size: 10.5px; display: block; }
+  .float-money { position: absolute; transform: translate(-50%,-50%); color: #ffe066; font-weight: 900; font-size: 17px;
+    text-shadow: 0 2px 4px rgba(0,0,0,.75); animation: floatUp 1.25s ease-out forwards; white-space: nowrap; }
+  @keyframes floatUp { from { opacity: 1; margin-top: 0; } to { opacity: 0; margin-top: -72px; } }
+  .confetti { position: absolute; width: 9px; height: 13px; animation: confFall 2.4s ease-in forwards; }
+  @keyframes confFall { from { transform: translateY(-20px) rotate(0); opacity: 1; } to { transform: translateY(46vh) rotate(560deg); opacity: 0; } }
+
+  /* ---------- Panel ---------- */
+  #panel-wrap { position: fixed; inset: 0; z-index: 30; background: rgba(30,18,8,.45); display: none;
+    align-items: flex-end; justify-content: center; }
+  #panel { background: var(--panel); width: min(680px, 100vw); max-height: 88dvh; border-radius: 20px 20px 0 0;
+    display: flex; flex-direction: column; box-shadow: 0 -8px 36px rgba(0,0,0,.45); }
+  @media (min-width: 700px) { #panel-wrap { align-items: center; } #panel { border-radius: 20px; max-height: 86dvh; } }
+  #panel-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 8px; }
+  #panel-title { font-size: 19px; font-weight: 900; color: var(--accent); flex: 1; }
+  #panel-close { width: 36px; height: 36px; border-radius: 50%; background: #f3e6d2; font-size: 17px; font-weight: 900; color: #6b4a26; }
+  body.dark #panel-close { background: #3a3548; color: #f2ead9; }
+  #panel-tabs { display: flex; gap: 6px; padding: 0 14px 8px; overflow-x: auto; scrollbar-width: none; }
+  #panel-tabs::-webkit-scrollbar { display: none; }
+  .tab-btn { flex: 0 0 auto; padding: 7px 14px; border-radius: 16px; background: #f3e6d2; font-weight: 800; color: #6b4a26; font-size: 13px; }
+  body.dark .tab-btn { background: #3a3548; color: #f2ead9; }
+  .tab-btn.sel { background: var(--accent); color: #fff; }
+  #panel-body { overflow-y: auto; padding: 4px 14px calc(16px + env(safe-area-inset-bottom)); }
+  .card { background: rgba(255,255,255,.65); border: 2px solid #f0dcc0; border-radius: 15px; padding: 11px 12px; margin: 8px 0; }
+  body.dark .card { background: rgba(255,255,255,.07); border-color: #453e57; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .grow { flex: 1; min-width: 0; }
+  .good-icon { width: 54px; height: 54px; border-radius: 13px; background-color: #fff; flex: 0 0 auto;
+    display: flex; align-items: center; justify-content: center; font-size: 34px; border: 2px solid #f0dcc0; }
+  .btn { padding: 9px 15px; border-radius: 18px; font-weight: 800; color: #fff; background: var(--accent2); font-size: 13px; }
+  .btn.primary { background: var(--accent); }
+  .btn.ghost { background: #f3e6d2; color: #6b4a26; }
+  body.dark .btn.ghost { background: #3a3548; color: #f2ead9; }
+  .btn:disabled { opacity: .45; }
+  .btn.small { padding: 6px 11px; font-size: 12px; }
+  .muted { opacity: .72; font-size: 12.5px; }
+  .price-up { color: #d6336c; font-weight: 800; } .price-down { color: #1a9e8f; font-weight: 800; }
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; }
+  .stat-box { background: rgba(255,255,255,.65); border: 2px solid #f0dcc0; border-radius: 13px; padding: 9px; text-align: center; }
+  body.dark .stat-box { background: rgba(255,255,255,.07); border-color: #453e57; }
+  .stat-box b { font-size: 19px; display: block; color: var(--accent); }
+  .progress { height: 9px; background: #eee0cb; border-radius: 6px; overflow: hidden; margin-top: 5px; }
+  .progress i { display: block; height: 100%; background: linear-gradient(90deg, #ffb347, #e8572a); }
+  textarea, .text-in { width: 100%; padding: 10px; border-radius: 11px; border: 2px solid #e5d5bd; background: #fff; color: #3a2a1c; }
+  body.dark textarea, body.dark .text-in { background: #17141f; color: #f2ead9; border-color: #453e57; }
+  .log-box { background: rgba(0,0,0,.06); border-radius: 12px; padding: 10px 12px; max-height: 240px; overflow-y: auto; font-size: 13px; line-height: 1.55; }
+  body.dark .log-box { background: rgba(255,255,255,.07); }
+
+  /* ---------- Modal đối thoại ---------- */
+  #modal-wrap { position: fixed; inset: 0; z-index: 40; background: rgba(30,18,8,.5); display: none;
+    align-items: center; justify-content: center; padding: 16px; }
+  #modal { background: var(--panel); width: min(480px, 94vw); max-height: 86dvh; overflow-y: auto;
+    border-radius: 20px; padding: 18px; box-shadow: 0 16px 44px rgba(0,0,0,.5); }
+  #modal h3 { color: var(--accent); font-size: 19px; margin-bottom: 9px; }
+  #modal-body { line-height: 1.55; }
+  #modal-btns { display: flex; gap: 9px; margin-top: 15px; flex-wrap: wrap; }
+  #modal-btns .btn { flex: 1; padding: 12px; font-size: 14.5px; }
+
+  /* ---------- Chat ---------- */
+  #chat-box { position: fixed; left: 10px; bottom: calc(148px + env(safe-area-inset-bottom)); z-index: 19;
+    width: min(330px, calc(100vw - 150px)); background: rgba(28,20,12,.62); border-radius: 15px; color: #fff;
+    padding: 7px; backdrop-filter: blur(3px); }
+  #chat-channels { display: flex; gap: 4px; margin-bottom: 5px; overflow-x: auto; scrollbar-width: none; }
+  #chat-channels::-webkit-scrollbar { display: none; }
+  .chan-btn { flex: 0 0 auto; font-size: 11px; font-weight: 800; padding: 4px 9px; border-radius: 11px;
+    background: rgba(255,255,255,.18); color: #fff; }
+  .chan-btn.sel { background: var(--accent); }
+  #chat-log { max-height: 92px; overflow-y: auto; font-size: 12.5px; line-height: 1.45; }
+  #chat-log .sys { color: #ffd166; font-style: italic; }
+  #chat-log .dm { color: #ffb3c6; }
+  #chat-row { display: flex; gap: 5px; margin-top: 5px; }
+  #chat-input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 12px; border: none; background: rgba(255,255,255,.92); }
+  #chat-send { background: var(--accent); color: #fff; font-weight: 900; padding: 8px 14px; border-radius: 12px; }
+  #chat-toggle { position: fixed; left: 10px; bottom: calc(148px + env(safe-area-inset-bottom)); z-index: 19;
+    width: 46px; height: 46px; border-radius: 50%; background: rgba(28,20,12,.72); color: #fff; font-size: 20px; display: none; }
+
+  #toast { position: fixed; top: calc(112px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+    z-index: 45; background: rgba(40,24,10,.92); color: #ffe9d2; font-weight: 700; padding: 10px 18px;
+    border-radius: 18px; max-width: 92vw; text-align: center; display: none; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+  @media (prefers-reduced-motion: reduce) {
+    .float-money, .confetti { animation-duration: .01s; }
+  }
+</style>
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+<div id="bubbles"></div>
+
+<div id="hud" class="hidden">
+  <div id="hud-top">
+    <span class="pill">💰 <span id="hud-cash">0đ</span></span>
+    <span class="pill">⭐ Lv<span id="hud-level">1</span><span id="xp-wrap"><span id="xp-bar" style="display:block"></span></span></span>
+    <span class="pill"><span id="hud-clock">🌅 Ngày 1 · 06:00</span></span>
+    <span class="pill">🎯 <span id="hud-goal">0đ</span><span id="goal-wrap"><span id="goal-bar" style="display:block"></span></span></span>
+    <span class="pill">❤️ <span id="hud-health">50</span></span>
+    <span class="pill" id="status-pill"><span id="hud-status">Offline</span><button id="btn-reconnect" class="hidden">Nối lại</button></span>
+  </div>
+  <div id="hud-btns"></div>
+  <div id="area-bar"></div>
+  <nav class="mapgame-nav" id="mapgame-nav-hud" aria-label="Điều hướng Mapgame">
+    <a data-mapgame href="mapgame/home.html">🏠 Sảnh Mapgame</a>
+    <a data-mapgame href="mapgame/shop.html">🧺 Chợ bán đồ</a>
+    <a data-mapgame href="mapgame/battle.html">🥊 Đánh nhau đường phố</a>
+  </nav>
+  <div id="event-banner"></div>
+</div>
+
+<div id="joystick" class="hidden"><div id="joy-knob"></div></div>
+<div id="actions" class="hidden">
+  <div class="act-row">
+    <button class="act-btn act-small" id="btn-emote">😄<span>Emote</span></button>
+    <button class="act-btn act-small" id="btn-rao">📣<span id="rao-label">RAO HÀNG</span><span class="cd-overlay" id="rao-cd"></span></button>
+  </div>
+  <div class="act-row">
+    <button class="act-btn act-small" id="btn-pack">🧺<span id="pack-label">BÀY RỘNG</span></button>
+    <button class="act-btn" id="btn-sell">💵<span id="sell-label">BÁN</span></button>
+  </div>
+</div>
+<div id="emote-menu"></div>
+
+<button id="chat-toggle">💬</button>
+<div id="chat-box" class="hidden">
+  <div id="chat-channels"></div>
+  <div id="chat-log"></div>
+  <div id="chat-row">
+    <input id="chat-input" type="text" maxlength="200" placeholder="Nhắn gì đó…" autocomplete="off" />
+    <button id="chat-send">Gửi</button>
+  </div>
+</div>
+
+<div id="panel-wrap">
+  <div id="panel">
+    <div id="panel-head"><div id="panel-title"></div><button id="panel-close">✕</button></div>
+    <div id="panel-tabs"></div>
+    <div id="panel-body"></div>
+  </div>
+</div>
+
+<div id="modal-wrap">
+  <div id="modal">
+    <h3 id="modal-title"></h3>
+    <div id="modal-body"></div>
+    <div id="modal-btns"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<div id="creator" class="hidden"></div>
+
+<div id="menu">
+  <button id="lang-toggle">EN</button>
+  <div class="title">
+    <h1>ÔNG CHỦ CHỢ LỚN</h1>
+    <p>Buôn bán, phá chợ, kết bạn khắp phố! (cảm hứng từ game hàng rong xã hội xưa)</p>
+  </div>
+  <img class="chars" src="assets/img/characters.webp" alt="Nhân vật phố hàng rong" />
+  <button class="big-btn hidden" id="btn-continue">CHƠI TIẾP</button>
+  <button class="big-btn secondary" id="btn-new">TẠO NHÂN VẬT MỚI</button>
+  <p class="note">Game mô phỏng buôn bán hàng rong: nhập hàng ở chợ đầu mối, bày gian hàng, phục vụ khách,
+  né công an, đối phó bảo kê, kết bạn — hội buôn — cặp đôi với người chơi khác khi online.
+  Hình ảnh &amp; nội dung nguyên bản tự tạo, gợi nhớ không khí game xã hội 2011–2016.</p>
+  <nav class="mapgame-nav" id="mapgame-nav-menu" aria-label="Điều hướng Mapgame">
+    <a data-mapgame href="mapgame/home.html">🏠 Sảnh Mapgame</a>
+    <a data-mapgame href="mapgame/shop.html">🧺 Chợ bán đồ</a>
+    <a data-mapgame href="mapgame/battle.html">🥊 Đánh nhau đường phố</a>
+  </nav>
+</div>
+
+<div id="loading">
+  <h1>🏮 ÔNG CHỦ CHỢ LỚN 🏮</h1>
+  <div id="load-bar-wrap"><div id="load-bar"></div></div>
+  <div><span id="load-step">Đang khởi tạo…</span> · <span id="load-pct">0%</span> · đã chờ <span id="load-elapsed">0.0s</span></div>
+  <button id="load-cancel">Hủy tải</button>
+</div>
+
+<script>
+  // Giữ ?ws= khi sang trang mapgame (kiểm thử offline/online cùng server).
+  (function () {
+    var ws = new URLSearchParams(location.search).get("ws");
+    if (!ws) return;
+    document.querySelectorAll("a[data-mapgame]").forEach(function (a) {
+      a.href = a.getAttribute("href") + "?ws=" + encodeURIComponent(ws);
+    });
+  })();
+</script>
+<script type="importmap">
+{
+  "imports": {
+    "@galacean/engine": "./vendor/@galacean/engine/module.js",
+    "@galacean/engine-core": "./vendor/@galacean/engine-core/module.js",
+    "@galacean/engine-loader": "./vendor/@galacean/engine-loader/module.js",
+    "@galacean/engine-math": "./vendor/@galacean/engine-math/module.js",
+    "@galacean/engine-rhi-webgl": "./vendor/@galacean/engine-rhi-webgl/module.js",
+    "@galacean/editor-decorators": "./vendor/@galacean/editor-decorators/es/index.js"
+  }
+}
+</script>
+<script type="module" src="./dist/main.js"></script>
+</body>
+</html>
