@@ -1,0 +1,12 @@
+.host
+shots
+tests
+tools
+src
+docs
+node_modules
+*.md
+server-go/*_test.go
+server-go/*.json
+assets/models/*.fbx
+assets/models/preview-nhan-vat
