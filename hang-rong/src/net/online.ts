@@ -6,8 +6,14 @@
  */
 export interface RemotePlayer {
   id: string; name: string; char: number;
+  /** Mã outfit "modelId.shirt.hair.hat" (world/model-catalog.ts); client cũ không có. */
+  outfit?: string;
+  vehicle?: string; // mã xe đang lái (presence), rỗng = đi bộ
   x: number; z: number; yaw: number; spread: boolean; revenue: number; area?: string;
   level?: number; titleId?: string; // cấp + danh hiệu đang đeo (server đồng bộ)
+  y?: number; qg?: number; // kinh công: độ cao + mode (server kẹp, omitempty)
+  guildSummary?: Record<string, unknown>; // bang hội + cờ (guild_pro.go)
+  invPresence?: Record<string, unknown>; // trang bị đang mặc (inventory_pro.go)
 }
 export interface AccountInfo {
   cash: number; inventory: Record<string, number>;
@@ -42,6 +48,8 @@ export class OnlineClient {
   onStatus: ((online: boolean, note: string) => void) | null = null;
   onWelcome: ((account: AccountInfo) => void) | null = null;
   onSocial: ((msg: Record<string, unknown>) => void) | null = null;
+  /** VFX đồng bộ từ người chơi khác (server validate + relay theo khu/tầm). */
+  onVfx: ((msg: Record<string, unknown>) => void) | null = null;
   /** Push saveUpdated từ tab/máy khác cùng tài khoản (auto-save realtime). */
   onSavePush: ((msg: Record<string, unknown>) => void) | null = null;
   /** Phiên bản game/schema server báo trong welcome (client cũ tự cập nhật). */
@@ -68,6 +76,10 @@ export class OnlineClient {
   private url = "";
   private name = "";
   private char = 0;
+  /** Mã outfit gửi kèm hello để người chơi khác thấy đúng model/trang phục. */
+  outfitCode = "";
+  /** Mã xe đang lái gửi kèm move để người khác thấy mình lái. */
+  vehicleCode = "";
   private token = "";
   private retries = 0;
   private retryTimer = 0;
@@ -75,6 +87,8 @@ export class OnlineClient {
   private pending = new Map<string, PendingTx>();
   private txSeq = 0;
   private lastMoveSent = 0;
+  private lastMove = { x: NaN, z: NaN, yaw: NaN, spread: false, area: "", vehicle: "", y: 0, qg: 0 };
+  private seenScratch = new Set<string>();
 
   connect(url: string, name: string, char: number, token: string): void {
     this.url = url; this.name = name; this.char = char; this.token = token;
@@ -117,7 +131,7 @@ export class OnlineClient {
       if (this.ws !== ws) return; // socket đã bị thay: bỏ qua
       this.lastSnapshotAt = performance.now(); // ân hạn chờ welcome/snapshot
       this.startHeartbeat();
-      this.send({ type: "hello", name: this.name, char: this.char, token: this.token, session: this.sessionId, area: this.area, level: this.helloProfile.level, xp: this.helloProfile.xp, selectedTitle: this.helloProfile.selectedTitle });
+      this.send({ type: "hello", name: this.name, char: this.char, outfit: this.outfitCode, token: this.token, session: this.sessionId, area: this.area, level: this.helloProfile.level, xp: this.helloProfile.xp, selectedTitle: this.helloProfile.selectedTitle });
     };
     ws.onmessage = (ev) => {
       if (this.ws !== ws) return;
@@ -298,6 +312,9 @@ export class OnlineClient {
         if (msg.event === "saveUpdated") this.onSavePush?.(msg);
         this.onSocial?.(msg);
         break;
+      case "vfx":
+        this.onVfx?.(msg);
+        break;
       case "socialResult": {
         // Rev save mới nhất từ mọi action ghi (xe/nhà/cấp/save): auto-save
         // cập nhật để không conflict oan ở lần lưu kế tiếp.
@@ -326,20 +343,40 @@ export class OnlineClient {
 
   private applySnapshot(msg: Record<string, unknown>): void {
     if (typeof msg.gameDayT === "number") {
-      this.serverClock = { dayT: msg.gameDayT, hour: Number(msg.gameHour ?? 6), at: performance.now() };
+      if (this.serverClock) {
+        this.serverClock.dayT = msg.gameDayT;
+        this.serverClock.hour = Number(msg.gameHour ?? 6);
+        this.serverClock.at = performance.now();
+      } else {
+        this.serverClock = { dayT: msg.gameDayT, hour: Number(msg.gameHour ?? 6), at: performance.now() };
+      }
     }
+    // Tái dùng object RemotePlayer cũ (mutate tại chỗ) + Set scratch: snapshot
+    // 10Hz × 32 người trước đây cấp phát 32 object + 1 Set + 1 mảng keys mỗi
+    // lần, GC trên điện thoại yếu gây khựng đều đặn.
     const players = (msg.players as RemotePlayer[]) ?? [];
-    const seen = new Set<string>();
+    const seen = this.seenScratch;
+    seen.clear();
     for (const p of players) {
       if (p.id === this.myId) continue;
       seen.add(p.id);
-      this.players.set(p.id, p);
+      const cur = this.players.get(p.id);
+      if (cur) {
+        cur.name = p.name; cur.char = p.char; cur.outfit = p.outfit; cur.vehicle = p.vehicle;
+        cur.x = p.x; cur.z = p.z; cur.yaw = p.yaw;
+        cur.spread = p.spread; cur.revenue = p.revenue; cur.area = p.area;
+        cur.level = p.level; cur.titleId = p.titleId;
+        cur.y = p.y; cur.qg = p.qg;
+        cur.guildSummary = p.guildSummary; cur.invPresence = p.invPresence;
+      } else {
+        this.players.set(p.id, p);
+      }
     }
-    for (const id of [...this.players.keys()]) {
+    for (const id of this.players.keys()) {
       if (!seen.has(id)) this.players.delete(id);
     }
     const police = msg.police as { x: number; z: number } | undefined;
-    if (police) this.police = police;
+    if (police) { this.police.x = police.x; this.police.z = police.z; }
     if (Array.isArray(msg.leaderboard)) {
       this.leaderboard = msg.leaderboard as Array<{ name: string; revenue: number }>;
     }
@@ -347,11 +384,28 @@ export class OnlineClient {
     if (msg.community) this.community = msg.community as { sold: number; target: number };
   }
 
-  sendMove(x: number, z: number, yaw: number, spread: boolean, force = false): void {
+  sendMove(x: number, z: number, yaw: number, spread: boolean, force = false,
+    y = 0, qg = 0): void {
     const now = performance.now();
     if (!force && now - this.lastMoveSent < 100) return; // 10Hz
+    // Đứng yên: không gửi move trùng (chỉ heartbeat 1s giữ presence tươi),
+    // đỡ băng thông + server không phải phát lại vị trí không đổi.
+    const lm = this.lastMove;
+    const unchanged = Math.abs(x - lm.x) < 0.005 && Math.abs(z - lm.z) < 0.005 &&
+      Math.abs(yaw - lm.yaw) < 0.01 && spread === lm.spread && this.area === lm.area &&
+      Math.abs(y - lm.y) < 0.02 && qg === lm.qg;
+    if (!force && unchanged && now - this.lastMoveSent < 1000) return;
     this.lastMoveSent = now;
-    this.send({ type: "move", x, z, yaw, spread, area: this.area });
+    lm.x = x; lm.z = z; lm.yaw = yaw; lm.spread = spread; lm.area = this.area;
+    lm.y = y; lm.qg = qg;
+    this.lastMove.vehicle = this.vehicleCode;
+    this.send({ type: "move", x, z, yaw, spread, area: this.area,
+      vehicle: this.vehicleCode, y, qg });
+  }
+
+  /** VFX lớn đồng bộ cho người cùng khu (server whitelist/throttle/relay). */
+  sendVfx(kind: number, x: number, y: number, z: number, yaw: number, power: number): void {
+    this.send({ type: "vfx", vfxKind: kind, x, y, z, yaw, vfxPower: power });
   }
 
   /** Đo RTT thật: server echo timestamp trong pong. */

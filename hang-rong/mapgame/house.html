@@ -7,6 +7,16 @@
 <meta name="theme-color" content="#e8590c" />
 <title>Nhà cửa — Ông Chủ Chợ Lớn</title>
 <link rel="stylesheet" href="common.css" />
+<script type="importmap">
+{"imports":{
+  "@galacean/engine":"../vendor/@galacean/engine/module.js",
+  "@galacean/engine-core":"../vendor/@galacean/engine-core/module.js",
+  "@galacean/engine-loader":"../vendor/@galacean/engine-loader/module.js",
+  "@galacean/engine-math":"../vendor/@galacean/engine-math/module.js",
+  "@galacean/engine-rhi-webgl":"../vendor/@galacean/engine-rhi-webgl/module.js",
+  "@galacean/editor-decorators":"../vendor/@galacean/editor-decorators/es/index.js"
+}}
+</script>
 <style>
   body { background: linear-gradient(160deg,#ffe8cc,#d3f9d8 65%,#fff3bf); }
   .tier { background:#fff; border:2px solid #ffe8cc; border-radius:16px; padding:12px; margin:10px 0; }
@@ -59,6 +69,17 @@
   </div>
 
   <div class="mg-card">
+    <h2>🔄 Sân 3D xem nhà — xoay/zoom</h2>
+    <canvas id="viewer-canvas" style="display:block;width:100%;height:340px;touch-action:none;border-radius:16px;border:3px solid #e8590c;background:#87bfe8"></canvas>
+    <div class="mg-row" style="margin-top:8px">
+      <select id="viewer-select" aria-label="Chọn bậc nhà xem 3D" style="padding:8px;border-radius:10px;font-weight:700"></select>
+      <label class="mg-pill"><input type="checkbox" id="viewer-interior" checked /> Xem nội thất</label>
+      <span class="mg-pill" id="viewer-label">Đang tải model…</span>
+    </div>
+    <p class="mg-muted">Nhà của bạn/hàng xóm hiện đúng bậc, màu sơn, sân và nội thất cơ bản (procedural 3D). Kéo xoay, lăn/chụm zoom.</p>
+  </div>
+
+  <div class="mg-card">
     <h2>🛋️ Nội thất — chọn món rồi chạm ô lưới trong nhà để đặt</h2>
     <div id="furniture-list"></div>
     <div class="mg-row" style="margin-top:8px">
@@ -84,6 +105,7 @@
 
 <script type="module">
 import { store, online, fmt, esc, toast, renderNav, connectOnline, refreshCash } from "./common.js";
+import { createModelViewer } from "./model-viewer-core.js";
 
 renderNav("house");
 let catalog = [], furniture = [], yardCatalog = [], house = null, score = 0;
@@ -109,7 +131,47 @@ async function act(action, payload = {}) {
   }
   return res;
 }
+let viewer = null;
+let viewerTier = "";
+async function initViewer() {
+  try {
+    viewer = await createModelViewer(document.getElementById("viewer-canvas"), {});
+    await showViewerHouse(house?.tier ?? "nha-cap-4");
+  } catch (e) {
+    document.getElementById("viewer-label").textContent = "⚠️ Viewer 3D chưa tải được trên host này.";
+    console.warn("viewer nhà:", e);
+  }
+}
+async function showViewerHouse(tierId) {
+  if (!viewer || !tierId) return;
+  viewerTier = tierId;
+  const hs = visiting?.house ?? house;
+  const mine = hs && hs.tier === tierId;
+  await viewer.showHouse(tierId, {
+    interior: document.getElementById("viewer-interior").checked,
+    wallColor: mine ? hs.wallColor : undefined,
+    floorColor: mine ? hs.floorColor : undefined,
+    roofColor: mine ? hs.roofColor : undefined,
+    yard: mine ? hs.yard : undefined,
+    decor: mine ? hs.decor : undefined,
+  });
+  document.getElementById("viewer-label").textContent =
+    viewer.state().label + (visiting && mine ? ` · nhà ${visiting.name}` : mine ? " · nhà của tôi" : " · nhà mẫu");
+  const sel = document.getElementById("viewer-select");
+  if (sel.value !== tierId) sel.value = tierId;
+}
+document.getElementById("viewer-select").onchange = (e) => void showViewerHouse(e.target.value);
+document.getElementById("viewer-interior").onchange = () => void showViewerHouse(viewerTier || house?.tier || "nha-cap-4");
+void initViewer();
+
 function render() {
+  const vsel = document.getElementById("viewer-select");
+  if (catalog.length && vsel.options.length !== catalog.length) {
+    vsel.innerHTML = catalog.map((t) =>
+      `<option value="${t.id}">${t.emoji} ${esc(t.name)}</option>`).join("");
+    if (viewerTier) vsel.value = viewerTier;
+  }
+  if (viewer && house && viewerTier !== house.tier && !visiting) void showViewerHouse(house.tier);
   const t = house && tierOf(house.tier);
   document.getElementById("my-pill").textContent = `Lv${store.s.level} · 💰 ${fmt(store.s.cash)}`;
   document.getElementById("score-pill").textContent = `⭐ Điểm trang trí ${score}`;
@@ -194,8 +256,10 @@ async function visit(name) {
        <button class="mg-btn ghost small" id="btn-leave-visit">Về nhà mình</button></div>`;
     document.getElementById("btn-leave-visit").onclick = () => {
       visiting = null; document.getElementById("visit-box").innerHTML = ""; draw();
+      void showViewerHouse(house?.tier ?? "nha-cap-4");
     };
     draw();
+    void showViewerHouse(res.house.tier);
   }
   return res;
 }
@@ -306,7 +370,8 @@ render();
 window.__mapgame = {
   page: "house",
   state: () => ({ catalog: catalog.map((t) => t.id), house, score,
-    cash: store.s.cash, level: store.s.level, online: online.connected, viewInside }),
+    cash: store.s.cash, level: store.s.level, online: online.connected, viewInside,
+    viewer: viewer?.state() ?? null, viewerTier }),
   act, refresh: async () => { const r = await act("houState"); await refreshShowcase(); return r; },
   buy: (tier, loan = false) => act("houBuy", { tier, loan }),
   place: (kind, x, y) => act("houDecorPlace", { kind, x, y, rot: 0 }),

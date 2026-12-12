@@ -416,3 +416,46 @@ phòng. Probe-img-fallback chặn toàn bộ webp/png/glb: **7 PASS / 0 FAIL**,
   snapshot 9,1 Hz/client, gap p95 158ms, RTT p50 89ms/p95 113ms,
   arena 4/4 vào phòng; `/health` sau kiểm `tick_max_ms=2`,
   `queue_full_closes=0`, `replaced_sessions=0`.
+
+### Tích hợp toàn bộ Pro + perf/model (2026-12-13)
+- Server nối dispatch: `st*` đánh nhau đường phố cấp 1–200 (loại trừ
+  `street*` cũ, miễn rate-limit chung cho stHit/stGuard/stPvpHit),
+  `inv*` hòm đồ/trang bị/thông tin (catalog 251 món), `gd*` bang hội +
+  cờ bang; action đọc vào `readOnlyActions`, action ghi push
+  `saveUpdated`. Presence snapshot thêm `guildSummary` + `invPresence`
+  + `y/qg` kinh công (omitempty). Move kinh công qua `qgValidateMove`
+  (kẹp độ cao/tốc độ/thời gian bay theo cấp, gói gian lận bị kẹp không
+  disconnect), VFX lớn relay theo khu/tầm/đông người (`type:"vfx"`).
+  Combat đường phố/PvP tự do cộng chỉ số trang bị/set/buff thật qua
+  `invCombatStatsLocked` (nền inventory + nhân street gear 1 lần,
+  không cộng trùng); `ixGift`/`ixTradeOffer`/chốt giao dịch kiểm khóa
+  đồ `invTransferableLocked`; disconnect giữa trận NPC = bỏ chạy
+  (`streetProDisconnectLocked`, kể cả khi session bị thay).
+- Client `src/main.ts`/`index.html`/`dist`: NPC đường phố hiện model
+  thật trên phố (LOD + separation + nhãn máu), chạm NPC thách 1v1/vây
+  nhóm, HUD trận + số sát thương + VFX combo; nút Hòm đồ/Thông tin/
+  Trang bị/Bang hội/Đường phố; kinh công nút Nhảy/Lướt/Kinh công +
+  thanh thể lực (Space/Shift/giữ F, chạm F vẫn bày rộng), pose + vệt
+  gió, camera nâng theo độ cao, người khác thấy bay qua presence y/qg;
+  cờ bang sau lưng mình + remote (LOD sóng/ẩn xa), nhãn xếp tầng
+  bang/danh hiệu/Lv+tên, chip cờ trong chat; VFX 37 hệ pool + cài đặt
+  VFX trong Cài đặt; giữ perf LOD/chat ẩn mặc định/top bar mobile gọn/
+  click tương tác. Nav thêm inventory/guild/model-preview; `sw.js`
+  cache v12 + core inventory/guild/model-viewer; Dockerfile env
+  `INTERACTION/STREET/INVENTORY/GUILD_DATA_FILE` vào `/data` (PVP/
+  SOCIAL/NEIGHBOR/SHOPPRO đã có).
+- Kiểm trước đẩy: go vet sạch, `go test ./...` PASS, tsc 0 lỗi (dist
+  build lại), qinggong-vfx-test 47/47, probe WS tích hợp local 2 client
+  17/17 (stNpcChallenge→stHit thắng, invBuy→invEquip→invPresence người
+  kia thấy, gdCreate→gdPresence+snapshot guildSummary/cờ, bay Lv60
+  presence y=6/qg=5, gian lận y=12 bị kẹp y≈4,5, vfx relay, giữ 8s
+  0 disconnect). Số đo probe-interact/trình duyệt/Railway/Pages bổ sung
+  ở cuối mục này sau khi đẩy.
+- Giới hạn thật: `assets/img/inventory-atlas.webp` (322.392 B binary)
+  KHÔNG qua được snapshot text — icon hòm đồ tạm fallback emoji + tên
+  (không mất hình), cần upload binary qua GitHub web để atlas lên;
+  instance trang bị chưa tặng/giao dịch trực tiếp qua ix (chỉ đồ
+  chồng); mái nhà GLB map phố chưa có surfaces thật (kinh công dùng
+  mái procedural xấp xỉ); khu phố chưa có mặt nước nên đạp nước chưa
+  dùng được ở index; arena/boss cũ chưa cộng chỉ số trang bị (chỉ
+  street/PvP tự do); chưa kiểm điện thoại thật.

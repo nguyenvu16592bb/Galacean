@@ -108,7 +108,8 @@
   #joy-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; border-radius: 50%;
     background: rgba(255,248,238,.95); box-shadow: 0 4px 12px rgba(0,0,0,.35); transform: translate(-50%,-50%); }
   #actions { position: fixed; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 20;
-    display: flex; flex-direction: column; align-items: flex-end; gap: 9px; }
+    display: flex; flex-direction: column; align-items: flex-end; gap: 9px; pointer-events: none; }
+  #actions .act-btn { pointer-events: auto; }
   .act-row { display: flex; gap: 9px; align-items: flex-end; }
   .act-btn { position: relative; overflow: hidden; color: #fff; font-weight: 900; border-radius: 50%;
     box-shadow: 0 5px 14px rgba(0,0,0,.4); display: flex; flex-direction: column; align-items: center; justify-content: center; }
@@ -124,7 +125,7 @@
 
   /* ---------- Bong bóng / nhãn nổi ---------- */
   #bubbles { position: fixed; inset: 0; z-index: 15; pointer-events: none; overflow: hidden; }
-  .bubble { position: absolute; transform: translate(-50%, -100%); background: #fff; color: #3a2a1c;
+  .bubble { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); will-change: transform; background: #fff; color: #3a2a1c;
     border-radius: 14px; padding: 5px 8px; font-size: 12px; font-weight: 700; box-shadow: 0 4px 12px rgba(0,0,0,.3);
     display: flex; align-items: center; gap: 6px; max-width: 190px; }
   .bubble::after { content: ""; position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%);
@@ -135,7 +136,7 @@
   .bubble .patience i { display: block; height: 100%; background: #37b24d; }
   .bubble.vip { outline: 2px solid #ffd43b; }
   .bubble.emote { font-size: 26px; padding: 6px 10px; text-align: center; justify-content: center; }
-  .name-tag { position: absolute; transform: translate(-50%, -100%); color: #fff; font-size: 11.5px; font-weight: 800;
+  .name-tag { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); will-change: transform; color: #fff; font-size: 11.5px; font-weight: 800;
     text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 7px rgba(0,0,0,.6); white-space: nowrap; text-align: center; }
   .name-tag.player-tag { color: #ffe066; font-size: 12.5px; }
   .name-tag .couple { color: #ffb3c6; font-size: 10.5px; display: block; }
@@ -143,6 +144,9 @@
   .name-tag .name-line { display: block; }
   .name-tag.player-tag .title-line { font-size: 12px; }
   .title-glow { animation: titleGlow 1.6s ease-in-out infinite alternate; }
+  /* Đông người (>12 remote): tắt glow nhấp nháy nhãn tên, tránh repaint
+     text-shadow hàng chục nhãn mỗi frame trên điện thoại yếu. */
+  body.crowded .title-glow { animation: none; }
   @keyframes titleGlow { from { text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 4px currentColor; }
     to { text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 14px currentColor, 0 0 22px currentColor; } }
   #hud-title { font-weight: 900; }
@@ -215,7 +219,7 @@
   #modal-btns .btn { flex: 1; padding: 12px; font-size: 14.5px; }
 
   /* ---------- Chat ---------- */
-  #chat-box { position: fixed; left: 10px; bottom: calc(148px + env(safe-area-inset-bottom)); z-index: 19;
+  #chat-box { position: fixed; left: 10px; bottom: calc(148px + env(safe-area-inset-bottom)); z-index: 22;
     width: min(330px, calc(100vw - 150px)); background: rgba(28,20,12,.62); border-radius: 15px; color: #fff;
     padding: 7px; backdrop-filter: blur(3px); }
   #chat-channels { display: flex; gap: 4px; margin-bottom: 5px; overflow-x: auto; scrollbar-width: none; }
@@ -229,8 +233,18 @@
   #chat-row { display: flex; gap: 5px; margin-top: 5px; }
   #chat-input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 12px; border: none; background: rgba(255,255,255,.92); }
   #chat-send { background: var(--accent); color: #fff; font-weight: 900; padding: 8px 14px; border-radius: 12px; }
+  /* Chat mặc định ẩn gọn: chỉ nút tròn nhỏ trên joystick + huy hiệu chưa
+     đọc; chạm mới hiện khung, chạm ngoài/nút Ẩn thu lại. */
   #chat-toggle { position: fixed; left: 10px; bottom: calc(148px + env(safe-area-inset-bottom)); z-index: 19;
-    width: 46px; height: 46px; border-radius: 50%; background: rgba(28,20,12,.72); color: #fff; font-size: 20px; display: none; }
+    width: 46px; height: 46px; border-radius: 50%; background: rgba(28,20,12,.72); color: #fff; font-size: 20px; display: none;
+    box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+  #chat-badge { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; padding: 0 5px;
+    border-radius: 10px; background: #e03131; color: #fff; font-size: 11px; font-weight: 900;
+    display: none; align-items: center; justify-content: center; border: 2px solid #fff; }
+  #chat-preview { position: fixed; left: 62px; bottom: calc(156px + env(safe-area-inset-bottom)); z-index: 19;
+    max-width: calc(100vw - 150px); background: rgba(28,20,12,.82); color: #fff; font-size: 12px; font-weight: 700;
+    padding: 7px 11px; border-radius: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    display: none; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
 
   #toast { position: fixed; top: calc(112px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
     z-index: 45; background: rgba(40,24,10,.92); color: #ffe9d2; font-weight: 700; padding: 10px 18px;
@@ -305,6 +319,9 @@
     <a data-mapgame href="mapgame/vehicles.html">🏍️ Xe cộ</a>
     <a data-mapgame href="mapgame/house.html">🏠 Nhà cửa</a>
     <a data-mapgame href="mapgame/save.html">👥 Nhân vật (tự lưu)</a>
+    <a data-mapgame href="mapgame/inventory.html">🎒 Hòm đồ / Trang bị</a>
+    <a data-mapgame href="mapgame/guild.html">🏮 Bang hội</a>
+    <a data-mapgame href="mapgame/model-preview.html">🧍 Xem model</a>
   </nav>
   <div id="event-banner"></div>
 </div>
@@ -312,6 +329,7 @@
 <div id="joystick" class="hidden"><div id="joy-knob"></div></div>
 <div id="actions" class="hidden">
   <div class="act-row">
+    <button class="act-btn act-small" id="btn-vehicle">🏍️<span id="vehicle-label">LÊN XE</span></button>
     <button class="act-btn act-small" id="btn-emote">😄<span>Emote</span></button>
     <button class="act-btn act-small" id="btn-rao">📣<span id="rao-label">RAO HÀNG</span><span class="cd-overlay" id="rao-cd"></span></button>
   </div>
@@ -322,7 +340,8 @@
 </div>
 <div id="emote-menu"></div>
 
-<button id="chat-toggle">💬</button>
+<button id="chat-toggle" aria-label="Mở chat" title="Chat">💬<span id="chat-badge">0</span></button>
+<div id="chat-preview" role="button" aria-label="Mở chat"></div>
 <div id="chat-box" class="hidden">
   <div id="chat-channels"></div>
   <div id="chat-log"></div>
@@ -375,6 +394,9 @@
     <a data-mapgame href="mapgame/vehicles.html">🏍️ Xe cộ</a>
     <a data-mapgame href="mapgame/house.html">🏠 Nhà cửa</a>
     <a data-mapgame href="mapgame/save.html">👥 Nhân vật (tự lưu)</a>
+    <a data-mapgame href="mapgame/inventory.html">🎒 Hòm đồ / Trang bị</a>
+    <a data-mapgame href="mapgame/guild.html">🏮 Bang hội</a>
+    <a data-mapgame href="mapgame/model-preview.html">🧍 Xem model</a>
   </nav>
 </div>
 
