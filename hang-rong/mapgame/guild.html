@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<link rel="icon" href="../assets/img/icon-192.png" />
+<meta name="theme-color" content="#c62828" />
+<title>Bang Hội & Cờ Bang — Ông Chủ Chợ Lớn</title>
+<link rel="stylesheet" href="common.css" />
+<style>
+  body { background: linear-gradient(160deg,#ffe8cc,#fff3bf 55%,#ffd8a8); }
+  .gd-open-btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .gd-open-btns button { flex:1; min-width:120px; padding:14px 8px; border:0;
+    border-radius:14px; background:#c62828; color:#fff; font-weight:800;
+    font-size:15px; cursor:pointer; }
+  .crowd { position:relative; background:linear-gradient(180deg,#b3e5fc 0 34%,#a5d6a7 34% 62%,#8d6e63 62%);
+    border-radius:14px; padding:14px 8px; overflow:hidden; }
+  .crowd-grid { display:flex; flex-wrap:wrap; gap:16px 10px; justify-content:center; }
+  .crowd-cell { width:158px; text-align:center; }
+  .crowd-cell .name-tag { position:static; transform:none; display:inline-block;
+    color:#fff; font-size:11.5px; font-weight:800; line-height:1.25;
+    text-shadow:0 1px 2px rgba(0,0,0,.85); }
+  .crowd-cell .name-tag .title-line { display:block; font-size:11px; font-weight:900;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:156px; }
+  .crowd-cell .name-tag .gd-line { max-width:156px; }
+  .crowd-cell .name-tag .name-line { white-space:nowrap; }
+  .crowd-cell .name-tag .name-line { display:block; }
+  .crowd-cell .avatar { font-size:34px; line-height:1.1; }
+  .crowd-cell .backflag { display:inline-block; vertical-align:top; margin-left:-8px; }
+</style>
+</head>
+<body>
+<div class="mg-wrap">
+  <div class="mg-card">
+    <h2>🏮 Bang Hội · 🚩 Cờ Bang</h2>
+    <p class="mg-muted">Lập bang, mời/duyệt thành viên, chức vụ bang chủ/phó/trưởng lão/
+      tinh anh, cấp bang 1–200, quỹ + kho bang, nhiệm vụ ngày/tuần, trụ sở, phúc lợi,
+      chiến bang tranh khu vực — và cờ bang tùy chỉnh màu/huy hiệu/viền hiện trên đầu,
+      sau lưng, gian hàng, trụ sở, chat, hồ sơ, xếp hạng.</p>
+    <div class="mg-row" style="margin-top:8px">
+      <span class="mg-pill" id="status-pill">🟡 Đang nối…</span>
+      <span class="mg-pill" id="my-pill">—</span>
+    </div>
+    <div class="gd-open-btns">
+      <button id="btn-guild">🏮 Bang của tôi</button>
+      <button id="btn-flag">🚩 Cờ bang</button>
+      <button id="btn-rank">🏆 Xếp hạng</button>
+      <button id="btn-war">⚔️ Chiến bang</button>
+    </div>
+    <p class="mg-muted" id="demo-note" style="display:none">
+      👀 Đang xem dữ liệu mẫu (?demo=1) để kiểm giao diện/nhãn đông người —
+      không phải dữ liệu nhân vật thật, nút ghi chỉ giả lập trong trang demo.</p>
+  </div>
+  <div class="mg-card" id="crowd-card" style="display:none">
+    <h2>👥 Nhãn tên + cờ bang khi phố đông (mẫu LOD)</h2>
+    <p class="mg-muted">Gần: đủ dòng bang/danh hiệu/tên · Xa/đông: rút gọn dần,
+      không chồng chữ, chữ mobile nhỏ.</p>
+    <div class="crowd"><div class="crowd-grid" id="crowd-grid"></div></div>
+  </div>
+</div>
+<script type="module">
+import { store, online, fmt, toast, renderNav, connectOnline } from "./common.js";
+import {
+  createGuildUI, gdNameplateHtml, gdSanitizeSummary, gdDrawFlag, gdLabelLod,
+} from "./guild-core.js";
+
+renderNav("guild");
+const params = new URLSearchParams(location.search);
+const demo = params.has("demo");
+
+// ----- Dữ liệu mẫu CHỈ cho ?demo=1 (kiểm giao diện/screenshot) -----
+const demoFlag = { color: "#1565c0", color2: "#f9a825", emblem: "dragon",
+  border: "gold", pattern: "sunburst", showBack: true };
+const demoSummary = (name, level, role, flag) => ({
+  name, level, role, roleLabel: "", tier: "", nameColor: "",
+  flag, flagRev: 3, emblemIcon: "", members: 42, hqLevel: 4, welfarePct: 12,
+});
+function demoGuildView() {
+  const summary = demoSummary("Hội Chợ Lớn", 36, "leader", demoFlag);
+  summary.tier = "Xanh dương"; summary.nameColor = "#42a5f5";
+  summary.roleLabel = "👑 Bang chủ"; summary.emblemIcon = "🐉";
+  const member = (name, role, roleLabel, level, online, contribution) => ({
+    name, role, roleLabel, level, online, area: "street",
+    joinedAt: Date.now() - 86400000, contribution, contribWeek: contribution / 4,
+    points: 320, warns: 0, mutedUntil: 0,
+  });
+  return {
+    name: "Hội Chợ Lớn", desc: "Hội buôn lớn nhất khu Chợ Lớn — vào là có anh em!",
+    notice: "Tối nay 20h chiến bang tranh Phố Cổ, anh em tập trung trụ sở!",
+    leader: "Ông Chủ Mẫu", level: 36, exp: 92400, expNeed: 9800, expInLevel: 4200,
+    tier: "Xanh dương", nameColor: "#42a5f5", flag: demoFlag, flagRev: 3,
+    emblemIcon: "🐉", fund: 86400000, members: 42, memberCap: 68,
+    welfarePct: 12, createdDay: "2026-12-01", joinMode: "apply", minLevel: 10,
+    hqLevel: 4, hqName: "Trụ sở hẻm", wins: 18, losses: 5, draws: 2,
+    warPoints: 1240, territories: ["pho-co", "ben-song"], summary,
+    membersList: [
+      member("Ông Chủ Mẫu", "leader", "👑 Bang chủ", 120, true, 42000000),
+      member("Chị Ba Trà Đá", "vice", "⭐ Phó bang", 98, true, 26000000),
+      member("Anh Tư Bánh Mì", "elder", "🏮 Trưởng lão", 86, true, 18000000),
+      member("Bé Năm Kem Chuối", "elite", "⚔️ Tinh anh", 64, false, 9000000),
+      member("Út Sáu Nước Mía", "member", "🧺 Thành viên", 41, true, 3500000),
+    ],
+    quests: [
+      { id: "d-donate", name: "Góp quỹ bang hôm nay", kind: "donate", period: "day",
+        progress: 500000, target: 500000, rewardCash: 30000, rewardExp: 30,
+        claimed: false, claimable: true },
+      { id: "d-sell", name: "Cả bang bán 200 món", kind: "sell", period: "day",
+        progress: 143, target: 200, rewardCash: 50000, rewardExp: 50,
+        claimed: false, claimable: false },
+      { id: "w-war", name: "Ghi 200 điểm chiến bang/tuần", kind: "war", period: "week",
+        progress: 200, target: 200, rewardCash: 250000, rewardExp: 350,
+        claimed: true, claimable: false },
+    ],
+    warehouse: { "tra-da": 320, "banh-mi": 180, "ca-phe": 96, "kem-chuoi": 64 },
+    warehouseTotal: 660, warehouseCap: 3360, hqCost: 5000000, hqNeedLevel: 21,
+    myRole: "leader", myRoleLabel: "👑 Bang chủ",
+    myPerms: ["invite", "approve", "kick", "role", "flag", "notice", "settings",
+      "fundWithdraw", "warehouseWithdraw", "warDeclare", "discipline", "hq"],
+    myContribution: 42000000, myPoints: 1280,
+    welfareDaily: 46000, welfareDailyClaimed: false,
+    welfareWeekly: 230000, welfareWeeklyClaimed: false,
+    withdrawDailyCap: 0, warehouseDailyCap: 500,
+    applications: [{ id: "app-demo", name: "Khách Quen Chợ", text: "Em bán trà đá 3 năm, cho em vào bang!", ts: Date.now() }],
+    invites: [],
+    logs: [
+      { id: "l1", ts: Date.now() - 3600000, kind: "fund", actor: "Chị Ba Trà Đá",
+        target: "", amount: 5000000, itemId: "", qty: 0, text: "Chị Ba Trà Đá đóng góp quỹ" },
+      { id: "l2", ts: Date.now() - 7200000, kind: "war", actor: "", target: "Bang Phố Cổ",
+        amount: 1800000, itemId: "", qty: 0, text: "Thắng chiến bang Bang Phố Cổ tại 🏮 Phố Cổ" },
+      { id: "l3", ts: Date.now() - 86400000, kind: "flag", actor: "Ông Chủ Mẫu",
+        target: "", amount: 20000, itemId: "", qty: 0, text: "Ông Chủ Mẫu đổi cờ bang" },
+    ],
+  };
+}
+function demoOnline() {
+  const view = demoGuildView();
+  const rival = (name, level, color, emblem) => {
+    const flag = { color, color2: "#f5f5f5", emblem, border: "double",
+      pattern: "stripe", showBack: true };
+    const summary = demoSummary(name, level, "leader", flag);
+    return { name, level, tier: "", nameColor: "", flag, flagRev: 1,
+      emblemIcon: "", members: 20 + level, memberCap: 60, fund: level * 2100000,
+      leader: "Bang chủ " + name, joinMode: "apply", minLevel: 5, desc: "",
+      wins: level % 17, losses: 3, draws: 1, warPoints: level * 31,
+      exp: level * 2600, summary };
+  };
+  const list = [
+    { ...view, rank: 1 },
+    { ...rival("Bang Phố Cổ", 29, "#c62828", "lantern"), rank: 2 },
+    { ...rival("Hội Bến Sông", 22, "#00838f", "wave"), rank: 3 },
+    { ...rival("Anh Em Chợ Cá", 14, "#2e7d32", "tiger"), rank: 4 },
+  ];
+  return {
+    connected: true,
+    async social(action, payload) {
+      const p = payload?.payload ?? {};
+      const ok = (extra = {}) => ({ type: "socialResult", action, ok: true, reason: "", ...extra });
+      switch (action) {
+        case "gdMy": return ok({ guild: view });
+        case "gdList": case "gdRankings": return ok({ guilds: list, myGuild: view.name });
+        case "gdChatList": return ok({ chat: [
+          { id: "c1", from: "Chị Ba Trà Đá", role: "vice", text: "Tối nay chiến Phố Cổ nha anh em!", ts: Date.now() - 600000 },
+          { id: "c2", from: "Anh Tư Bánh Mì", role: "elder", text: "Đã gửi 100 bánh mì vào kho bang", ts: Date.now() - 300000 },
+        ] });
+        case "gdNotifyList": return ok({ notifies: [
+          { id: "n1", kind: "guild_apply", text: "Khách Quen Chợ xin gia nhập Hội Chợ Lớn",
+            from: "Khách Quen Chợ", guild: view.name, ts: Date.now(), read: false },
+        ] });
+        case "gdTerritories": return ok({ territories: [
+          { area: "pho-co", label: "🏮 Phố Cổ", owner: "Hội Chợ Lớn", since: Date.now(), defenseUntil: 0, points: {} },
+          { area: "ben-song", label: "⛵ Bến Sông", owner: "Hội Chợ Lớn", since: Date.now(), defenseUntil: 0, points: {} },
+          { area: "pho-am-thuc", label: "🍜 Phố Ẩm Thực", owner: "Bang Phố Cổ", since: Date.now(), defenseUntil: 0, points: {} },
+          { area: "san-ga", label: "🚉 Sân Ga", owner: "", since: 0, defenseUntil: 0, points: {} },
+        ] });
+        case "gdWars": return ok({ wars: [
+          { id: "war-demo", attacker: "Bang Phố Cổ", defender: "Hội Chợ Lớn",
+            area: "pho-co", areaLabel: "🏮 Phố Cổ", state: "pending", stake: 2000000,
+            scoreA: 0, scoreD: 0, createdAt: Date.now(), endsAt: 0, winner: "" },
+        ] });
+        case "gdFlagSet":
+          view.flag = p.flag; view.flagRev++;
+          view.summary.flag = p.flag; view.summary.flagRev = view.flagRev;
+          return ok({ flag: p.flag, flagRev: view.flagRev, fund: view.fund,
+            guildSummary: view.summary });
+        default:
+          return ok({ cash: 125000000, guildSummary: view.summary });
+      }
+    },
+  };
+}
+
+const ui = createGuildUI({
+  online: demo ? demoOnline() : online,
+  fmt, toast,
+  myName: () => (demo ? "Ông Chủ Mẫu" : store.s.name),
+  onSyncAccount: (res) => {
+    if (demo) return;
+    if (res.cash !== undefined && res.cash >= 0) store.s.cash = res.cash;
+    if (res.inventory) store.s.inventory = { ...res.inventory };
+    store.save?.();
+  },
+});
+document.getElementById("btn-guild").onclick = () => ui.open("overview");
+document.getElementById("btn-flag").onclick = () => ui.open("flag");
+document.getElementById("btn-rank").onclick = () => ui.open("rank");
+document.getElementById("btn-war").onclick = () => ui.open("war");
+
+if (demo) {
+  document.getElementById("demo-note").style.display = "block";
+  document.getElementById("status-pill").textContent = "👀 Xem trước dữ liệu mẫu";
+  document.getElementById("my-pill").textContent = "Ông Chủ Mẫu · Lv120 · Hội Chợ Lớn (mẫu)";
+  // Phố đông mẫu: 24 người, nhãn LOD theo khoảng cách giả lập.
+  const guilds = [
+    demoSummary("Hội Chợ Lớn", 36, "leader", demoFlag),
+    demoSummary("Bang Phố Cổ", 29, "vice",
+      { color: "#c62828", color2: "#f5f5f5", emblem: "lantern", border: "double", pattern: "stripe", showBack: true }),
+    demoSummary("Hội Bến Sông", 22, "elder",
+      { color: "#00838f", color2: "#f9a825", emblem: "wave", border: "thin", pattern: "waves", showBack: true }),
+    null,
+  ];
+  const names = ["An", "Bình", "Cường", "Dung", "Em", "Phúc", "Giang", "Hương",
+    "Khánh", "Lan", "Minh", "Ngọc", "Oanh", "Phong", "Quỳnh", "Sơn",
+    "Thảo", "Uyên", "Vinh", "Xuân", "Yến", "Tài", "Lộc", "Phát"];
+  const titles = [["Trùm Chợ Lớn", "🐉", "#ba68c8"], ["Chủ Sạp Nhỏ", "🏪", "#66bb6a"],
+    ["Đại Ca Vỉa Hè", "🦁", "#42a5f5"], ["Gánh Hàng Rong", "🧺", "#eceff1"]];
+  const grid = document.getElementById("crowd-grid");
+  names.forEach((name, i) => {
+    const dist = 3 + i * 1.35;
+    const lod = gdLabelLod({ dist, crowd: 24, sameGuild: i % 4 === 0 });
+    const guild = gdSanitizeSummary(guilds[i % guilds.length]);
+    const [titleName, titleIcon, titleColor] = titles[i % titles.length];
+    const cell = document.createElement("div");
+    cell.className = "crowd-cell";
+    cell.innerHTML = `<div class="name-tag">${gdNameplateHtml({
+      name, level: 8 + i * 4, titleName, titleIcon, titleColor, guild, lod,
+    })}</div><div><span class="avatar">${["🧑", "👩", "👨", "🧕"][i % 4]}</span>` +
+      (guild && lod < 2
+        ? `<canvas class="backflag" width="44" height="28"></canvas>` : "") +
+      `</div><div class="mg-muted">LOD${lod} · ${dist.toFixed(0)}m</div>`;
+    grid.appendChild(cell);
+    const canvas = cell.querySelector(".backflag");
+    if (canvas && guild) {
+      gdDrawFlag(canvas.getContext("2d"), 44, 28, guild.flag, "", guild.level);
+    }
+  });
+  document.getElementById("crowd-card").style.display = "block";
+  const tab = params.get("tab");
+  if (tab) ui.open(tab);
+} else {
+  connectOnline("street", {
+    onWelcome: () => {
+      document.getElementById("status-pill").textContent = "🟢 Online";
+      document.getElementById("my-pill").textContent =
+        `${store.s.name} · Cấp ${store.s.level ?? 1}`;
+    },
+    onSocial: (msg) => ui.handlePush(msg),
+  });
+}
+window.__gdUI = ui; // probe kiểm thử
+</script>
+</body>
+</html>

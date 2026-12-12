@@ -974,6 +974,9 @@ func (h *hub) ixGiftLocked(st *ixStore, me *account, in ixInput, now time.Time) 
 	if qty > 0 && me.Inventory[in.ItemID] < qty {
 		return errReply("ixGift", "insufficient_inventory"), nil
 	}
+	if qty > 0 && !h.invTransferableLocked(me, in.ItemID, qty, now) {
+		return errReply("ixGift", "item_locked"), nil
+	}
 	me.Cash -= cash
 	target.Cash += cash
 	if qty > 0 {
@@ -1318,6 +1321,9 @@ func (h *hub) ixTradeOfferLocked(st *ixStore, me *account, in ixInput, now time.
 		if me.Inventory[itemID] < qty {
 			return errReply("ixTradeOffer", "insufficient_inventory"), nil
 		}
+		if !h.invTransferableLocked(me, itemID, qty, now) {
+			return errReply("ixTradeOffer", "item_locked"), nil
+		}
 		items[itemID] = qty
 		total += qty
 	}
@@ -1386,10 +1392,16 @@ func (h *hub) ixSettleTradeLocked(st *ixStore, tr *ixTrade, txID string, now tim
 		if accA.Inventory[itemID] < qty {
 			return fail("insufficient_inventory")
 		}
+		if !h.invTransferableLocked(accA, itemID, qty, now) {
+			return fail("item_locked")
+		}
 	}
 	for itemID, qty := range tr.OfferB {
 		if accB.Inventory[itemID] < qty {
 			return fail("insufficient_inventory")
+		}
+		if !h.invTransferableLocked(accB, itemID, qty, now) {
+			return fail("item_locked")
 		}
 	}
 	// Mọi validate xong mới chuyển (dưới hub.mu + ixMu nên nguyên tử).

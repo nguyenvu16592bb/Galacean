@@ -129,36 +129,50 @@ export function clampToBounds(p: Pos): Pos {
  */
 export function moveWithCollision(
   pos: Pos, dx: number, dz: number, r: number,
-  colliders: Collider[], dynamic: Circle[] = [],
+  colliders: Collider[], dynamic: Circle[] = [], exclude?: Circle | null,
 ): Pos {
-  const all = dynamic.length ? colliders.concat(dynamic) : colliders;
+  // Không concat mảng mỗi lần gọi (trước đây mỗi NPC/khách/người chơi di
+  // chuyển 1 frame là 1 mảng mới): duyệt 2 danh sách tại chỗ, bỏ qua
+  // collider của chính actor (exclude) khi dùng cache dynamic chung.
   let { x, z } = pos;
   const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.08));
   const sx = dx / steps;
   const sz = dz / steps;
+  const penOf = (c: Collider, px: number, pz: number): number => {
+    if (c.kind === "aabb") {
+      const nx = Math.max(c.minX, Math.min(px, c.maxX));
+      const nz = Math.max(c.minZ, Math.min(pz, c.maxZ));
+      const d = Math.hypot(px - nx, pz - nz);
+      return d < r ? r - d : 0;
+    }
+    const d = Math.hypot(px - c.x, pz - c.z);
+    return d < r + c.r ? r + c.r - d : 0;
+  };
   // Thoát kẹt: nếu đang lọt trong collider (spawn/đẩy), cho phép bước làm
   // giảm độ lún thay vì khóa cứng mọi hướng.
   const penetration = (px: number, pz: number): number => {
     let worst = 0;
-    for (const c of all) {
-      if (c.kind === "aabb") {
-        const nx = Math.max(c.minX, Math.min(px, c.maxX));
-        const nz = Math.max(c.minZ, Math.min(pz, c.maxZ));
-        const d = Math.hypot(px - nx, pz - nz);
-        if (d < r) worst = Math.max(worst, r - d);
-      } else {
-        const d = Math.hypot(px - c.x, pz - c.z);
-        if (d < r + c.r) worst = Math.max(worst, r + c.r - d);
-      }
+    for (const c of colliders) worst = Math.max(worst, penOf(c, px, pz));
+    for (const c of dynamic) {
+      if (c !== exclude) worst = Math.max(worst, penOf(c, px, pz));
     }
     return worst;
+  };
+  const blocked = (px: number, pz: number): boolean => {
+    if (collides(px, pz, r, colliders)) return true;
+    for (const c of dynamic) {
+      if (c === exclude) continue;
+      const rr = r + c.r;
+      if ((px - c.x) ** 2 + (pz - c.z) ** 2 < rr * rr) return true;
+    }
+    return false;
   };
   for (let i = 0; i < steps; i++) {
     const curPen = penetration(x, z);
     const nx = clampToBounds({ x: x + sx, z }).x;
-    if (!collides(nx, z, r, all) || penetration(nx, z) < curPen) x = nx;
+    if (!blocked(nx, z) || penetration(nx, z) < curPen) x = nx;
     const nz = clampToBounds({ x, z: z + sz }).z;
-    if (!collides(x, nz, r, all) || penetration(x, nz) < penetration(x, z)) z = nz;
+    if (!blocked(x, nz) || penetration(x, nz) < penetration(x, z)) z = nz;
   }
   return { x, z };
 }

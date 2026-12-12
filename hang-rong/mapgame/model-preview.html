@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<link rel="icon" href="../assets/img/icon-192.png" />
+<meta name="theme-color" content="#1971c2" />
+<title>Xem model nhân vật/xe/nhà — Ông Chủ Chợ Lớn</title>
+<link rel="stylesheet" href="common.css" />
+<script type="importmap">
+{"imports":{
+  "@galacean/engine":"../vendor/@galacean/engine/module.js",
+  "@galacean/engine-core":"../vendor/@galacean/engine-core/module.js",
+  "@galacean/engine-loader":"../vendor/@galacean/engine-loader/module.js",
+  "@galacean/engine-math":"../vendor/@galacean/engine-math/module.js",
+  "@galacean/engine-rhi-webgl":"../vendor/@galacean/engine-rhi-webgl/module.js",
+  "@galacean/editor-decorators":"../vendor/@galacean/editor-decorators/es/index.js"
+}}
+</script>
+<style>
+  body { background: linear-gradient(160deg,#d0ebff,#fff3bf 65%,#ffe8cc); }
+  #viewer-canvas, #street-canvas { display:block; width:100%; height:360px; touch-action:none;
+    border-radius:16px; border:3px solid #1971c2; background:#87bfe8; }
+  #street-canvas { height:340px; border-color:#e8590c; }
+  select, input[type=color] { padding:8px; border-radius:10px; font-weight:700; max-width:100%; }
+  .tabs { display:flex; gap:6px; flex-wrap:wrap; margin:8px 0; }
+</style>
+</head>
+<body>
+<div class="mg-wrap">
+  <div class="mg-card">
+    <h2>🧍🏍️🏠 Sân xem model (giai đoạn 1)</h2>
+    <p class="mg-muted">Catalog nhân vật đa dạng nghề/tuổi, xe 11 bậc + xe giao thông,
+      nhà 7 bậc. Chỉ 2 model GLB thật (nam chính + phân khối lớn); còn lại
+      procedural chibi low-poly. Kéo để xoay, lăn/chụm để zoom.</p>
+    <div class="tabs">
+      <button class="mg-btn primary small" data-tab="character">🧍 Nhân vật</button>
+      <button class="mg-btn ghost small" data-tab="vehicle">🏍️ Xe / showroom</button>
+      <button class="mg-btn ghost small" data-tab="house">🏠 Nhà</button>
+    </div>
+    <div class="mg-row">
+      <select id="sel-model" aria-label="Chọn model"></select>
+      <input type="color" id="paint" value="#e03131" title="Màu sơn xe / áo" />
+      <label class="mg-pill"><input type="checkbox" id="interior" checked /> Xem nội thất nhà</label>
+      <label class="mg-pill"><input type="checkbox" id="autorotate" checked /> Tự xoay</label>
+    </div>
+    <div class="mg-row" id="anim-row" style="margin-top:8px"></div>
+    <canvas id="viewer-canvas" style="margin-top:10px"></canvas>
+    <div class="mg-row" style="margin-top:8px">
+      <span class="mg-pill" id="viewer-label">Đang tải…</span>
+      <span class="mg-pill" id="viewer-progress"></span>
+    </div>
+  </div>
+
+  <div class="mg-card">
+    <h2>🏘️ Phố đông người + xe đa dạng (kiểm LOD/FPS)</h2>
+    <p class="mg-muted">NPC rút từ túi model không lặp (nghề/màu khác nhau),
+      traffic xe máy/ô tô/taxi/bán tải/buýt/tải chạy 2 làn, nhà 3 bậc nền phố.</p>
+    <div class="mg-row">
+      <button class="mg-btn small" data-crowd="16">16 NPC</button>
+      <button class="mg-btn small" data-crowd="32">32 NPC</button>
+      <span class="mg-pill" id="street-info">Đang dựng phố…</span>
+    </div>
+    <canvas id="street-canvas" style="margin-top:10px"></canvas>
+  </div>
+</div>
+
+<script type="module">
+import { renderNav } from "./common.js";
+import { createModelViewer } from "./model-viewer-core.js";
+
+renderNav("home");
+const params = new URLSearchParams(location.search);
+const moduleBase = params.get("mod") ?? "../dist/world/";
+const catalog = await import(`${moduleBase}model-catalog.js`);
+const builder = await import(`${moduleBase}model-builder.js`);
+const character = await import(`${moduleBase}character.js`);
+
+const sel = document.getElementById("sel-model");
+const label = document.getElementById("viewer-label");
+const progress = document.getElementById("viewer-progress");
+let tab = params.get("tab") ?? "character";
+let viewer = null;
+const previewState = { ready: false, tab, id: "", glb: false, clips: [], street: null, errors: [] };
+window.addEventListener("error", (e) => previewState.errors.push(String(e.message)));
+
+function fillSelect() {
+  const items = tab === "character" ? catalog.CHARACTER_MODELS
+    : tab === "vehicle" ? catalog.VEHICLE_MODELS : catalog.HOUSE_MODELS;
+  sel.innerHTML = items.map((m) =>
+    `<option value="${m.id}">${m.emoji} ${m.name}${m.glb ? " (GLB)" : ""}${m.purchasable === false ? " (traffic)" : ""}</option>`).join("");
+  const wanted = params.get("id");
+  if (wanted && items.some((m) => m.id === wanted)) sel.value = wanted;
+  document.querySelectorAll("[data-tab]").forEach((b) => {
+    b.className = `mg-btn small ${b.dataset.tab === tab ? "primary" : "ghost"}`;
+  });
+}
+
+async function show() {
+  if (!viewer) return;
+  const id = sel.value;
+  const paint = document.getElementById("paint").value;
+  let res;
+  if (tab === "character") {
+    res = await viewer.showCharacter({ modelId: id, shirt: -1, hair: -1, hat: "" },
+      { anim: params.get("anim") ?? "Idle" });
+  } else if (tab === "vehicle") {
+    res = await viewer.showVehicle(id, { paint, plate: "59-X1 123.45", anim: params.get("anim") ?? "RideIdle" });
+  } else {
+    res = await viewer.showHouse(id, { interior: document.getElementById("interior").checked });
+  }
+  previewState.tab = tab; previewState.id = id;
+  previewState.glb = res.glb; previewState.clips = res.clips;
+  label.textContent = viewer.state().label;
+  const anims = tab === "character" && res.glb ? ["Idle", "Walk", "Run", "Attack", "Dead"]
+    : tab === "vehicle" && res.glb ? ["Ride", "RideIdle"] : [];
+  document.getElementById("anim-row").innerHTML = anims.map((a) =>
+    `<button class="mg-btn ghost small" data-anim="${a}">▶️ ${a}</button>`).join("");
+  document.querySelectorAll("[data-anim]").forEach((b) =>
+    b.onclick = () => viewer.playAnim(b.dataset.anim));
+}
+
+viewer = await createModelViewer(document.getElementById("viewer-canvas"), {
+  moduleBase,
+  autoRotate: params.get("spin") !== "0",
+  onProgress: (pct, step) => { progress.textContent = pct < 100 ? `${step} ${pct}%` : ""; },
+});
+document.getElementById("autorotate").onchange = (e) => viewer.setAutoRotate(e.target.checked);
+document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { tab = b.dataset.tab; fillSelect(); void show(); });
+sel.onchange = () => void show();
+document.getElementById("paint").onchange = () => void show();
+document.getElementById("interior").onchange = () => void show();
+fillSelect();
+await show();
+
+// ---------- Phố đông người + traffic (engine riêng) ----------
+const { WebGLEngine, Camera, Color, DirectLight, Script, Vector3 } = await import("@galacean/engine");
+const streetEngine = await WebGLEngine.create({ canvas: "street-canvas" });
+streetEngine.canvas.resizeByClientSize();
+const scene = streetEngine.sceneManager.activeScene;
+scene.background.solidColor = new Color(0.55, 0.78, 0.95, 1);
+scene.ambientLight.diffuseSolidColor = new Color(0.7, 0.74, 0.8, 1);
+scene.ambientLight.diffuseIntensity = 1.0;
+const camE = scene.createRootEntity("StreetCam");
+camE.addComponent(Camera).fieldOfView = 42;
+camE.transform.setPosition(0, 7.5, 17);
+camE.transform.lookAt(new Vector3(0, 1, 0));
+const sunE = scene.createRootEntity("StreetSun");
+sunE.transform.setRotation(-52, -30, 0);
+sunE.addComponent(DirectLight).intensity = 1.2;
+const world = scene.createRootEntity("StreetWorld");
+// Vỉa hè + lòng đường 2 làn (z 5.6 / 8.8 như phố index).
+character.box(world, streetEngine, "sidewalk", 64, 0.12, 7, 0, -0.06, 0.2, [0.88, 0.82, 0.72]);
+character.box(world, streetEngine, "road", 64, 0.1, 7.5, 0, -0.08, 7.2, [0.32, 0.33, 0.38]);
+for (let x = -30; x <= 30; x += 4) {
+  character.box(world, streetEngine, "laneMark", 1.8, 0.03, 0.16, x, 0.0, 7.2, [0.98, 0.9, 0.55], 0.85, false);
+}
+// Nhà 3 bậc nền phố (đúng bậc/màu mẫu) + xe đậu showroom vỉa hè.
+[["nha-cap-4", -13], ["nha-pho", -4.5], ["biet-thu", 6]].forEach(([tier, x]) => {
+  const h = builder.buildHouseModel(streetEngine, world, tier, { interior: false });
+  h.root.transform.setPosition(x, 0, -6.5);
+  h.root.transform.setScale(0.62, 0.62, 0.62);
+});
+["xe-dap", "xe-ga", "oto-nho"].forEach((id, i) => {
+  const v = builder.buildVehicleModel(streetEngine, world, id, { plate: `59-X1 100.0${i}` });
+  v.root.transform.setPosition(11 + i * 4.2, 0, 2.6);
+  v.root.transform.setRotation(0, 24, 0);
+});
+
+let crowdGroup = null;
+let crowdModels = [];
+let traffic = null;
+function buildCrowd(n) {
+  if (crowdGroup) crowdGroup.destroy();
+  if (traffic) traffic.dispose();
+  crowdGroup = scene.createRootEntity("Crowd");
+  crowdModels = [];
+  const bag = new catalog.NpcModelBag("preview-street");
+  for (let i = 0; i < n; i++) {
+    const m = builder.buildCharacterModel(streetEngine, crowdGroup, bag.next());
+    const col = i % 11;
+    const row = Math.floor(i / 11);
+    m.root.transform.setPosition(-14 + col * 2.7 + (row % 2) * 1.1, 0, -1.6 + row * 1.7);
+    m.root.transform.setRotation(0, (i % 5) * 14 - 28, 0);
+    m.setLod(9 + row * 3, n);
+    crowdModels.push(m);
+  }
+  traffic = new builder.TrafficSystem(streetEngine, world,
+    [{ z: 5.6, dir: 1, speed: 6.5 }, { z: 8.8, dir: -1, speed: 7.5 }], 10, 34, "preview");
+  previewState.street = {
+    crowd: n,
+    models: crowdModels.map((m) => m.def.id),
+    uniqueModels: new Set(crowdModels.map((m) => m.def.id)).size,
+    traffic: traffic.cars.map((c) => c.model.def.id),
+    fps: 0,
+  };
+  document.getElementById("street-info").textContent =
+    `${n} NPC · ${previewState.street.uniqueModels} model khác nhau · traffic: ${previewState.street.traffic.join(", ")}`;
+}
+buildCrowd(Number(params.get("crowd") ?? 32));
+document.querySelectorAll("[data-crowd]").forEach((b) =>
+  b.onclick = () => buildCrowd(Number(b.dataset.crowd)));
+
+let frames = 0, fpsAt = performance.now(), streetTime = 0;
+class StreetTick extends Script {
+  onUpdate(dt) {
+    streetTime += dt;
+    traffic?.update(dt, 0, crowdModels.length);
+    crowdModels.forEach((m, i) => {
+      if (i % 2 === 0) character.updateAnim(m.parts, dt * 2, streetTime, i % 4 === 0 ? 4 : 1.8);
+    });
+    frames++;
+    const now = performance.now();
+    if (now - fpsAt >= 1000) {
+      if (previewState.street) previewState.street.fps = Math.round(frames * 1000 / (now - fpsAt));
+      frames = 0; fpsAt = now;
+    }
+  }
+}
+scene.createRootEntity("StreetTick").addComponent(StreetTick);
+streetEngine.run();
+previewState.ready = true;
+window.__modelPreview = {
+  state: () => ({ ...previewState, viewer: viewer.state() }),
+  show: async (nextTab, id) => { tab = nextTab; fillSelect(); if (id) sel.value = id; await show(); },
+  buildCrowd,
+};
+</script>
+</body>
+</html>

@@ -30,7 +30,11 @@ ENV HOST=0.0.0.0 \
     PVP_DATA_FILE=/data/hangrong-pvp.json \
     SOCIAL_DATA_FILE=/data/hangrong-social.json \
     NEIGHBOR_DATA_FILE=/data/hangrong-neighbor.json \
-    SHOPPRO_DATA_FILE=/data/hangrong-shoppro.json
+    SHOPPRO_DATA_FILE=/data/hangrong-shoppro.json \
+    INTERACTION_DATA_FILE=/data/hangrong-interaction.json \
+    STREET_DATA_FILE=/data/hangrong-street.json \
+    INVENTORY_DATA_FILE=/data/hangrong-inventory.json \
+    GUILD_DATA_FILE=/data/hangrong-guild.json
 EXPOSE 8080
 # Volume Railway mount /data thuộc root: chown rồi hạ quyền chạy bằng user game.
 CMD ["sh", "-c", "mkdir -p /data && chown game:game /data 2>/dev/null; exec su-exec game /app/hangrong-server"]
