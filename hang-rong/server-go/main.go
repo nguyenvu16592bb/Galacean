@@ -58,8 +58,8 @@ const (
 	// Trần move/ping mỗi client (vượt thì BỎ gói thừa, không disconnect):
 	// client thật move 10Hz + ping 5s/lần, trần này chỉ chặn flood làm
 	// nghẽn hub.mu / hàng đợi pong khi đông người.
-	moveRateMax = 60 // move/giây/client
-	pingRateMax = 20 // ping app-level/10 giây/client
+	moveRateMax    = 60 // move/giây/client
+	pingRateMax    = 20 // ping app-level/10 giây/client
 	saveDebounce   = time.Second
 	startingCash   = 500000
 	txIDHistoryMax = 500
@@ -109,6 +109,8 @@ type playerJSON struct {
 	ID      string  `json:"id"`
 	Name    string  `json:"name"`
 	Char    int     `json:"char"`
+	Outfit  string  `json:"outfit,omitempty"`  // mã model/trang phục (model_catalog.go)
+	Vehicle string  `json:"vehicle,omitempty"` // mã xe đang lái (presence)
 	X       float64 `json:"x"`
 	Z       float64 `json:"z"`
 	Yaw     float64 `json:"yaw"`
@@ -117,6 +119,12 @@ type playerJSON struct {
 	Area    string  `json:"area"`
 	Level   int     `json:"level"`
 	TitleID string  `json:"titleId"`
+	// Kinh công: chỉ gửi khi đang trên không (omitempty).
+	Y  float64 `json:"y,omitempty"`
+	QG int     `json:"qg,omitempty"`
+	// Bang hội + trang bị đang mặc (omitempty khi không bang/chưa mặc).
+	GuildSummary map[string]any `json:"guildSummary,omitempty"`
+	InvPresence  map[string]any `json:"invPresence,omitempty"`
 }
 
 type policeJSON struct {
@@ -137,45 +145,45 @@ type chatEntry struct {
 }
 
 type accountJSON struct {
-	Cash       int64          `json:"cash"`
-	Inventory  map[string]int `json:"inventory"`
-	Revenue    int64          `json:"revenue"`
-	Reputation int64          `json:"reputation"`
-	Level      int            `json:"level"`
-	XP         int            `json:"xp"`
-	SelectedTitle string      `json:"selectedTitle"`
-	TitleRewards  []string    `json:"titleRewards"`
-	Potential  potential      `json:"potential"`
-	BossKills  map[string]int `json:"bossKills"`
-	BossBestMs map[string]int64 `json:"bossBestMs"`
-	Friends    []string       `json:"friends"`
-	Blocked    []string       `json:"blocked"`
-	Guild      string         `json:"guild"`
-	Couple     string         `json:"couple"`
-	Affection  int            `json:"affection"`
-	Title      string         `json:"title"`
-	Status     string         `json:"status"`
-	Frame      string         `json:"frame"`
-	BattleWins int            `json:"battleWins"`
-	BattleKOs  int            `json:"battleKOs"`
-	RpsWins    int            `json:"rpsWins"`
+	Cash          int64            `json:"cash"`
+	Inventory     map[string]int   `json:"inventory"`
+	Revenue       int64            `json:"revenue"`
+	Reputation    int64            `json:"reputation"`
+	Level         int              `json:"level"`
+	XP            int              `json:"xp"`
+	SelectedTitle string           `json:"selectedTitle"`
+	TitleRewards  []string         `json:"titleRewards"`
+	Potential     potential        `json:"potential"`
+	BossKills     map[string]int   `json:"bossKills"`
+	BossBestMs    map[string]int64 `json:"bossBestMs"`
+	Friends       []string         `json:"friends"`
+	Blocked       []string         `json:"blocked"`
+	Guild         string           `json:"guild"`
+	Couple        string           `json:"couple"`
+	Affection     int              `json:"affection"`
+	Title         string           `json:"title"`
+	Status        string           `json:"status"`
+	Frame         string           `json:"frame"`
+	BattleWins    int              `json:"battleWins"`
+	BattleKOs     int              `json:"battleKOs"`
+	RpsWins       int              `json:"rpsWins"`
 }
 
 type welcomeMsg struct {
-	Type        string             `json:"type"`
-	ID          string             `json:"id"`
-	Players     []playerJSON       `json:"players"`
-	Police      policeJSON         `json:"police"`
-	Leaderboard []leaderboardEntry `json:"leaderboard"`
-	ChatHistory []chatEntry        `json:"chatHistory"`
-	Account     accountJSON        `json:"account"`
-	SpawnX      float64            `json:"spawnX"`
-	SpawnZ      float64            `json:"spawnZ"`
-	ServerNowMs int64              `json:"serverNowMs"`
-	GameDayT    float64            `json:"gameDayT"`
-	GameHour    float64            `json:"gameHour"`
-	GameVersion string             `json:"gameVersion"`   // client cũ tự cập nhật
-	SchemaVersion int              `json:"schemaVersion"` // schema save hiện tại
+	Type          string             `json:"type"`
+	ID            string             `json:"id"`
+	Players       []playerJSON       `json:"players"`
+	Police        policeJSON         `json:"police"`
+	Leaderboard   []leaderboardEntry `json:"leaderboard"`
+	ChatHistory   []chatEntry        `json:"chatHistory"`
+	Account       accountJSON        `json:"account"`
+	SpawnX        float64            `json:"spawnX"`
+	SpawnZ        float64            `json:"spawnZ"`
+	ServerNowMs   int64              `json:"serverNowMs"`
+	GameDayT      float64            `json:"gameDayT"`
+	GameHour      float64            `json:"gameHour"`
+	GameVersion   string             `json:"gameVersion"`   // client cũ tự cập nhật
+	SchemaVersion int                `json:"schemaVersion"` // schema save hiện tại
 }
 
 type snapshotMsg struct {
@@ -213,22 +221,28 @@ type txResultMsg struct {
 
 // Tin client gửi lên; trường nào không dùng cho type đó thì bỏ qua.
 type clientMsg struct {
-	Type    string  `json:"type"`
-	Name    string  `json:"name"`
-	Char    int     `json:"char"`
-	Token   string  `json:"token"`
-	Session string  `json:"session"` // session riêng mỗi tab, tách khỏi account token
-	X       float64 `json:"x"`
-	Z       float64 `json:"z"`
-	Yaw     float64 `json:"yaw"`
-	Spread  bool    `json:"spread"`
-	Text    string  `json:"text"`
-	TxID    string  `json:"txId"`
-	Kind    string  `json:"kind"`
-	ItemID  string  `json:"itemId"`
-	Qty     int     `json:"qty"`
-	Amount  float64 `json:"amount"`
-	Area    string  `json:"area"`
+	Type     string  `json:"type"`
+	Name     string  `json:"name"`
+	Char     int     `json:"char"`
+	Outfit   string  `json:"outfit"`  // hello: mã outfit client chọn, server sanitize
+	Vehicle  string  `json:"vehicle"` // move: mã xe đang lái, server sanitize
+	Token    string  `json:"token"`
+	Session  string  `json:"session"` // session riêng mỗi tab, tách khỏi account token
+	X        float64 `json:"x"`
+	Z        float64 `json:"z"`
+	Y        float64 `json:"y"`        // move kinh công: độ cao (m), server kẹp
+	QG       int     `json:"qg"`       // move kinh công: mode 0..9 (qinggong.go)
+	VfxKind  int     `json:"vfxKind"`  // type="vfx": mã effect (vfx.go)
+	VfxPower int     `json:"vfxPower"` // type="vfx": 0..3
+	Yaw      float64 `json:"yaw"`
+	Spread   bool    `json:"spread"`
+	Text     string  `json:"text"`
+	TxID     string  `json:"txId"`
+	Kind     string  `json:"kind"`
+	ItemID   string  `json:"itemId"`
+	Qty      int     `json:"qty"`
+	Amount   float64 `json:"amount"`
+	Area     string  `json:"area"`
 
 	// Trường social (type="social"); xem social.go.
 	Action    string       `json:"action"`
@@ -266,10 +280,10 @@ type clientMsg struct {
 	BossLevel int    `json:"bossLevel"`
 	T         int64  `json:"t"` // ping RTT echo
 	// Cấp/EXP/danh hiệu (hello + social title/xpGain; xem titles.go).
-	Level         int    `json:"level"`
-	XP            int    `json:"xp"`
-	SelectedTitle string `json:"selectedTitle"`
-	Source        string `json:"source"`
+	Level         int             `json:"level"`
+	XP            int             `json:"xp"`
+	SelectedTitle string          `json:"selectedTitle"`
+	Source        string          `json:"source"`
 	Payload       json.RawMessage `json:"payload"` // save/xe/nhà (save_pro.go)
 }
 
@@ -278,50 +292,51 @@ type clientMsg struct {
 // account là dữ liệu bền của 1 người chơi, khóa theo hash token.
 // Mọi truy cập đều dưới hub.mu. txAt/earnAt chỉ trong bộ nhớ.
 type account struct {
-	Name       string         `json:"name"`
-	Char       int            `json:"char"`
-	Cash       int64          `json:"cash"`
-	Inventory  map[string]int `json:"inventory"`
-	Revenue    int64          `json:"revenue"`
-	Reputation int64          `json:"reputation"`
-	Level      int            `json:"level"`
-	XP         int            `json:"xp"`
-	SelectedTitle string      `json:"selectedTitle"`
-	TitleRewards  []string    `json:"titleRewards"`
-	Potential     potential   `json:"potential"`
+	Name          string           `json:"name"`
+	Char          int              `json:"char"`
+	Outfit        string           `json:"outfit,omitempty"` // mã outfit đã sanitize, bền theo account
+	Cash          int64            `json:"cash"`
+	Inventory     map[string]int   `json:"inventory"`
+	Revenue       int64            `json:"revenue"`
+	Reputation    int64            `json:"reputation"`
+	Level         int              `json:"level"`
+	XP            int              `json:"xp"`
+	SelectedTitle string           `json:"selectedTitle"`
+	TitleRewards  []string         `json:"titleRewards"`
+	Potential     potential        `json:"potential"`
 	BossKills     map[string]int   `json:"bossKills"`
 	BossBestMs    map[string]int64 `json:"bossBestMs"`
-	TxIDs      []string       `json:"txIds"`
+	TxIDs         []string         `json:"txIds"`
 
 	// Xã hội (khóa theo tên; xem social.go).
-	NameSeq         int64          `json:"nameSeq"`
-	Friends         []string       `json:"friends"`
-	Blocked         []string       `json:"blocked"`
-	FriendRequests  []string       `json:"friendRequests"`
-	Friendliness    map[string]int `json:"friendliness"`
-	Guild           string         `json:"guild"`
-	Couple          string         `json:"couple"`
-	Affection       int            `json:"affection"`
-	Title           string         `json:"title"`
-	Status          string         `json:"status"`
-	Frame           string         `json:"frame"`
-	BattleWins      int            `json:"battleWins"`
-	BattleKOs       int            `json:"battleKOs"`
-	RpsWins         int            `json:"rpsWins"`
-	SaveRev       int64          `json:"saveRev"`
-	SaveOpIDs     []string       `json:"saveOpIds,omitempty"` // idempotency auto-save
-	LastAutoBackupAt int64       `json:"lastAutoBackupAt,omitempty"`
-	LastSaveLogAt int64          `json:"lastSaveLogAt,omitempty"`
-	ActiveSlot    string         `json:"activeSlot"`
-	Slots         []saveSlot     `json:"slots"`
-	SaveBlob      json.RawMessage `json:"saveBlob,omitempty"`
-	Vehicles      []vehicleState `json:"vehicles"`
-	ActiveVehicle string         `json:"activeVehicle"`
-	House         *houseState    `json:"house,omitempty"`
-	SaveLog       []saveLogEntry `json:"saveLog"`
-	Reports         int            `json:"reports"`
-	RatingsReceived []rating       `json:"ratingsReceived"`
-	Mail            []mailItem     `json:"mail"`
+	NameSeq          int64           `json:"nameSeq"`
+	Friends          []string        `json:"friends"`
+	Blocked          []string        `json:"blocked"`
+	FriendRequests   []string        `json:"friendRequests"`
+	Friendliness     map[string]int  `json:"friendliness"`
+	Guild            string          `json:"guild"`
+	Couple           string          `json:"couple"`
+	Affection        int             `json:"affection"`
+	Title            string          `json:"title"`
+	Status           string          `json:"status"`
+	Frame            string          `json:"frame"`
+	BattleWins       int             `json:"battleWins"`
+	BattleKOs        int             `json:"battleKOs"`
+	RpsWins          int             `json:"rpsWins"`
+	SaveRev          int64           `json:"saveRev"`
+	SaveOpIDs        []string        `json:"saveOpIds,omitempty"` // idempotency auto-save
+	LastAutoBackupAt int64           `json:"lastAutoBackupAt,omitempty"`
+	LastSaveLogAt    int64           `json:"lastSaveLogAt,omitempty"`
+	ActiveSlot       string          `json:"activeSlot"`
+	Slots            []saveSlot      `json:"slots"`
+	SaveBlob         json.RawMessage `json:"saveBlob,omitempty"`
+	Vehicles         []vehicleState  `json:"vehicles"`
+	ActiveVehicle    string          `json:"activeVehicle"`
+	House            *houseState     `json:"house,omitempty"`
+	SaveLog          []saveLogEntry  `json:"saveLog"`
+	Reports          int             `json:"reports"`
+	RatingsReceived  []rating        `json:"ratingsReceived"`
+	Mail             []mailItem      `json:"mail"`
 
 	ephemeral bool                 `json:"-"` // token không hợp lệ: không lưu file
 	txAt      []time.Time          `json:"-"`
@@ -350,7 +365,7 @@ func (a *account) json() accountJSON {
 		Reputation: a.Reputation, Level: a.Level, XP: a.XP,
 		SelectedTitle: a.SelectedTitle,
 		TitleRewards:  append([]string{}, a.TitleRewards...),
-		Potential: a.Potential, BossKills: a.BossKills, BossBestMs: a.BossBestMs,
+		Potential:     a.Potential, BossKills: a.BossKills, BossBestMs: a.BossBestMs,
 		Friends: friends,
 		Blocked: blocked, Guild: a.Guild, Couple: a.Couple,
 		Affection: a.Affection, Title: a.Title, Status: a.Status,
@@ -388,6 +403,8 @@ type player struct {
 	session  string
 	name     string
 	char     int
+	outfit   string
+	vehicle  string // mã xe đang lái (presence), rỗng = đi bộ
 	x, z     float64
 	yaw      float64
 	spread   bool
@@ -402,6 +419,8 @@ type player struct {
 
 	area       string
 	accountKey string
+	qg         qgState      // validator kinh công (qinggong.go)
+	vfxGate    vfxGateState // throttle VFX đồng bộ (vfx.go)
 	socialAt   []time.Time
 	feedAt     []time.Time
 	chatChanAt map[string][]time.Time
@@ -415,9 +434,36 @@ func (p *player) json() playerJSON {
 		level = clampLevel(p.account.Level)
 		titleID = equippedTitleID(p.account)
 	}
-	return playerJSON{ID: p.id, Name: p.name, Char: p.char, X: p.x, Z: p.z,
+	y, qg := qgPresence(&p.qg)
+	return playerJSON{ID: p.id, Name: p.name, Char: p.char, Outfit: p.outfit, Vehicle: p.vehicle, X: p.x, Z: p.z,
 		Yaw: p.yaw, Spread: p.spread, Revenue: rev, Area: p.area,
-		Level: level, TitleID: titleID}
+		Level: level, TitleID: titleID, Y: y, QG: qg}
+}
+
+// playerJSONLocked: p.json() + guildSummary + invPresence (cần hub để
+// tra account/module). Gọi dưới hub.mu (snapshot/welcome).
+func (h *hub) playerJSONLocked(p *player) playerJSON {
+	j := p.json()
+	if p.account != nil {
+		j.GuildSummary = h.gdPresenceSummaryLocked(p.account)
+		j.InvPresence = h.invPresenceForLocked(p.account)
+	}
+	return j
+}
+
+// invPresenceForLocked: trang bị đang mặc cho presence; nil khi chưa
+// mặc gì (omitempty). Không tạo profile mới cho người chưa mở hòm đồ.
+func (h *hub) invPresenceForLocked(acc *account) map[string]any {
+	if acc == nil {
+		return nil
+	}
+	invMu.Lock()
+	defer invMu.Unlock()
+	prof := invLoadLocked().Profiles[h.accountKeyLocked(acc)]
+	if prof == nil || len(prof.Equipped) == 0 {
+		return nil
+	}
+	return invPresenceView(acc, prof)
 }
 
 type police struct {
@@ -593,10 +639,11 @@ func (h *hub) markDirtyLocked() {
 // stashAllLocked: ghi nhân vật đang chơi vào ô lưu của nó trước khi snapshot.
 func (h *hub) stashAllLocked() {
 	for _, acc := range h.accounts {
-		if !acc.ephemeral { acc.stashActiveLocked() }
+		if !acc.ephemeral {
+			acc.stashActiveLocked()
+		}
 	}
 }
-
 
 // clone*ForSave: sao chép SÂU mọi trường tham chiếu (map/slice/RawMessage/
 // con trỏ) dưới hub.mu để saveNow marshal + ghi file NGOÀI khóa mà không
@@ -787,7 +834,7 @@ func (h *hub) playersLocked() []playerJSON {
 	sort.Slice(ps, func(i, j int) bool { return ps[i].seq < ps[j].seq })
 	out := make([]playerJSON, 0, len(ps))
 	for _, p := range ps {
-		j := p.json()
+		j := h.playerJSONLocked(p)
 		j.Name = h.displayNameLocked(p)
 		out = append(out, j)
 	}
@@ -1285,6 +1332,7 @@ func (h *hub) serveClient(conn *WSConn) {
 		h.mu.Lock()
 		// Ngắt kết nối giữa trận đường phố: đối thủ thắng (thưởng 1 lần).
 		pushes := h.streetDisconnectLocked(p, time.Now())
+		h.streetProDisconnectLocked(p, time.Now())
 		pushes = append(pushes, h.arenaDisconnectLocked(p, time.Now())...)
 		pushes = append(pushes, h.pvpDisconnectLocked(p, time.Now())...)
 		h.socialProDisconnectLocked(p)
@@ -1320,6 +1368,8 @@ func (h *hub) serveClient(conn *WSConn) {
 			h.handleTx(p, msg)
 		case "social":
 			h.handleSocial(p, msg)
+		case "vfx":
+			h.handleVfx(p, msg)
 		}
 	}
 }
@@ -1346,6 +1396,7 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 	var replacedPushes []outMsg
 	if old, taken := h.players[p.id]; taken && old != p {
 		replacedPushes = h.streetDisconnectLocked(old, time.Now())
+		h.streetProDisconnectLocked(old, time.Now())
 		replacedPushes = append(replacedPushes, h.arenaDisconnectLocked(old, time.Now())...)
 		replacedPushes = append(replacedPushes, h.pvpDisconnectLocked(old, time.Now())...)
 		h.socialProDisconnectLocked(old)
@@ -1365,6 +1416,14 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 	defer func() { h.writePushes(replacedPushes) }()
 	p.name = sanitizeName(msg.Name)
 	p.char = clampChar(msg.Char)
+	// Outfit: client mới gửi mã model/trang phục; client cũ không gửi thì
+	// suy từ char cũ. Luôn sanitize, không đá người chơi vì outfit lạ.
+	if msg.Outfit != "" {
+		p.outfit = encodeOutfitCode(decodeOutfitCode(msg.Outfit))
+		p.char = legacyCharFromOutfit(decodeOutfitCode(p.outfit))
+	} else {
+		p.outfit = encodeOutfitCode(outfitFromLegacyChar(p.char))
+	}
 
 	p.area = sanitizeArea(msg.Area)
 	key, ephemeral := tokenKey(msg.Token)
@@ -1372,6 +1431,7 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 	acc, exists := h.accounts[key]
 	if !exists {
 		acc = newAccount(p.name, p.char)
+		acc.Outfit = p.outfit
 		acc.ephemeral = ephemeral
 		h.nextNameSeq++
 		acc.NameSeq = h.nextNameSeq
@@ -1380,8 +1440,8 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 			h.markDirtyLocked()
 		}
 	} else {
-		// Đồng bộ tên/char mới nhất client chọn vào account.
-		acc.Name, acc.Char = p.name, p.char
+		// Đồng bộ tên/char/outfit mới nhất client chọn vào account.
+		acc.Name, acc.Char, acc.Outfit = p.name, p.char, p.outfit
 		if acc.NameSeq == 0 {
 			h.nextNameSeq++
 			acc.NameSeq = h.nextNameSeq
@@ -1425,7 +1485,7 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 	welcome := welcomeMsg{
 		Type:        "welcome",
 		ID:          p.id,
-		Players:     append(h.playersLocked(), func() playerJSON { j := p.json(); j.Name = h.displayNameLocked(p); return j }()),
+		Players:     append(h.playersLocked(), func() playerJSON { j := h.playerJSONLocked(p); j.Name = h.displayNameLocked(p); return j }()),
 		SpawnX:      p.x,
 		SpawnZ:      p.z,
 		Police:      h.police.json(),
@@ -1468,14 +1528,74 @@ func (h *hub) handleMove(p *player, msg clientMsg) {
 	if p.hasMoved {
 		dt = now.Sub(p.lastMove).Seconds()
 	}
-	p.x, p.z = clampMove(p.x, p.z, msg.X, msg.Z, dt, p.hasMoved)
-	p.yaw = normalizeYaw(msg.Yaw)
-	p.spread = msg.Spread
 	if msg.Area != "" {
 		p.area = sanitizeArea(msg.Area)
 	}
+	p.vehicle = sanitizeVehicleCode(msg.Vehicle)
+	if msg.QG != 0 || msg.Y != 0 || p.qg.y > 0.01 {
+		// Kinh công: server kẹp độ cao/tốc độ/thời gian bay theo cấp;
+		// gói gian lận bị kẹp + hạ mode, không disconnect (qinggong.go).
+		noFly := qgNoFlyArea(p.area) || p.vehicle != ""
+		res := qgValidateMove(&p.qg, clampLevel(p.account.Level), noFly,
+			p.x, p.z, msg.X, msg.Z, msg.Y, msg.QG, dt)
+		p.x, p.z = res.X, res.Z
+	} else {
+		p.x, p.z = clampMove(p.x, p.z, msg.X, msg.Z, dt, p.hasMoved)
+		p.qg.y, p.qg.mode = 0, 0
+	}
+	p.yaw = normalizeYaw(msg.Yaw)
+	p.spread = msg.Spread
 	p.hasMoved = true
 	p.lastMove = now
+}
+
+// handleVfx: VFX đồng bộ — validate whitelist/throttle (vfx.go) rồi
+// phát cho người cùng khu trong bán kính (đông người thì lọc priority).
+func (h *hub) handleVfx(p *player, msg clientMsg) {
+	now := time.Now()
+	h.mu.Lock()
+	if !p.hello {
+		h.mu.Unlock()
+		return
+	}
+	ev, reason := vfxValidate(&p.vfxGate, msg.VfxKind, msg.X, msg.Y, msg.Z,
+		msg.Yaw, msg.VfxPower, now)
+	if reason != "" {
+		h.mu.Unlock()
+		return
+	}
+	crowd := 0
+	var to []*player
+	for _, o := range h.players {
+		if o.hello && o.area == p.area {
+			crowd++
+		}
+	}
+	for _, o := range h.players {
+		if !o.hello || o == p {
+			continue
+		}
+		dist := math.Hypot(o.x-ev.X, o.z-ev.Z)
+		if vfxShouldRelay(p.area, o.area, dist, crowd, ev.Kind) {
+			to = append(to, o)
+		}
+	}
+	h.mu.Unlock()
+	if len(to) == 0 {
+		return
+	}
+	payload, err := json.Marshal(map[string]any{
+		"type": "vfx", "fromId": p.id, "kind": ev.Kind,
+		"x": ev.X, "y": ev.Y, "z": ev.Z, "yaw": ev.Yaw, "power": ev.Power,
+	})
+	if err != nil {
+		return
+	}
+	for _, o := range to {
+		if o.conn != nil {
+			_ = o.conn.WriteText(payload)
+		}
+	}
 }
 
 func (h *hub) handleChat(p *player, msg clientMsg) {

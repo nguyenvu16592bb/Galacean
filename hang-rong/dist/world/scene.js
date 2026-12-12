@@ -119,7 +119,7 @@ function lantern(parent, engine, x, y, z, color) {
     g.transform.setPosition(x, y, z);
     const bulb = ball(g, engine, "bulb", 0.21, 0, 0, 0, color, 1.15);
     const r = bulb.getComponent(MeshRenderer);
-    const m = mat(engine, color, 0.5);
+    const m = mat(engine, color, 0.5, false); // emissive riêng, không dùng cache
     m.emissiveColor = new Color(color[0] * 0.55, color[1] * 0.4, color[2] * 0.25, 1);
     r.setMaterial(m);
     cyl(g, engine, "cap", 0.09, 0.09, 0.07, 0, 0.27, 0, [0.85, 0.65, 0.2], 10);
@@ -202,10 +202,10 @@ export function buildArea(engine, scene, area, district, slotXs, playerTier, pla
         plane(root, engine, "Sidewalk", 76, 8.5, 0, 0, -0.6, [0.88, 0.82, 0.72]);
         // Gạch vỉa hè: vạch kẻ mờ
         for (let x = -36; x <= 36; x += 4)
-            box(root, engine, "tileLine", 0.06, 0.012, 8.5, x, 0.006, -0.6, [0.78, 0.72, 0.62]);
+            box(root, engine, "tileLine", 0.06, 0.012, 8.5, x, 0.006, -0.6, [0.78, 0.72, 0.62], 0.85, false);
         plane(root, engine, "Road", 76, 7, 0, -0.02, 7.2, [0.32, 0.33, 0.38]);
         for (let x = -36; x <= 36; x += 4)
-            box(root, engine, "laneMark", 1.8, 0.015, 0.16, x, 0.0, 7.2, [0.98, 0.9, 0.55]);
+            box(root, engine, "laneMark", 1.8, 0.015, 0.16, x, 0.0, 7.2, [0.98, 0.9, 0.55], 0.85, false);
         box(root, engine, "Curb", 76, 0.14, 0.35, 0, 0.05, 3.75, [0.75, 0.72, 0.68]);
         plane(root, engine, "FarSide", 76, 6, 0, -0.01, 13.5, [0.8, 0.78, 0.7]);
         // --- Nhà phố nền ---
@@ -258,7 +258,7 @@ export function buildArea(engine, scene, area, district, slotXs, playerTier, pla
         bike.transform.setPosition(-30 + i * 13, 0, lane);
         if (lane > 7)
             bike.transform.setRotation(0, 180, 0);
-        refs.motorbikes.push({ e: bike, speed: (lane > 7 ? -1 : 1) * (5.5 + i * 0.9), lane });
+        refs.motorbikes.push({ e: bike, speed: (lane > 7 ? -1 : 1) * (5.5 + i * 0.9), lane, x: -30 + i * 13 });
     }
     // --- Nội dung riêng từng khu ---
     if (area === "street") {
@@ -348,55 +348,67 @@ export function buildArea(engine, scene, area, district, slotXs, playerTier, pla
     const rain = root.createChild("Rain");
     rain.isActive = false;
     for (let i = 0; i < 90; i++) {
-        const drop = box(rain, engine, "drop", 0.02, 0.42, 0.02, -32 + Math.random() * 64, Math.random() * 9, -4 + Math.random() * 10, [0.65, 0.8, 0.98], 0.3);
+        const drop = box(rain, engine, "drop", 0.02, 0.42, 0.02, -32 + Math.random() * 64, Math.random() * 9, -4 + Math.random() * 10, [0.65, 0.8, 0.98], 0.3, false);
         drop.transform.setRotation(0, 0, 12);
     }
     refs.rain = rain;
     return refs;
 }
-/** Cập nhật môi trường: cây lay, đèn nhấp nháy, xe máy, chim, khói, mưa rơi. */
-export function updateEnvironment(refs, dt, time, raining) {
-    refs.trees.forEach((crown, i) => {
-        crown.transform.setRotation(Math.sin(time * 1.3 + i * 1.7) * 2.2, 0, Math.cos(time * 1.1 + i) * 2.6);
-    });
-    refs.lanterns.forEach((l, i) => {
-        const s = 1 + Math.sin(time * 3 + i * 2.3) * 0.05;
-        l.transform.setScale(s, s, s);
-        l.transform.setRotation(0, 0, Math.sin(time * 1.6 + i) * 4);
-    });
-    for (const bike of refs.motorbikes) {
-        const p = bike.e.transform.position;
-        let x = p.x + bike.speed * dt;
-        if (x > 38)
-            x = -38;
-        if (x < -38)
-            x = 38;
-        bike.e.transform.setPosition(x, Math.abs(Math.sin(time * 14 + x)) * 0.02, bike.lane);
+/** Cập nhật môi trường: cây lay, đèn nhấp nháy, xe máy, chim, khói, mưa rơi.
+ *  Tối ưu lag: trang trí chạy 1/3 frame, chim/khói/mưa 1/2 frame (vị trí tính
+ *  từ thời gian tuyệt đối hoặc dt đã nhân bù nên không giật/chậm), xe ngoài
+ *  khung hình chỉ cộng tọa độ, không chạm transform. */
+export function updateEnvironment(refs, dt, time, raining, frame = 0, camX = 0, halfW = 999) {
+    if (frame % 3 === 0) {
+        refs.trees.forEach((crown, i) => {
+            crown.transform.setRotation(Math.sin(time * 1.3 + i * 1.7) * 2.2, 0, Math.cos(time * 1.1 + i) * 2.6);
+        });
+        refs.lanterns.forEach((l, i) => {
+            const sc = 1 + Math.sin(time * 3 + i * 2.3) * 0.05;
+            l.transform.setScale(sc, sc, sc);
+            l.transform.setRotation(0, 0, Math.sin(time * 1.6 + i) * 4);
+        });
     }
-    refs.birds.forEach((b, i) => {
-        const p = b.transform.position;
-        let x = p.x + dt * (1.6 + i * 0.3);
-        if (x > 36)
-            x = -36;
-        b.transform.setPosition(x, 7.5 + (i % 3) + Math.sin(time * 2 + i * 2) * 0.35, -4 - i * 0.5);
-    });
-    refs.smoke.forEach((s, i) => {
-        const cycle = (time * 0.35 + i * 0.27) % 1;
-        s.transform.setPosition(-18 + i * 12 + cycle * 0.8, 3.1 + cycle * 2.2, -4.6);
-        const sc = 0.7 + cycle * 1.3;
-        s.transform.setScale(sc, sc * 0.8, sc);
-    });
-    if (refs.rain) {
-        refs.rain.isActive = raining;
-        if (raining) {
-            for (const drop of refs.rain.children) {
-                const p = drop.transform.position;
-                let y = p.y - dt * 11;
-                if (y < 0)
-                    y = 9;
-                drop.transform.setPosition(p.x - dt * 2.2, y, p.z);
+    for (const bike of refs.motorbikes) {
+        bike.x += bike.speed * dt;
+        if (bike.x > 38)
+            bike.x = -38;
+        if (bike.x < -38)
+            bike.x = 38;
+        if (Math.abs(bike.x - camX) < halfW + 7) {
+            bike.e.transform.setPosition(bike.x, Math.abs(Math.sin(time * 14 + bike.x)) * 0.02, bike.lane);
+        }
+    }
+    if (frame % 2 === 0) {
+        const dt2 = dt * 2;
+        refs.birds.forEach((b, i) => {
+            const p = b.transform.position;
+            let x = p.x + dt2 * (1.6 + i * 0.3);
+            if (x > 36)
+                x = -36;
+            b.transform.setPosition(x, 7.5 + (i % 3) + Math.sin(time * 2 + i * 2) * 0.35, -4 - i * 0.5);
+        });
+        refs.smoke.forEach((sm, i) => {
+            const cycle = (time * 0.35 + i * 0.27) % 1;
+            sm.transform.setPosition(-18 + i * 12 + cycle * 0.8, 3.1 + cycle * 2.2, -4.6);
+            const sc = 0.7 + cycle * 1.3;
+            sm.transform.setScale(sc, sc * 0.8, sc);
+        });
+        if (refs.rain) {
+            refs.rain.isActive = raining;
+            if (raining) {
+                for (const drop of refs.rain.children) {
+                    const p = drop.transform.position;
+                    let y = p.y - dt2 * 11;
+                    if (y < 0)
+                        y = 9;
+                    drop.transform.setPosition(p.x - dt2 * 2.2, y, p.z);
+                }
             }
         }
+    }
+    else if (refs.rain && refs.rain.isActive !== raining) {
+        refs.rain.isActive = raining;
     }
 }
 /** Bày hàng hóa 3D lên kệ gian của người chơi theo danh sách món. */
@@ -409,11 +421,11 @@ export function renderShelf(engine, shelf, itemColors, spread) {
         const g = shelf.createChild("Goods");
         g.transform.setPosition(x * (spread ? 1.25 : 1), y, (i % 2) * 0.18 - 0.05);
         if (i % 3 === 0)
-            ball(g, engine, "item", 0.15, 0, 0, 0, color, 0.9);
+            ball(g, engine, "item", 0.15, 0, 0, 0, color, 0.9, false, 10);
         else if (i % 3 === 1)
-            box(g, engine, "item", 0.26, 0.26, 0.26, 0, 0, 0, color);
+            box(g, engine, "item", 0.26, 0.26, 0.26, 0, 0, 0, color, 0.85, false);
         else
-            cyl(g, engine, "item", 0.11, 0.13, 0.3, 0, 0, 0, color, 12);
+            cyl(g, engine, "item", 0.11, 0.13, 0.3, 0, 0, 0, color, 10, false);
     });
     if (spread) {
         // Bày rộng lấn vỉa hè: thêm thùng hàng phía trước sạp

@@ -16,6 +16,8 @@ export class OnlineClient {
         this.onStatus = null;
         this.onWelcome = null;
         this.onSocial = null;
+        /** VFX đồng bộ từ người chơi khác (server validate + relay theo khu/tầm). */
+        this.onVfx = null;
         /** Push saveUpdated từ tab/máy khác cùng tài khoản (auto-save realtime). */
         this.onSavePush = null;
         /** Phiên bản game/schema server báo trong welcome (client cũ tự cập nhật). */
@@ -41,6 +43,10 @@ export class OnlineClient {
         this.url = "";
         this.name = "";
         this.char = 0;
+        /** Mã outfit gửi kèm hello để người chơi khác thấy đúng model/trang phục. */
+        this.outfitCode = "";
+        /** Mã xe đang lái gửi kèm move để người khác thấy mình lái. */
+        this.vehicleCode = "";
         this.token = "";
         this.retries = 0;
         this.retryTimer = 0;
@@ -48,6 +54,8 @@ export class OnlineClient {
         this.pending = new Map();
         this.txSeq = 0;
         this.lastMoveSent = 0;
+        this.lastMove = { x: NaN, z: NaN, yaw: NaN, spread: false, area: "", vehicle: "", y: 0, qg: 0 };
+        this.seenScratch = new Set();
     }
     connect(url, name, char, token) {
         this.url = url;
@@ -97,7 +105,7 @@ export class OnlineClient {
                 return; // socket đã bị thay: bỏ qua
             this.lastSnapshotAt = performance.now(); // ân hạn chờ welcome/snapshot
             this.startHeartbeat();
-            this.send({ type: "hello", name: this.name, char: this.char, token: this.token, session: this.sessionId, area: this.area, level: this.helloProfile.level, xp: this.helloProfile.xp, selectedTitle: this.helloProfile.selectedTitle });
+            this.send({ type: "hello", name: this.name, char: this.char, outfit: this.outfitCode, token: this.token, session: this.sessionId, area: this.area, level: this.helloProfile.level, xp: this.helloProfile.xp, selectedTitle: this.helloProfile.selectedTitle });
         };
         ws.onmessage = (ev) => {
             if (this.ws !== ws)
@@ -291,6 +299,9 @@ export class OnlineClient {
                     this.onSavePush?.(msg);
                 this.onSocial?.(msg);
                 break;
+            case "vfx":
+                this.onVfx?.(msg);
+                break;
             case "socialResult": {
                 // Rev save mới nhất từ mọi action ghi (xe/nhà/cấp/save): auto-save
                 // cập nhật để không conflict oan ở lần lưu kế tiếp.
@@ -317,23 +328,57 @@ export class OnlineClient {
     }
     applySnapshot(msg) {
         if (typeof msg.gameDayT === "number") {
-            this.serverClock = { dayT: msg.gameDayT, hour: Number(msg.gameHour ?? 6), at: performance.now() };
+            if (this.serverClock) {
+                this.serverClock.dayT = msg.gameDayT;
+                this.serverClock.hour = Number(msg.gameHour ?? 6);
+                this.serverClock.at = performance.now();
+            }
+            else {
+                this.serverClock = { dayT: msg.gameDayT, hour: Number(msg.gameHour ?? 6), at: performance.now() };
+            }
         }
+        // Tái dùng object RemotePlayer cũ (mutate tại chỗ) + Set scratch: snapshot
+        // 10Hz × 32 người trước đây cấp phát 32 object + 1 Set + 1 mảng keys mỗi
+        // lần, GC trên điện thoại yếu gây khựng đều đặn.
         const players = msg.players ?? [];
-        const seen = new Set();
+        const seen = this.seenScratch;
+        seen.clear();
         for (const p of players) {
             if (p.id === this.myId)
                 continue;
             seen.add(p.id);
-            this.players.set(p.id, p);
+            const cur = this.players.get(p.id);
+            if (cur) {
+                cur.name = p.name;
+                cur.char = p.char;
+                cur.outfit = p.outfit;
+                cur.vehicle = p.vehicle;
+                cur.x = p.x;
+                cur.z = p.z;
+                cur.yaw = p.yaw;
+                cur.spread = p.spread;
+                cur.revenue = p.revenue;
+                cur.area = p.area;
+                cur.level = p.level;
+                cur.titleId = p.titleId;
+                cur.y = p.y;
+                cur.qg = p.qg;
+                cur.guildSummary = p.guildSummary;
+                cur.invPresence = p.invPresence;
+            }
+            else {
+                this.players.set(p.id, p);
+            }
         }
-        for (const id of [...this.players.keys()]) {
+        for (const id of this.players.keys()) {
             if (!seen.has(id))
                 this.players.delete(id);
         }
         const police = msg.police;
-        if (police)
-            this.police = police;
+        if (police) {
+            this.police.x = police.x;
+            this.police.z = police.z;
+        }
         if (Array.isArray(msg.leaderboard)) {
             this.leaderboard = msg.leaderboard;
         }
@@ -342,12 +387,33 @@ export class OnlineClient {
         if (msg.community)
             this.community = msg.community;
     }
-    sendMove(x, z, yaw, spread, force = false) {
+    sendMove(x, z, yaw, spread, force = false, y = 0, qg = 0) {
         const now = performance.now();
         if (!force && now - this.lastMoveSent < 100)
             return; // 10Hz
+        // Đứng yên: không gửi move trùng (chỉ heartbeat 1s giữ presence tươi),
+        // đỡ băng thông + server không phải phát lại vị trí không đổi.
+        const lm = this.lastMove;
+        const unchanged = Math.abs(x - lm.x) < 0.005 && Math.abs(z - lm.z) < 0.005 &&
+            Math.abs(yaw - lm.yaw) < 0.01 && spread === lm.spread && this.area === lm.area &&
+            Math.abs(y - lm.y) < 0.02 && qg === lm.qg;
+        if (!force && unchanged && now - this.lastMoveSent < 1000)
+            return;
         this.lastMoveSent = now;
-        this.send({ type: "move", x, z, yaw, spread, area: this.area });
+        lm.x = x;
+        lm.z = z;
+        lm.yaw = yaw;
+        lm.spread = spread;
+        lm.area = this.area;
+        lm.y = y;
+        lm.qg = qg;
+        this.lastMove.vehicle = this.vehicleCode;
+        this.send({ type: "move", x, z, yaw, spread, area: this.area,
+            vehicle: this.vehicleCode, y, qg });
+    }
+    /** VFX lớn đồng bộ cho người cùng khu (server whitelist/throttle/relay). */
+    sendVfx(kind, x, y, z, yaw, power) {
+        this.send({ type: "vfx", vfxKind: kind, x, y, z, yaw, vfxPower: power });
     }
     /** Đo RTT thật: server echo timestamp trong pong. */
     sendPing() {

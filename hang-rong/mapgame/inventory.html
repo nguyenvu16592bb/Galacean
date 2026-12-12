@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<link rel="icon" href="../assets/img/icon-192.png" />
+<meta name="theme-color" content="#8e2434" />
+<title>Hòm đồ & Trang bị — Ông Chủ Chợ Lớn</title>
+<link rel="stylesheet" href="common.css" />
+<script type="importmap">
+{"imports":{
+  "@galacean/engine":"../vendor/@galacean/engine/module.js",
+  "@galacean/engine-core":"../vendor/@galacean/engine-core/module.js",
+  "@galacean/engine-loader":"../vendor/@galacean/engine-loader/module.js",
+  "@galacean/engine-math":"../vendor/@galacean/engine-math/module.js",
+  "@galacean/engine-rhi-webgl":"../vendor/@galacean/engine-rhi-webgl/module.js",
+  "@galacean/editor-decorators":"../vendor/@galacean/editor-decorators/es/index.js"
+}}
+</script>
+<style>
+  body { background: linear-gradient(160deg,#ffe8cc,#fff3bf 55%,#ffd8a8); }
+  .inv-open-btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .inv-open-btns button { flex:1; min-width:130px; padding:14px 8px; border:0;
+    border-radius:14px; background:#8e2434; color:#fff; font-weight:800;
+    font-size:15px; cursor:pointer; }
+</style>
+</head>
+<body>
+<div class="mg-wrap">
+  <div class="mg-card">
+    <h2>🎒 Hòm đồ · 👤 Thông tin · ⚔️ Trang bị</h2>
+    <p class="mg-muted">251 món: hàng hóa, 10 bộ trang bị × 7 ô, vũ khí/phụ kiện,
+      trang phục, quà, nội thất, xe, tiêu hao, đá khảm. Túi đồ / hòm nhà / kho gian
+      liên thông, khóa đồ, tách-gộp chồng, bán nhanh, tặng/giao dịch từ ô đồ,
+      nâng bậc/cường hóa/khảm đá/sửa chữa, set bonus — server tính chỉ số thật.</p>
+    <div class="mg-row" style="margin-top:8px">
+      <span class="mg-pill" id="status-pill">🟡 Đang nối…</span>
+      <span class="mg-pill" id="my-pill">—</span>
+    </div>
+    <div class="inv-open-btns">
+      <button id="btn-bag">🎒 Hòm đồ</button>
+      <button id="btn-info">👤 Thông tin</button>
+      <button id="btn-equip">⚔️ Trang bị</button>
+      <button id="btn-shop">🛒 Mua đồ</button>
+    </div>
+    <p class="mg-muted" id="demo-note" style="display:none">
+      👀 Đang xem dữ liệu mẫu (?demo=1) để kiểm giao diện — nút ghi bị khóa,
+      không phải dữ liệu nhân vật thật.</p>
+  </div>
+</div>
+<script type="module">
+import { store, online, fmt, toast, renderNav, connectOnline } from "./common.js";
+import { createInventoryUI, INV_BY_ID, invInstanceStatsClient } from "./inventory-core.js";
+
+renderNav("inventory");
+const demo = new URLSearchParams(location.search).has("demo");
+
+// Dữ liệu mẫu CHỈ cho ?demo=1 (kiểm giao diện/screenshot): dựng từ catalog
+// thật, gắn nhãn rõ trong UI, mọi nút ghi bị khóa ở inventory-core.
+function demoFixture() {
+  const inst = (uid, itemId, loc, extra = {}) => {
+    const d = INV_BY_ID[itemId];
+    return { uid, itemId, loc, upgrade: 2, enhance: 5,
+      sockets: d.rarity >= 3 ? ["gem-da-do-1", ""] : d.rarity >= 2 ? [""] : [],
+      durability: 86, maxDurability: 110, locked: false,
+      stats: invInstanceStatsClient(d, { upgrade: 2, enhance: 5, sockets: [], durability: 86, maxDurability: 110 }), sellPrice: d.sell, repairCost: 12000,
+      upgradeCost: 450000, enhanceCost: 180000, enhanceRate: 80, ...extra };
+  };
+  const equipped = {};
+  for (const slot of ["hat", "shirt", "pants", "shoes", "gloves", "weapon", "accessory"]) {
+    equipped[slot] = inst(`demo-eq-${slot}`, `set-vo-si-${slot}`, "equipped");
+  }
+  equipped.vehicle = { itemId: "veh-xe-ga", modelId: "xe-ga", name: "Xe ga Vision",
+    emoji: "🛵", tier: 5, speed: 3.1, cargo: 100, levelReq: 28 };
+  const stack = (itemId, qty, locked = false) =>
+    ({ stackId: `demo-${itemId}`, itemId, qty, locked });
+  const state = {
+    containers: {
+      bag: { stacks: [stack("tra-da", 20), stack("banh-mi", 10), stack("ca-phe", 8),
+          stack("gift-hoa-hong", 2), stack("mat-da-cuong-hoa", 12),
+          stack("gem-da-do-1", 3), stack("use-keo-sam", 4), stack("hoa-tuoi", 6, true)],
+        instances: [inst("demo-bag-1", "set-pho-co-weapon", "bag"),
+          inst("demo-bag-2", "out-ao-dai-gam", "bag"),
+          inst("demo-bag-3", "acc-nhan-vang", "bag")] },
+      home: { stacks: [stack("fur-sofa", 1), stack("fur-tivi", 1), stack("xoai-cat", 30)],
+        instances: [inst("demo-home-1", "set-cho-dem-shirt", "home")] },
+      stall: { stacks: [stack("kem-chuoi", 40), stack("nuoc-mia", 35), stack("ao-thun", 12)],
+        instances: [] },
+    },
+    equipped,
+    capacity: { bagSlots: 90, bagUsed: 11, homeSlots: 120, homeUsed: 4,
+      stallSlots: 50, stallUsed: 3, bagWeightKg: 140, bagWeightUsedKg: 18.5,
+      homeWeightKg: 600, homeWeightUsedKg: 42, stallWeightKg: 220,
+      stallWeightUsedKg: 25, bagExpand: 1, bagExpandMax: 10, expandCost: 800000 },
+    cash: 125000000, level: 60, buffs: [], history: [],
+  };
+  const info = {
+    name: store.s.name || "Ông Chủ Mẫu", level: 60, xp: 4200, xpNeed: 9800,
+    cash: 125000000, revenue: 860000000, reputation: 1520,
+    friendliness: 340, affinityTotal: 210, affection: 65,
+    stats: { hp: 980, atk: 215, def: 168, speed: 4.35, crit: 24.5, beauty: 96 },
+    power: 2840, accuracy: 92, evasion: 14, energy: 200, stamina: 220,
+    potentialFree: 12, comboBest: 14, comboRank: "A",
+    streetWins: 86, streetPvPWins: 23, bossKills: 41, battleWins: 57,
+    titleId: "trum-cho-lon", aura: { name: "Tím", color: "#ba68c8" },
+    vehicle: { emoji: "🛵", name: "Xe ga Vision", count: 3 },
+    house: { emoji: "🏠", name: "Nhà cấp 4", score: 128 },
+    shopName: "Sạp Chợ Lớn", friends: 18, neighbors: 7,
+    guild: "Hội Buôn Chợ Lớn", couple: "", outfit: "nam-ban-hang.10.-1.",
+    setBonus: [{ setId: "vo-si", name: "Võ Sĩ Đường Phố", pieces: 7, tiers: [
+      { pieces: 2, desc: "+5% máu, +5% phòng thủ", active: true },
+      { pieces: 4, desc: "+8% tấn công, +2% chí mạng", active: true },
+      { pieces: 6, desc: "+12% mọi chỉ số, +0.15 tốc độ", active: true }] }],
+    achievements: [
+      { id: "a1", name: "Đạt cấp 50", icon: "🔥", progress: 60, goal: 50, done: true },
+      { id: "a2", name: "Mặc đủ 6 món 1 bộ", icon: "👑", progress: 7, goal: 6, done: true },
+      { id: "a3", name: "Cường hóa +10", icon: "✨", progress: 5, goal: 10, done: false },
+      { id: "a4", name: "Tỷ phú Chợ Lớn (1 tỷ)", icon: "💎", progress: 125000000, goal: 1000000000, done: false },
+    ],
+  };
+  return { state, info };
+}
+
+const fixture = demo ? demoFixture() : null;
+if (demo) document.getElementById("demo-note").style.display = "block";
+const ui = createInventoryUI({
+  online, fmt, base: "../", toast,
+  demoState: fixture?.state, demoInfo: fixture?.info,
+  onSyncAccount: (res) => {
+    if (res.cash !== undefined) store.s.cash = res.cash;
+    if (res.inventory) store.s.inventory = { ...res.inventory };
+    store.save?.();
+  },
+});
+document.getElementById("btn-bag").onclick = () => ui.open("bag");
+document.getElementById("btn-info").onclick = () => ui.openInfo();
+document.getElementById("btn-equip").onclick = () => ui.openEquipment();
+document.getElementById("btn-shop").onclick = () => ui.open("shop");
+
+if (demo) {
+  document.getElementById("status-pill").textContent = "👀 Xem trước dữ liệu mẫu";
+  document.getElementById("my-pill").textContent = "Cấp 60 · Lực chiến 2840 (mẫu)";
+  ui.open(new URLSearchParams(location.search).get("tab") || "bag");
+} else {
+  connectOnline("market", {
+    onWelcome: () => {
+      document.getElementById("status-pill").textContent = "🟢 Online";
+      document.getElementById("my-pill").textContent =
+        `${store.s.name} · Cấp ${store.s.level ?? 1}`;
+    },
+    onSocial: (msg) => ui.handlePush(msg),
+  });
+}
+window.__invUI = ui; // probe kiểm thử
+</script>
+</body>
+</html>

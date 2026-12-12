@@ -9,6 +9,7 @@ import { BALANCE, DISTRICTS, FASHION, STALL_TIERS, DECORS } from "../data/config
 import type { FashionSlot } from "../data/config.js";
 import { MAX_LEVEL, xpNeedFor } from "../data/titles.js";
 import { levelRow, potentialAvailable, potentialBonus } from "../data/levels.js";
+import type { OutfitSelection } from "../world/model-catalog.js";
 import type { Potential } from "../data/levels.js";
 
 export interface Appearance {
@@ -41,6 +42,9 @@ export interface GameState {
   created: boolean;
   name: string;
   appearance: Appearance;
+  /** Model nhân vật + trang phục đã chọn (world/model-catalog.ts).
+   *  Save cũ không có -> suy từ appearance.gender khi đọc. */
+  outfit?: OutfitSelection;
   cash: number;
   inventory: Record<string, number>;
   shelf: string[];                 // món bày lên kệ
@@ -61,6 +65,9 @@ export interface GameState {
   titleRewardsClaimed?: string[];  // id danh hiệu đã nhận thưởng tiền
   auraOn?: boolean;                // hào quang của mình (mặc định bật)
   auraOthers?: number;             // hào quang người khác: 2 đầy đủ, 1 giảm, 0 tắt
+  vfxOn?: boolean;                 // VFX của mình (mặc định bật)
+  vfxLevel?: number;               // mức hạt VFX: 2 đầy đủ, 1 giảm, 0 tối thiểu
+  vfxOthers?: number;              // VFX người khác: 2 đầy đủ, 1 giảm, 0 tắt
   potential?: Potential;           // điểm tiềm năng đã phân bổ (data/levels.ts)
   bossKills?: Record<string, number>; // số lần hạ từng boss
   bossBestMs?: Record<string, number>; // kỷ lục hạ boss nhanh nhất (ms)
@@ -102,6 +109,7 @@ function randomToken(): string {
 export function defaultState(): GameState {
   return {
     version: 1, created: false, name: "Người bán rong",
+    outfit: { modelId: "nu-ban-hang", shirt: -1, hair: -1, hat: "" },
     appearance: {
       gender: "nu", face: 0, hairStyle: 0,
       hairColor: [0.22, 0.15, 0.1], skin: [0.98, 0.8, 0.65],
@@ -114,7 +122,7 @@ export function defaultState(): GameState {
     stallSlot: -1, stallTier: 0, decors: [], businessType: "Ăn uống vỉa hè",
     districtId: "khu1", unlockedDistricts: ["khu1"],
     fashionOwned: [], fashionEquipped: {},
-    level: 1, xp: 0, selectedTitle: "", titleRewardsClaimed: [], auraOn: true, auraOthers: 2,
+    level: 1, xp: 0, selectedTitle: "", titleRewardsClaimed: [], auraOn: true, auraOthers: 2, vfxOn: true, vfxLevel: 2, vfxOthers: 2,
     potential: { str: 0, vit: 0, agi: 0, int: 0, luk: 0 }, bossKills: {}, bossBestMs: {}, reputation: 10, health: 50,
     day: 1, weather: "nang", marketMul: {},
     today: { revenue: 0, purchase: 0, operating: 0, served: 0, items: 0, rao: 0, lost: 0 },

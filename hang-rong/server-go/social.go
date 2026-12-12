@@ -342,6 +342,18 @@ var readOnlyActions = map[string]bool{
 	// Player Interaction Pro: chỉ đọc (module tự lưu store riêng).
 	"ixProfile": true, "ixPrivacyGet": true, "ixTradeState": true,
 	"ixTradeHistory": true, "ixGiftHistory": true,
+	// Đánh nhau đường phố Pro (st*): thưởng/tiền module tự markDirty.
+	"stZones": true, "stState": true, "stNpcList": true, "stEvent": true,
+	"stRankings": true, "stQuests": true, "stHistory": true,
+	// Inventory Pro: action đọc; action ghi module tự markDirty + push.
+	"invCatalog": true, "invState": true, "invInfo": true,
+	"invCompare": true, "invPresence": true, "invCheckTransferable": true,
+	"invHistory": true,
+	// Bang hội Pro (gd*): action đọc (gdReadOnly trong guild_pro.go).
+	"gdCatalog": true, "gdList": true, "gdInfo": true, "gdMy": true,
+	"gdSummary": true, "gdPresence": true, "gdRankings": true,
+	"gdChatList": true, "gdNotifyList": true, "gdHistory": true,
+	"gdTerritories": true, "gdWars": true, "gdContribHistory": true,
 }
 
 // socialLocked xử lý 1 action dưới hub.mu, trả reply + các push.
@@ -349,6 +361,8 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 	// streetHit/streetGuard có cooldown riêng từng chiêu phía server nên
 	// không tính vào trần social chung (đánh nhanh hợp lệ >30 action/10s).
 	if msg.Action != "streetHit" && msg.Action != "streetGuard" &&
+		msg.Action != "stHit" && msg.Action != "stGuard" &&
+		msg.Action != "stPvpHit" &&
 		msg.Action != "arenaHit" && msg.Action != "arenaGuard" &&
 		msg.Action != "pvpInput" && msg.Action != "pvpGuard" &&
 		!allowRate(&p.socialAt, now, socialRateMax, socialRateWindow) {
@@ -374,6 +388,16 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 		reply, pushes = h.shopProLocked(p, msg, now)
 	case strings.HasPrefix(msg.Action, "ix"):
 		reply, pushes = h.interactionLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "char"):
+		reply, pushes = h.charModelLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "st") &&
+		!strings.HasPrefix(msg.Action, "street"):
+		// Đánh nhau đường phố Pro; loại trừ street* cũ (socialLegacy).
+		reply, pushes = h.streetProLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "inv"):
+		reply, pushes = h.inventoryLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "gd"):
+		reply, pushes = h.guildLocked(p, msg, now)
 	default:
 		reply, pushes = h.socialLegacyLocked(p, msg, now)
 	}
@@ -399,7 +423,7 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 
 // savePushActions: action ghi làm đổi dữ liệu nhân vật bền vững.
 func savePushActions(action string) bool {
-	for _, prefix := range []string{"save", "veh", "hou", "shp", "nb"} {
+	for _, prefix := range []string{"save", "veh", "hou", "shp", "nb", "inv", "gd"} {
 		if strings.HasPrefix(action, prefix) {
 			return true
 		}
