@@ -333,6 +333,16 @@ var readOnlyActions = map[string]bool{
 	"arenaQuick": true, "arenaLeave": true, "arenaHit": true,
 	"arenaGuard": true, "arenaPickup": true, "arenaChat": true,
 	"arenaEmote": true,
+	// 4 module Pro: action chỉ đọc; module tự lưu store riêng, thay đổi
+	// account (tiền/kho) ở action ghi vẫn markDirty qua nhánh dưới.
+	"pvpSkills": true, "pvpProfile": true, "pvpHistory": true,
+	"pvpRankings": true, "pvpList": true, "pvpState": true,
+	"socProfile": true, "socPresence": true, "socChatList": true,
+	"socNotifyList": true, "socEventList": true, "socFeedList": true,
+	"nbMap": true, "nbNeighbors": true, "nbNotifyList": true,
+	"nbEventList": true, "nbRankings": true, "nbBoardList": true,
+	"shpMyShop": true, "shpMarketSearch": true, "shpHistory": true,
+	"shpNotifyList": true,
 }
 
 // socialLocked xử lý 1 action dưới hub.mu, trả reply + các push.
@@ -341,9 +351,33 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 	// không tính vào trần social chung (đánh nhanh hợp lệ >30 action/10s).
 	if msg.Action != "streetHit" && msg.Action != "streetGuard" &&
 		msg.Action != "arenaHit" && msg.Action != "arenaGuard" &&
+		msg.Action != "pvpInput" && msg.Action != "pvpGuard" &&
 		!allowRate(&p.socialAt, now, socialRateMax, socialRateWindow) {
 		return errReply(msg.Action, "rate_limit"), nil
 	}
+	var reply map[string]any
+	var pushes []outMsg
+	// Điểm nối 4 module Pro (user duyệt 2026-12-12): dispatch theo tiền tố.
+	switch {
+	case strings.HasPrefix(msg.Action, "pvp"):
+		reply, pushes = h.socialPvP(p, msg, now)
+	case strings.HasPrefix(msg.Action, "soc"):
+		reply, pushes = h.socialProLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "nb"):
+		reply, pushes = h.neighborLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "shp"):
+		reply, pushes = h.shopProLocked(p, msg, now)
+	default:
+		reply, pushes = h.socialLegacyLocked(p, msg, now)
+	}
+	if ok, _ := reply["ok"].(bool); ok && !readOnlyActions[msg.Action] {
+		h.markDirtyLocked()
+	}
+	return reply, pushes
+}
+
+// socialLegacyLocked: dispatch action xã hội gốc (không đổi logic).
+func (h *hub) socialLegacyLocked(p *player, msg clientMsg, now time.Time) (map[string]any, []outMsg) {
 	var reply map[string]any
 	var pushes []outMsg
 	switch msg.Action {

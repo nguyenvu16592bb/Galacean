@@ -342,7 +342,7 @@ func (h *hub) neighborLocked(p *player, msg clientMsg, now time.Time) (map[strin
 		if !nbDistrictOK(district) {
 			return errReply(msg.Action, "bad_district"), nil
 		}
-		var houses []map[string]any
+		houses := []map[string]any{}
 		for _, house := range st.Houses {
 			if house.District == district {
 				houses = append(houses, h.nbHouseViewLocked(st, house))
@@ -351,7 +351,7 @@ func (h *hub) neighborLocked(p *player, msg clientMsg, now time.Time) (map[strin
 		sort.Slice(houses, func(i, j int) bool {
 			return houses[i]["lot"].(int) < houses[j]["lot"].(int)
 		})
-		var npcs []map[string]any
+		npcs := []map[string]any{}
 		for _, npc := range nbNPCs {
 			if npc.District == district {
 				npcs = append(npcs, nbNPCState(npc, now))
@@ -470,7 +470,7 @@ func (h *hub) neighborLocked(p *player, msg clientMsg, now time.Time) (map[strin
 
 	case "nbNeighbors":
 		// Người thật: hàng xóm đã kết + nhà cạnh lô + gợi ý cùng khu.
-		var list []map[string]any
+		list := []map[string]any{}
 		seen := map[string]bool{myName: true}
 		add := func(name, why string) {
 			if seen[name] {
@@ -508,7 +508,7 @@ func (h *hub) neighborLocked(p *player, msg clientMsg, now time.Time) (map[strin
 		for name := range st.Houses {
 			add(name, "gợi ý")
 		}
-		var npcs []map[string]any
+		npcs := []map[string]any{}
 		for _, npc := range nbNPCs {
 			npcs = append(npcs, nbNPCState(npc, now))
 		}
@@ -572,7 +572,7 @@ func (h *hub) neighborLocked(p *player, msg clientMsg, now time.Time) (map[strin
 		}
 		nbSaveLocked()
 		// Gian hàng của chủ: hàng thật trong kho + giá server.
-		var shop []map[string]any
+		shop := []map[string]any{}
 		if targetAcc != nil && house.ShopOpen {
 			for itemID, qty := range targetAcc.Inventory {
 				if qty > 0 {
@@ -784,7 +784,7 @@ func (h *hub) neighborLocked(p *player, msg clientMsg, now time.Time) (map[strin
 		return okReply(msg.Action, map[string]any{"reward": got, "cash": me.Cash}), nil
 
 	case "nbShowcase":
-		var houses []map[string]any
+		houses := []map[string]any{}
 		for _, house := range st.Houses {
 			houses = append(houses, h.nbHouseViewLocked(st, house))
 		}

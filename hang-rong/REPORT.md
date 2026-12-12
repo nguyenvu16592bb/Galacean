@@ -333,3 +333,25 @@ phòng. Probe-img-fallback chặn toàn bộ webp/png/glb: **7 PASS / 0 FAIL**,
 - Host công khai: https://xquhj-87-81-233-39.free.pinggy.net
   (mở 17:39 +07, hết hạn ~18:39 +07), kiểm tunnel / + battle + boss +
   pho-co + health đều 200.
+
+### Nối route 4 module Pro — ONLINE THẬT (2026-12-12 ~17:47 user duyệt)
+- Điểm nối tối thiểu file cũ: main.go đăng ký mux /pvp/, /social/,
+  /neighbor/ + /neighborhood/, /shop-pro/ + /marketplace/; tickLoop gọi
+  pvpTickLocked; disconnect/reconnect gọi pvpDisconnectLocked +
+  socialProDisconnectLocked. social.go dispatch tiền tố pvp*/soc*/nb*/shp*
+  sang module, logic cũ nguyên vẹn (socialLegacyLocked), pvpInput/pvpGuard
+  miễn trần rate social như street/arena hit.
+- Sửa lỗi tìm thấy khi nối: slice nil trong neighbor_pro.go trả JSON null
+  làm neighborhood.html pageerror (houses.length) — khởi tạo slice rỗng;
+  thêm action pvpState (trước đây unknown_pvp_action).
+- Kiểm chứng: go vet sạch, go test toàn bộ PASS, tsc 0 lỗi;
+  probe-core-pro.mjs 2 client WS thật 23/23 PASS (Social kết bạn/DM/thông
+  báo, Marketplace tạo shop/nhập sỉ/trưng bày/mua nguyên tử/trùng tx chặn/
+  thông báo bán, Neighbor nhà cạnh/kết hàng xóm/thăm/mua gian, PvP thách
+  đấu/nhận/fighting/đánh giảm HP server tính/đối thủ thoát có lịch sử);
+  probe-pvp 10/10, social 6/6, neighbor 6/6, shoppro 6/6 — hết BLOCKED.
+- Giới hạn còn lại: tournament bracket chưa làm; combo chưa rẽ nhánh theo
+  hướng joystick, chưa hit-stop/vệt đòn; arena probe chưa chạy lại trọn
+  sau sửa auto-join (logic có Go test); chưa kiểm 16 người/phòng bằng
+  browser (mới 4 client + load Go); chưa kiểm điện thoại thật; schema
+  PostgreSQL vẫn là file .sql, server chạy snapshot JSON chung 1 server.

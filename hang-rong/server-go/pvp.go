@@ -1268,6 +1268,16 @@ func (h *hub) socialPvP(p *player, msg clientMsg, now time.Time) (map[string]any
 			"at": now.Unix(), "status": "open"})
 		pvp.saveLocked()
 		return okReply("pvpReport", map[string]any{"reported": msg.Target}), nil
+	case "pvpState":
+		for _, r := range pvp.rooms {
+			for _, f := range r.fighters {
+				if f.p == p {
+					return okReply("pvpState", map[string]any{
+						"state": h.pvpStateLocked(r, now)}), nil
+				}
+			}
+		}
+		return errReply("pvpState", "not_in_room"), nil
 	case "pvpList":
 		rooms := []map[string]any{}
 		for _, r := range pvp.rooms {

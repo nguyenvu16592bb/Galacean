@@ -716,6 +716,7 @@ func (h *hub) tickLoop() {
 		h.mu.Lock()
 		h.police.step(dt)
 		arenaPushes := h.arenaTickLocked(now)
+		arenaPushes = append(arenaPushes, h.pvpTickLocked(now)...)
 		dayT, gameHour := gameClock(now)
 		snap := snapshotMsg{
 			Type:        "snapshot",
@@ -1066,6 +1067,8 @@ func (h *hub) serveClient(conn *WSConn) {
 		// Ngắt kết nối giữa trận đường phố: đối thủ thắng (thưởng 1 lần).
 		pushes := h.streetDisconnectLocked(p, time.Now())
 		pushes = append(pushes, h.arenaDisconnectLocked(p, time.Now())...)
+		pushes = append(pushes, h.pvpDisconnectLocked(p, time.Now())...)
+		h.socialProDisconnectLocked(p)
 		if p.id != "" && h.players[p.id] == p {
 			delete(h.players, p.id)
 		}
@@ -1129,6 +1132,8 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 	if old, taken := h.players[p.id]; taken && old != p {
 		replacedPushes = h.streetDisconnectLocked(old, time.Now())
 		replacedPushes = append(replacedPushes, h.arenaDisconnectLocked(old, time.Now())...)
+		replacedPushes = append(replacedPushes, h.pvpDisconnectLocked(old, time.Now())...)
+		h.socialProDisconnectLocked(old)
 		delete(h.players, p.id)
 		if old.conn != nil {
 			old.conn.Close()
@@ -1305,6 +1310,13 @@ func main() {
 	}
 	mux.HandleFunc("/health", h.handleHealth)
 	mux.HandleFunc("/ws", h.handleWS)
+	// Điểm nối 4 module Pro (user duyệt 2026-12-12): chung 1 server.
+	mux.HandleFunc("/pvp/", h.handlePvPHTTP)
+	mux.HandleFunc("/social/", h.handleSocialProHTTP)
+	mux.HandleFunc("/neighbor/", h.handleNeighborHTTP)
+	mux.HandleFunc("/neighborhood/", h.handleNeighborHTTP)
+	mux.HandleFunc("/shop-pro/", h.handleShopProHTTP)
+	mux.HandleFunc("/marketplace/", h.handleShopProHTTP)
 
 	addr := host + ":" + port
 	srv := &http.Server{
