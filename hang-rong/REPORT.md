@@ -402,3 +402,17 @@ phòng. Probe-img-fallback chặn toàn bộ webp/png/glb: **7 PASS / 0 FAIL**,
   đồng bộ; snapshot full-state (chưa delta); Railway Trial hết hạn
   ~11/01/2027 (hết credit/hạn server dừng, phải chuyển gói + redeploy,
   volume /data có thể bị xóa nếu để lâu); chưa kiểm điện thoại thật.
+- Đã đẩy main `06756116` (21 file text, 846.952 B, hash-compare remote
+  raw 21/21 MATCH; không binary/.host/shots/data/log/probe-results).
+  Railway tự redeploy: `/`, `/health` (có `tick_max_ms`/
+  `replaced_sessions`), `mapgame/interact-core.js`, `boss-battle.html`,
+  `pvp-battle.html`, `sw.js` v11 đều 200; Pages `hang-rong/` + index +
+  interact-core + sw v11 đều 200.
+- Kiểm Railway thật 2 tài khoản test: ixProfile lẫn nhau online/
+  canTrade, kết bạn, ixTrade trọn offer→lock→confirm khớp tiền/đồ
+  (A 500k→490k, trà đá 20→18, bánh mì 10→11; B 500k→510k, trà đá
+  20→22, bánh mì 10→9), giữ 60s di chuyển không disconnect — 18/18.
+  probe-disconnect 8 client/30s trên Railway: 0 disconnect bất ngờ,
+  snapshot 9,1 Hz/client, gap p95 158ms, RTT p50 89ms/p95 113ms,
+  arena 4/4 vào phòng; `/health` sau kiểm `tick_max_ms=2`,
+  `queue_full_closes=0`, `replaced_sessions=0`.
