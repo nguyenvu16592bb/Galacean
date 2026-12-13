@@ -609,7 +609,7 @@ async function initTutorialModule() {
     tutorial = mod.createTutorial({
       send: (action, payload) => online.social(action, payload),
       getCharacterId: () => `name:${store.s.name || "khach"}`,
-      page: "street-world",
+      page: "street-world", showButton: false, // nút 🎓 trong cụm icon Menu
       onReward: (r) => toast(`🎓 Thưởng tân thủ: +${fmt(r?.claimedCash ?? 200000)} (server)`, 6000),
     });
     window.addEventListener("hr-nav-target", (e) => {
@@ -1929,6 +1929,12 @@ function wireInput() {
   });
   $("sw-btn-ban").onclick = () => { sfx("sell"); playEmote("Sell", 1.6); location.href = pageHref("shop.html"); };
   $("sw-btn-chat").onclick = () => toggleChat();
+  $("sw-btn-tutorial").onclick = () => {
+    if (!tutorial) { toast("🎓 Đang tải hướng dẫn tân thủ…"); return; }
+    closePanel();
+    try { (tutorial.openMenu ?? (() => tutorial.start(true)))(); }
+    catch { try { tutorial.start(true); } catch { /* bỏ qua */ } }
+  };
   $("sw-chat-close").onclick = () => toggleChat(false);
   $("sw-chat-send").onclick = sendChat;
   $("sw-panel-close").onclick = closePanel;

@@ -91,12 +91,15 @@ try {
     getComputedStyle(document.querySelector(".hr-tut-card")).display === "none" ||
     !document.querySelector(".hr-tut-card").textContent.includes("Bước"));
   check.check("bỏ qua hết đóng thẻ tutorial", cardGone);
-  await A.evaluate(() => document.querySelector(".hr-tut-help")?.click());
+  // Nút 🎓 nằm trong cụm icon Menu (không còn nút nổi đè bảng).
+  await A.evaluate(() => document.querySelector("#sw-btn-toggle")?.click());
+  await sleep(500);
+  await A.evaluate(() => document.querySelector("#sw-btn-tutorial")?.click());
   await waitFn(A, () =>
     document.querySelector(".hr-tut-card")?.textContent.includes("Hướng dẫn tân thủ"), null, 15000);
   const menuText = await A.evaluate(() =>
     document.querySelector(".hr-tut-card")?.textContent ?? "");
-  check.check("nút 🎓 xem lại menu 8 bước", /Tân thủ/.test(menuText) && menuText.length > 80,
+  check.check("Menu -> 🎓 xem lại menu 8 bước", /Tân thủ/.test(menuText) && menuText.length > 80,
     menuText.slice(0, 120));
   await A.screenshot({ path: path.join(SHOTS, "nav-tutorial-menu.png") });
   await A.evaluate(() => document.querySelector('[data-tut="close"]')?.click());

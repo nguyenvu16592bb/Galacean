@@ -35,7 +35,11 @@
  *
  * Không khóa màn hình: thẻ hướng dẫn gọn ở đáy, luôn đóng/bỏ qua
  * bước/bỏ qua toàn bộ được, không chặn chơi khách hay Google toggle.
- * Nút 🎓 nhỏ góc phải trên mở lại menu xem/làm lại từng bước.
+ * Nút 🎓 nổi chỉ hiện khi opts.showButton !== false — các trang host
+ * đã có nút tân thủ trong menu/cụm icon thu gọn thì truyền
+ * showButton:false để nút nổi không đè top bar/bảng khác (lỗi user
+ * báo 2026-12-13). Thẻ tân thủ xếp hàng chờ khi modal/panel khác
+ * đang mở (không chồng bảng), hiện lại khi bảng kia đóng.
  * Tiến trình nhớ localStorage theo nhân vật + đồng bộ server tut*
  * (tutState/tutStep/tutSkip/tutClaim); thưởng tân thủ 200.000đ +
  * 50 XP nhận 1 lần/nhân vật khi làm thật đủ 8 bước (server quyết).
@@ -146,14 +150,15 @@ function injectStyle() {
   const st = document.createElement("style");
   st.id = "hr-tut-style";
   st.textContent = `
-.hr-tut-help{position:fixed;top:calc(64px + env(safe-area-inset-top));right:10px;z-index:9980;
+.hr-tut-help{position:fixed;top:calc(64px + env(safe-area-inset-top));right:10px;z-index:27;
  width:42px;height:42px;border-radius:50%;border:2px solid rgba(255,255,255,.85);
  background:rgba(20,24,38,.82);color:#fff;font-size:20px;line-height:1;cursor:pointer;
  box-shadow:0 2px 10px rgba(0,0,0,.45);-webkit-tap-highlight-color:transparent}
 .hr-tut-help:active{transform:scale(.94)}
 .hr-tut-card{position:fixed;left:50%;transform:translateX(-50%);
- bottom:calc(104px + env(safe-area-inset-bottom));z-index:9990;
- width:min(92vw,384px);max-height:52vh;overflow:auto;box-sizing:border-box;
+ bottom:calc(176px + env(safe-area-inset-bottom));z-index:28;
+ width:min(92vw,384px);max-height:min(52vh,calc(100dvh - 248px));
+ overflow:auto;box-sizing:border-box;
  background:rgba(18,22,36,.94);color:#f4f6ff;border:1.5px solid rgba(255,196,64,.75);
  border-radius:16px;padding:12px 14px 12px;box-shadow:0 8px 28px rgba(0,0,0,.55);
  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:14px;line-height:1.45}
@@ -180,7 +185,7 @@ function injectStyle() {
  padding:9px 10px;margin-top:7px;border-radius:11px;cursor:pointer;color:#f4f6ff;
  border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);font-size:14px}
 .hr-tut-row .st{margin-left:auto;font-size:12px;color:#aeb8d8;white-space:nowrap}
-.hr-tut-arrow{position:fixed;z-index:9995;pointer-events:none;color:#ffc440;font-size:30px;
+.hr-tut-arrow{position:fixed;z-index:29;pointer-events:none;color:#ffc440;font-size:30px;
  line-height:1;text-shadow:0 2px 6px rgba(0,0,0,.7);transform:translate(-50%,-100%);
  animation:hr-tut-bounce .7s ease-in-out infinite alternate}
 @keyframes hr-tut-bounce{from{margin-top:0}to{margin-top:-10px}}
@@ -311,7 +316,8 @@ export function createTutorial(opts = {}) {
   helpBtn.textContent = "🎓";
   helpBtn.title = "Hướng dẫn tân thủ";
   helpBtn.setAttribute("aria-label", "Mở hướng dẫn tân thủ");
-  document.body.appendChild(helpBtn);
+  // Host đã có nút 🎓 trong menu/cụm icon: không gắn nút nổi nữa.
+  if (opts.showButton !== false) document.body.appendChild(helpBtn);
 
   let card = null;          // thẻ đang hiện (bước/menu/thưởng)
   let cardSide = "bottom";  // thẻ neo đáy; lật lên trên nếu che nút đích
@@ -320,6 +326,8 @@ export function createTutorial(opts = {}) {
   let arrowEl = null;
   let pollTimer = 0;
   let advanceTimer = 0;
+  let cardSuspended = false; // thẻ đang xếp hàng chờ modal khác đóng
+  let modalPoll = 0;
   let destroyed = false;
 
   function clearHighlight() {
@@ -328,9 +336,42 @@ export function createTutorial(opts = {}) {
     if (arrowEl) { arrowEl.remove(); arrowEl = null; }
     if (pollTimer) { clearInterval(pollTimer); pollTimer = 0; }
   }
+  // Modal/panel của host: thẻ tân thủ không bao giờ chồng lên các
+  // bảng này — đang mở thì thẻ ẩn xếp hàng, đóng xong tự hiện lại.
+  const MODAL_SELECTORS = ["#modal-wrap", "#panel-wrap", "#sw-panel",
+    "#cp-panel", ".hr-nav-picker"];
+  function otherModalOpen() {
+    for (const sel of MODAL_SELECTORS) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (card && (el === card || card.contains(el))) continue;
+        if (el.classList.contains("hidden") ||
+            el.classList.contains("hr-nav-hidden")) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 4 || r.height < 4) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display !== "none" && cs.visibility !== "hidden" &&
+            Number(cs.opacity) > 0.05) return true;
+      }
+    }
+    return false;
+  }
+  function syncCardVisibility() {
+    if (!card) return;
+    const blocked = otherModalOpen();
+    if (blocked === cardSuspended && card.style.display !== "") return;
+    cardSuspended = blocked;
+    card.style.display = blocked ? "none" : "";
+    if (arrowEl) arrowEl.style.display = blocked ? "none" : arrowEl.style.display;
+    if (!blocked && activeStepId) {
+      const step = STEP_BY_ID.get(activeStepId);
+      if (step) refreshHighlight(step);
+    }
+  }
   function hideCard() {
     clearHighlight();
     if (advanceTimer) { clearTimeout(advanceTimer); advanceTimer = 0; }
+    if (modalPoll) { clearInterval(modalPoll); modalPoll = 0; }
+    cardSuspended = false;
     if (card) { card.remove(); card = null; }
     activeStepId = null;
   }
@@ -341,7 +382,8 @@ export function createTutorial(opts = {}) {
       card.style.bottom = "auto";
     } else {
       card.style.top = "auto";
-      card.style.bottom = "calc(104px + env(safe-area-inset-bottom))";
+      // 176px: mép dưới thẻ nằm trên joystick/BÁN/cụm icon phải.
+      card.style.bottom = "calc(176px + env(safe-area-inset-bottom))";
     }
   }
   function showCard(html) {
@@ -354,6 +396,13 @@ export function createTutorial(opts = {}) {
     card.innerHTML = html;
     document.body.appendChild(card);
     applyCardSide();
+    // Canh modal khác mở/đóng trong lúc thẻ đang hiện: xếp hàng chờ
+    // thay vì chồng bảng (vd bảng Tổng kết ngày ở index).
+    syncCardVisibility();
+    modalPoll = setInterval(() => {
+      if (destroyed || !card) return;
+      syncCardVisibility();
+    }, 300);
     return card;
   }
   function headHtml(countText) {
@@ -401,7 +450,7 @@ export function createTutorial(opts = {}) {
     return null;
   }
   function placeArrow() {
-    if (!highlightEl || !isVisible(highlightEl)) {
+    if (cardSuspended || !highlightEl || !isVisible(highlightEl)) {
       if (arrowEl) arrowEl.style.display = "none";
       return;
     }
@@ -707,7 +756,8 @@ export function createTutorial(opts = {}) {
       allDone: allDone(),
       rewardClaimed: !!state.rewardClaimed,
       claimable: allDone() && !state.rewardClaimed,
-      active: !!card,
+      active: !!card && !cardSuspended,
+      suspended: cardSuspended,
       started: !!state.started,
       dismissed: !!state.dismissed,
     };

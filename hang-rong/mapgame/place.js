@@ -267,7 +267,7 @@ async function initNavTutorial() {
   try {
     const m = await import("./tutorial.js");
     hrTutorial = m.createTutorial({
-      send, page: "place",
+      send, page: "place", showButton: false, // nút 🎓 trong panel ☰
       getCharacterId: () => store.s.created && store.s.name
         ? `name:${store.s.name}` : (online.myId || "guest"),
       onReward: (r) => {
@@ -1142,6 +1142,7 @@ function wireInput() {
     if (!hrTutorial) { toast(hrTutFailed
       ? "🎓 Module hướng dẫn chưa tải được — thử tải lại trang nhé."
       : "🎓 Đang tải hướng dẫn…"); return; }
+    $("panel").classList.add("hidden"); // đóng panel, tránh chồng bảng
     try { (hrTutorial.openMenu ?? (() => hrTutorial.start(true)))(); }
     catch { try { hrTutorial.start(true); } catch { /* bỏ qua */ } }
   };

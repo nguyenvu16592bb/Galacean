@@ -892,6 +892,8 @@
         if (!hrTutorial) { toast(hrTutFailed
           ? "🎓 Module hướng dẫn chưa tải được — thử tải lại trang nhé."
           : "🎓 Đang tải hướng dẫn…"); return; }
+        document.getElementById("hud")?.classList.remove("hud-expanded");
+        document.getElementById("hud-toggle")?.setAttribute("aria-expanded", "false");
         try { (hrTutorial.openMenu ?? (() => hrTutorial.start(true)))(); }
         catch { try { hrTutorial.start(true); } catch { /* bỏ qua */ } }
       });
@@ -922,6 +924,7 @@
       const m = await import("./mapgame/tutorial.js");
       hrTutorial = m.createTutorial({
         send, getCharacterId, page: "index", onReward,
+        showButton: false, // nút 🎓 trong menu ☰, không nút nổi đè bảng
       });
     } catch (e) { hrTutFailed = true; console.warn("[tutorial]", e); }
     ensureMenuButtons();
