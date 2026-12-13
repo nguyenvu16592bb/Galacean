@@ -1,0 +1,24 @@
+PASS street-world boot
+PASS street-world: joystick hiện — {"x":70,"y":724,"w":112,"h":112}
+PASS street-world: tâm joystick không bị lớp phủ nuốt chạm — hit=sw-joystick
+PASS street-world: kéo joystick nhân vật di chuyển — moved=1.31m
+PASS street-world: giữ joystick vẫn bấm được Menu (đa chạm) — true->false ev=["pointerdown:3:false:<sw-btn-toggle<sw-btn-toggle","touchstart::undefined:<sw-btn-toggle<sw-btn-toggle","click:-1:false:sw-btn-toggle<sw-right<sw-btn-toggle","pointerup:3:false:<undefined<-","pointerup:2:true:sw-joystick<sw-stage<-","touchend::undefined:sw-joystick<sw-stage<-"]
+PASS street-world: nhả joystick nhân vật dừng — drift=0.00m
+PASS city-pro boot
+PASS city-pro: joystick hiện — {"x":70,"y":770,"w":112,"h":112}
+PASS city-pro: tâm joystick không bị lớp phủ nuốt chạm — hit=cp-joystick
+PASS city-pro: kéo joystick nhân vật di chuyển — moved=2.31m
+PASS city-pro: nút BÁN không bị lớp phủ nuốt chạm — hit=cp-btn-ban
+PASS city-pro: nhả joystick nhân vật dừng — drift=0.00m
+PASS city-pro: chạm nút Menu ăn — true->false
+PASS index: nút CHƠI TIẾP hiện
+PASS index: vào game, joystick hiện
+PASS index: joystick hiện — {"x":64,"y":772,"w":104,"h":104}
+PASS index: tâm joystick không bị lớp phủ nuốt chạm — hit=joystick
+PASS index: kéo joystick nhân vật di chuyển — moved=2.27m
+PASS index: nút BÁN không bị lớp phủ nuốt chạm — hit=sell-label
+PASS index: giữ joystick vẫn bấm được ☰ menu (đa chạm) — ev=["pointerdown:4:false:hud-toggle<hud-top<hud-toggle","touchstart::undefined:hud-toggle<hud-top<hud-toggle","click:-1:false:hud-toggle<hud-top<hud-toggle","pointerup:4:false:hud-toggle<hud-top<hud-toggle","touchend::undefined:hud-toggle<hud-top<hud-toggle","pointerup:3:true:joystick<right-collapsed hud-menu-open audio-btn-hidden<-","touchend::undefined:joystick<right-collapsed hud-menu-open audio-btn-hidden<-"]
+PASS index: nhả joystick nhân vật dừng — drift=0.00m
+PASS index: chạm nút chat mở khung chat
+PASS 0 pageerror
+# probe-touch-controls: 23 PASS / 0 FAIL

@@ -1,6 +1,7 @@
 /* city-pro.css — City Pro 15 khu phố 3D: top bar gọn, chat ẩn mặc định,
    icon phải thu gọn (chỉ BÁN luôn hiện), panel bottom-sheet mobile 390px. */
 html, body { height: 100%; overflow: hidden; position: fixed; inset: 0; }
+button, a { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 body { display: flex; flex-direction: column; }
 #cp-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #87bfe8; }
 #cp-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
@@ -18,11 +19,11 @@ body { display: flex; flex-direction: column; }
 @media (max-width: 430px) { #cp-status { display: none; } #cp-cash { font-size: 11px; } }
 
 /* ---- Banner offline / sự kiện ---- */
-#cp-banner { position: absolute; top: calc(52px + env(safe-area-inset-top)); left: 50%;
+#cp-banner { pointer-events: none; position: absolute; top: calc(52px + env(safe-area-inset-top)); left: 50%;
   transform: translateX(-50%); z-index: 29; max-width: calc(100vw - 16px); text-align: center;
   background: rgba(122,52,16,.92); color: #ffe9d2; font-weight: 800; font-size: 12px;
   padding: 7px 13px; border-radius: 14px; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
-#cp-event { position: absolute; top: calc(52px + env(safe-area-inset-top)); left: 8px; z-index: 28;
+#cp-event { pointer-events: none; position: absolute; top: calc(52px + env(safe-area-inset-top)); left: 8px; z-index: 28;
   background: rgba(112,72,232,.88); color: #fff; font-weight: 800; font-size: 11.5px;
   padding: 6px 10px; border-radius: 13px; max-width: 62vw; }
 #cp-banner:not(.hidden) + #cp-event { top: calc(96px + env(safe-area-inset-top)); }
@@ -49,17 +50,18 @@ body { display: flex; flex-direction: column; }
 #cp-joystick { position: absolute; left: 14px; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 20;
   width: 112px; height: 112px; border-radius: 50%; background: rgba(255,255,255,.2);
   border: 2px solid rgba(255,255,255,.55); touch-action: none; }
-#cp-joy-knob { position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; border-radius: 50%;
+#cp-joy-knob { pointer-events: none; position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; border-radius: 50%;
   background: rgba(255,248,238,.95); box-shadow: 0 4px 12px rgba(0,0,0,.35); transform: translate(-50%,-50%); }
-#cp-right { position: absolute; right: 10px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 24;
+#cp-right { pointer-events: none; position: absolute; right: 10px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 24;
   display: flex; flex-direction: column; align-items: center; gap: 8px; }
+#cp-right > button, #cp-icons { pointer-events: auto; }
 #cp-icons { display: flex; flex-direction: column; gap: 7px; align-items: center;
   transition: opacity .18s, transform .18s; }
 #cp-icons.collapsed { opacity: 0; transform: translateY(14px) scale(.85); pointer-events: none; height: 0; overflow: hidden; }
 .cp-icon { width: 50px; height: 50px; border-radius: 50%; border: 0; color: #fff; font-weight: 900;
   font-size: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center;
   box-shadow: 0 5px 14px rgba(0,0,0,.4); background: radial-gradient(circle at 35% 30%, #4cc9b8, #15917f);
-  touch-action: none; position: relative; }
+  touch-action: manipulation; position: relative; }
 .cp-icon .emo { font-size: 19px; line-height: 1.05; }
 .cp-icon:active { transform: scale(.93); }
 #cp-btn-toggle { background: radial-gradient(circle at 35% 30%, #868e96, #495057); }

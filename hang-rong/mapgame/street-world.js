@@ -43,6 +43,8 @@ import { setupSkyAndLight } from "../dist/world/scene.js";
 import { collides, ACTOR_RADIUS } from "../dist/world/collision.js";
 import { GlbCharacter } from "../dist/world/glb-models.js";
 import { createNavGuide } from "./nav-guide.js";
+import { installTouchButtons } from "./touch-buttons.js";
+installTouchButtons();
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const dist2d = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -1900,10 +1902,17 @@ function wireInput() {
     let dy = (e.clientY - (rect.top + rect.height / 2)) / (rect.height / 2);
     const len = Math.hypot(dx, dy);
     if (len > 1) { dx /= len; dy /= len; }
+    if (Math.hypot(dx, dy) < 0.12) { dx = 0; dy = 0; } // vùng chết tâm
     joy.x = dx; joy.y = dy;
     knob.style.transform = `translate(calc(-50% + ${dx * 32}px), calc(-50% + ${dy * 32}px))`;
   };
-  joyEl.addEventListener("pointerdown", (e) => { joyId = e.pointerId; joy.active = true; joyEl.setPointerCapture(e.pointerId); joyMove(e); });
+  joyEl.addEventListener("pointerdown", (e) => {
+    if (joyId !== null) return; // ngón 2 không cướp joystick, để bấm nút
+    e.preventDefault();
+    joyId = e.pointerId; joy.active = true;
+    try { joyEl.setPointerCapture(e.pointerId); } catch { /* bỏ qua */ }
+    joyMove(e);
+  });
   joyEl.addEventListener("pointermove", (e) => { if (e.pointerId === joyId) joyMove(e); });
   const joyEnd = (e) => {
     if (e.pointerId !== joyId) return;
@@ -1912,6 +1921,13 @@ function wireInput() {
   };
   joyEl.addEventListener("pointerup", joyEnd);
   joyEl.addEventListener("pointercancel", joyEnd);
+  joyEl.addEventListener("lostpointercapture", joyEnd);
+  const joyReset = () => {
+    joyId = null; joy.active = false; joy.x = 0; joy.y = 0; keys.clear();
+    knob.style.transform = "translate(-50%,-50%)";
+  };
+  window.addEventListener("blur", joyReset);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) joyReset(); });
 
   // Nút UI
   const applyIcons = () => {

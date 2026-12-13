@@ -651,7 +651,7 @@ export const QG_KEYS = {
 export function createQinggongButtons(container, level, cb) {
     const root = document.createElement("div");
     root.className = "qg-buttons";
-    root.style.cssText = "position:fixed;right:10px;bottom:calc(172px + env(safe-area-inset-bottom));display:flex;flex-direction:row;flex-wrap:wrap;justify-content:flex-end;gap:7px;z-index:20;width:188px";
+    root.style.cssText = "position:fixed;right:10px;bottom:calc(172px + env(safe-area-inset-bottom));display:flex;flex-direction:row;flex-wrap:wrap;justify-content:flex-end;gap:7px;z-index:20;width:188px;pointer-events:none";
     const mk = (label, needLv) => {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -663,7 +663,7 @@ export function createQinggongButtons(container, level, cb) {
                 + `border:1.5px solid #fff;white-space:nowrap">🔒Lv${needLv}</span>`;
         btn.disabled = level < needLv;
         btn.style.cssText = "position:relative;overflow:visible;width:54px;height:54px;flex:0 0 auto;padding:2px;line-height:1.12;white-space:normal;border-radius:50%;border:2px solid rgba(255,255,255,.65);"
-            + "background:rgba(20,60,90,.55);color:#fff;font-size:12px;font-weight:700;touch-action:none;"
+            + "background:rgba(20,60,90,.55);color:#fff;font-size:12px;font-weight:700;touch-action:none;pointer-events:auto;"
             + (btn.disabled ? "opacity:.45" : "");
         root.appendChild(btn);
         return btn;

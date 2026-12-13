@@ -2,6 +2,7 @@
    top bar gọn, chat ẩn mặc định, icon phải thu gọn (chỉ BÁN luôn hiện),
    minimap góc, action bar, panel bottom-sheet. */
 html, body { height: 100%; overflow: hidden; position: fixed; inset: 0; }
+button, a { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 body { display: flex; flex-direction: column; }
 #sw-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #87bfe8; }
 #sw-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
@@ -24,7 +25,7 @@ body { display: flex; flex-direction: column; }
 #sw-status.on { background: rgba(18,110,60,.9); }
 @media (max-width: 430px) { #sw-status { display: none; } #sw-district { display: none; } #sw-cash { font-size: 11.5px; } }
 
-#sw-banner { position: absolute; top: calc(54px + env(safe-area-inset-top)); left: 50%;
+#sw-banner { pointer-events: none; position: absolute; top: calc(54px + env(safe-area-inset-top)); left: 50%;
   transform: translateX(-50%); z-index: 29; max-width: calc(100vw - 16px); text-align: center;
   background: rgba(122,52,16,.92); color: #ffe9d2; font-weight: 800; font-size: 12px;
   padding: 7px 13px; border-radius: 14px; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
@@ -64,10 +65,11 @@ body { display: flex; flex-direction: column; }
 #sw-joystick { position: absolute; left: 14px; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 20;
   width: 112px; height: 112px; border-radius: 50%; background: rgba(255,255,255,.18);
   border: 2px solid rgba(255,255,255,.55); touch-action: none; }
-#sw-joy-knob { position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; border-radius: 50%;
+#sw-joy-knob { pointer-events: none; position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; border-radius: 50%;
   background: rgba(255,248,238,.95); box-shadow: 0 4px 12px rgba(0,0,0,.35); transform: translate(-50%,-50%); }
-#sw-right { position: absolute; right: 10px; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 24;
+#sw-right { pointer-events: none; position: absolute; right: 10px; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 24;
   display: flex; flex-direction: column; align-items: center; gap: 8px; max-height: 62vh; }
+#sw-right > button, #sw-icons { pointer-events: auto; }
 #sw-icons { display: flex; flex-direction: column; gap: 7px; align-items: center; overflow-y: auto;
   scrollbar-width: none; transition: opacity .18s, transform .18s; }
 #sw-icons::-webkit-scrollbar { display: none; }
@@ -90,11 +92,11 @@ body { display: flex; flex-direction: column; }
 #sw-btn-ban:active { transform: scale(.94); }
 
 /* ---- Action bar ---- */
-#sw-actions { position: absolute; left: 50%; transform: translateX(-50%);
+#sw-actions { pointer-events: none; position: absolute; left: 50%; transform: translateX(-50%);
   bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 23; display: flex; gap: 7px;
   max-width: calc(100vw - 12px); overflow-x: auto; scrollbar-width: none; padding: 2px; }
 #sw-actions::-webkit-scrollbar { display: none; }
-#sw-actions button { flex: 0 0 auto; padding: 10px 14px; border-radius: 20px; font-weight: 900; font-size: 13px;
+#sw-actions button { pointer-events: auto; flex: 0 0 auto; padding: 10px 14px; border-radius: 20px; font-weight: 900; font-size: 13px;
   color: #fff; background: rgba(28,20,12,.82); border: 1.5px solid rgba(255,255,255,.4); }
 #sw-actions button.main { background: linear-gradient(160deg, #1a9e8f, #147a6e); border-color: #8ff0dd; }
 #sw-actions button:active { transform: scale(.95); }
@@ -142,9 +144,9 @@ body { display: flex; flex-direction: column; }
 .sw-quest-row .done { color: #1a9e8f; font-weight: 900; }
 
 /* ---- Loading GLB ---- */
-#sw-loading { position: absolute; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
+#sw-loading { pointer-events: none; position: absolute; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
   background: rgba(20,14,8,.45); }
-#sw-loading-box { background: #fff8ee; border-radius: 18px; padding: 18px 20px; width: min(320px, 88vw);
+#sw-loading-box { pointer-events: auto; background: #fff8ee; border-radius: 18px; padding: 18px 20px; width: min(320px, 88vw);
   text-align: center; font-weight: 800; color: #3a2a1c; }
 #sw-loading-bar { height: 12px; background: #eee0cb; border-radius: 7px; overflow: hidden; margin: 12px 0; }
 #sw-loading-bar i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #ffb347, #e8572a); transition: width .2s; }

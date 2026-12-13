@@ -231,12 +231,12 @@ export function loadingBar(label = "Đang tải dữ liệu nhân vật…") {
   if (!el) {
     el = document.createElement("div");
     el.id = "save-loading";
-    el.style.cssText = "position:fixed;inset:auto 12px 44px 12px;z-index:9999;background:rgba(28,20,12,.92);" +
+    el.style.cssText = "position:fixed;inset:auto 12px 44px 12px;z-index:9999;pointer-events:none;background:rgba(28,20,12,.92);" +
       "color:#fff;border-radius:14px;padding:12px 14px;font-weight:800;box-shadow:0 10px 28px rgba(0,0,0,.4)";
     el.innerHTML = `<div data-step></div><div style="height:12px;background:rgba(255,255,255,.25);border-radius:7px;overflow:hidden;margin:8px 0">
       <i data-bar style="display:block;height:100%;width:0;background:linear-gradient(90deg,#51cf66,#94d82d);transition:width .2s"></i></div>
       <div style="display:flex;justify-content:space-between;align-items:center"><span data-pct>0%</span>
-      <button data-cancel style="border:0;border-radius:9px;padding:6px 12px;font-weight:900">Hủy</button></div>`;
+      <button data-cancel style="pointer-events:auto;touch-action:manipulation;border:0;border-radius:9px;padding:6px 12px;font-weight:900">Hủy</button></div>`;
     document.body.appendChild(el);
   }
   el.style.display = "block";

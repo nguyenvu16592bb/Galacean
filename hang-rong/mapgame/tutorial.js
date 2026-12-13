@@ -155,7 +155,7 @@ function injectStyle() {
  background:rgba(20,24,38,.82);color:#fff;font-size:20px;line-height:1;cursor:pointer;
  box-shadow:0 2px 10px rgba(0,0,0,.45);-webkit-tap-highlight-color:transparent}
 .hr-tut-help:active{transform:scale(.94)}
-.hr-tut-card{position:fixed;left:50%;transform:translateX(-50%);
+.hr-tut-card{pointer-events:none;position:fixed;left:50%;transform:translateX(-50%);
  bottom:calc(176px + env(safe-area-inset-bottom));z-index:28;
  width:min(92vw,384px);max-height:min(52vh,calc(100dvh - 248px));
  overflow:auto;box-sizing:border-box;
@@ -174,6 +174,7 @@ function injectStyle() {
 .hr-tut-hint{margin:8px 0 0;color:#9fd8ff;font-size:13px}
 .hr-tut-reward{margin:8px 0 0;color:#ffe08a;font-size:13px;font-weight:600}
 .hr-tut-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.hr-tut-card button,.hr-tut-card a,.hr-tut-card input,.hr-tut-card select,.hr-tut-card textarea{pointer-events:auto;touch-action:manipulation}
 .hr-tut-btn{flex:1 1 auto;min-height:42px;padding:8px 12px;border-radius:11px;cursor:pointer;
  border:1.5px solid rgba(255,255,255,.35);background:rgba(255,255,255,.10);color:#fff;
  font-size:14px;font-weight:700;-webkit-tap-highlight-color:transparent}

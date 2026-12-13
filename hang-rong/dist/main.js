@@ -1624,10 +1624,7 @@ class Game {
         const setKnob = (dx, dy) => {
             knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
         };
-        joy.addEventListener("pointerdown", (e) => { joyId = e.pointerId; joy.setPointerCapture(e.pointerId); });
-        joy.addEventListener("pointermove", (e) => {
-            if (e.pointerId !== joyId)
-                return;
+        const joyMove = (e) => {
             const rect = joy.getBoundingClientRect();
             let dx = e.clientX - (rect.left + rect.width / 2);
             let dy = e.clientY - (rect.top + rect.height / 2);
@@ -1637,8 +1634,30 @@ class Game {
                 dx = (dx / len) * max;
                 dy = (dy / len) * max;
             }
+            // Vùng chết nhỏ ở tâm: chạm giữa joystick không trôi nhân vật.
+            if (Math.hypot(dx, dy) < 5) {
+                dx = 0;
+                dy = 0;
+            }
             setKnob(dx, dy);
             this.joy = { x: dx / max, y: dy / max, active: true };
+        };
+        // Chạm là ăn ngay (không chờ pointermove), ngón thứ hai không cướp
+        // joystick của ngón đầu — ngón còn lại vẫn bấm BÁN/menu/chat được.
+        joy.addEventListener("pointerdown", (e) => {
+            if (joyId !== null)
+                return;
+            e.preventDefault();
+            joyId = e.pointerId;
+            try {
+                joy.setPointerCapture(e.pointerId);
+            }
+            catch { /* chuột cũ */ }
+            joyMove(e);
+        });
+        joy.addEventListener("pointermove", (e) => {
+            if (e.pointerId === joyId)
+                joyMove(e);
         });
         const endJoy = (e) => {
             if (e.pointerId !== joyId)
@@ -1649,6 +1668,18 @@ class Game {
         };
         joy.addEventListener("pointerup", endJoy);
         joy.addEventListener("pointercancel", endJoy);
+        joy.addEventListener("lostpointercapture", endJoy);
+        const resetJoy = () => {
+            joyId = null;
+            this.joy = { x: 0, y: 0, active: false };
+            this.keys.clear();
+            setKnob(0, 0);
+        };
+        window.addEventListener("blur", resetJoy);
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden)
+                resetJoy();
+        });
         // Pinch zoom + wheel zoom
         let pinchDist = 0;
         const canvas = $("game-canvas");
