@@ -10,6 +10,15 @@ import { i18n } from "../core/i18n.js";
 import { MAX_LEVEL, TITLES, equippedTitle, titleById, titleForLevel, titleTier } from "../data/titles.js";
 import { POTENTIAL_LABEL } from "../data/levels.js";
 const $ = (id) => document.getElementById(id);
+const audioBridge = () => window.__hangrongAudio;
+export const uiSfx = (name) => {
+    if (!name)
+        return;
+    try {
+        audioBridge()?.sfx(name);
+    }
+    catch { /* audio chưa sẵn sàng */ }
+};
 export const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 export class UI {
     constructor(store, api) {
@@ -32,6 +41,7 @@ export class UI {
         $("panel-tabs").addEventListener("click", (e) => {
             const btn = e.target.closest("[data-tab]");
             if (btn) {
+                uiSfx("click");
                 this.panelTab = btn.dataset.tab;
                 this.renderPanel();
             }
@@ -57,11 +67,17 @@ export class UI {
             wrap.appendChild(btn);
         }
         $("modal-wrap").style.display = "flex";
+        uiSfx("open");
     }
-    closeModal() { $("modal-wrap").style.display = "none"; }
+    closeModal() {
+        if ($("modal-wrap").style.display === "flex")
+            uiSfx("close");
+        $("modal-wrap").style.display = "none";
+    }
     modalOpen() { return $("modal-wrap").style.display === "flex"; }
     panelOpen() { return $("panel-wrap").style.display === "flex"; }
     openPanel(name, tab = "") {
+        uiSfx("open");
         this.panelName = name;
         this.panelTab = tab;
         $("panel-wrap").style.display = "flex";
@@ -70,6 +86,8 @@ export class UI {
             void this.refreshSocial();
     }
     closePanel() {
+        if ($("panel-wrap").style.display === "flex")
+            uiSfx("close");
         $("panel-wrap").style.display = "none";
         this.panelName = "";
     }
@@ -436,7 +454,8 @@ export class UI {
         <button class="chip${lang === "en" ? " sel" : ""}" data-act="lang" data-id="en">🇬🇧 English</button></div></div>
       <div class="card"><b>Âm thanh &amp; nhạc</b><div class="chip-row" style="margin-top:8px">
         <button class="chip${s.soundOn ? " sel" : ""}" data-act="sound">${s.soundOn ? "🔊 Âm thanh: Bật" : "🔇 Âm thanh: Tắt"}</button>
-        <button class="chip${s.musicOn ? " sel" : ""}" data-act="music">🎵 Nhạc nền: <span id="music-state">${s.musicOn ? "Bật" : "Tắt"}</span></button></div></div>
+        <button class="chip${audioBridge() ? (audioBridge().audioState().muted ? "" : " sel") : (s.musicOn ? " sel" : "")}" data-act="music">🎵 Nhạc phố chính: <span id="music-state">${audioBridge() ? (audioBridge().audioState().muted ? "Tắt" : "Bật") : (s.musicOn ? "Bật" : "Tắt")}</span></button></div>
+        <p class="muted" style="margin-top:6px">Chỉnh âm lượng nhạc/hiệu ứng bằng nút 🔊 ở góc trên phải.</p></div>
       <div class="card"><b>✨ Hào quang &amp; vòng pháp trận</b><div class="chip-row" style="margin-top:8px">
         <button class="chip${s.auraOn !== false ? " sel" : ""}" data-act="aura-self">${s.auraOn !== false ? "✨ Hào quang của mình: Bật" : "🚫 Hào quang của mình: Tắt"}</button></div>
         <p class="muted" style="margin:8px 0 4px">Hiệu ứng của người chơi khác:</p><div class="chip-row">
@@ -757,6 +776,19 @@ export class UI {
         if (!btn || btn.disabled)
             return;
         const act = btn.dataset.act;
+        // SE theo hành động chính trong panel; các act tự mở/đóng panel/modal
+        // để openPanel/closePanel/modal phát tiếng, tránh chồng 2 tiếng.
+        const sfxByAct = {
+            buy: "buy", "buy-slot": "buy", "buy-decor": "buy", "buy-fashion": "buy",
+            "pm-buy": "buy", "unlock-district": "unlock", "upgrade-stall": "unlock",
+            "claim-quest": "coin", "claim-ach": "coin", "title-claim": "coin",
+            "mail-claim": "coin", "pm-sell": "sell", "gift-player": "gift",
+            "couple-gift": "gift", "mail-send": "chat", "feed-post": "chat",
+            "battle-npc": "hit", "pvp-battle": "hit", "pvp-rps": "hit",
+            "open-neighbors": "", "open-buidoi": "", dm: "", "guild-chat-focus": "",
+            "switch-district": "", "title-preview": "", photo: "", reset: "", music: "",
+        };
+        uiSfx(sfxByAct[act] ?? "click");
         const id = btn.dataset.id ?? "";
         const sub = btn.dataset.sub ?? "";
         const api = this.api;
@@ -866,11 +898,27 @@ export class UI {
                 this.store.s.soundOn = !this.store.s.soundOn;
                 this.store.save();
                 api.settingsChanged();
+                // Đồng bộ tắt/bật tiếng với BGM+SE phố chính (panel 🔊 cùng trạng thái).
+                try {
+                    audioBridge()?.toggleMute(!this.store.s.soundOn);
+                }
+                catch { /* bỏ qua */ }
+                if (this.store.s.soundOn)
+                    uiSfx("unlock");
                 break;
-            case "music":
-                api.settingsChanged();
-                document.dispatchEvent(new CustomEvent("hangrong-music"));
+            case "music": {
+                const bridge = audioBridge();
+                if (bridge) { // nhạc phố chính riêng (audio-pro), không bật nhạc procedural cũ chồng lên
+                    const muted = bridge.toggleMute();
+                    if (!muted)
+                        uiSfx("unlock");
+                }
+                else {
+                    api.settingsChanged();
+                    document.dispatchEvent(new CustomEvent("hangrong-music"));
+                }
                 break;
+            }
             case "dark":
                 document.body.classList.toggle("dark");
                 break;

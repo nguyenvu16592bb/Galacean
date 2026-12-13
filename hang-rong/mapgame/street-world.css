@@ -1,0 +1,154 @@
+/* street-world.css — Street World isometric: HUD MMORPG mobile-first,
+   top bar gọn, chat ẩn mặc định, icon phải thu gọn (chỉ BÁN luôn hiện),
+   minimap góc, action bar, panel bottom-sheet. */
+html, body { height: 100%; overflow: hidden; position: fixed; inset: 0; }
+body { display: flex; flex-direction: column; }
+#sw-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #87bfe8; }
+#sw-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+#sw-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 15; }
+.hidden { display: none !important; }
+
+/* ---- Top bar gọn ---- */
+#sw-topbar { position: absolute; top: calc(6px + env(safe-area-inset-top)); left: 6px; right: 6px;
+  z-index: 30; min-height: 40px; display: flex; align-items: center; gap: 7px; padding: 4px 9px;
+  border-radius: 14px; background: rgba(28,20,12,.76); color: #fff; font-size: 12.5px; font-weight: 800; }
+#sw-home { color: #fff; text-decoration: none; background: rgba(255,255,255,.16);
+  border-radius: 10px; padding: 6px 9px; font-size: 15px; flex: 0 0 auto; }
+#sw-profile { flex: 1; min-width: 0; display: flex; gap: 7px; align-items: center; white-space: nowrap; overflow: hidden; }
+#sw-name { overflow: hidden; text-overflow: ellipsis; }
+#sw-level { background: #e8572a; border-radius: 8px; padding: 2px 7px; font-size: 11.5px; flex: 0 0 auto; }
+#sw-district { color: #ffe066; overflow: hidden; text-overflow: ellipsis; }
+#sw-cash { color: #ffe066; white-space: nowrap; flex: 0 0 auto; }
+#sw-status { white-space: nowrap; font-size: 11px; flex: 0 0 auto; background: rgba(255,255,255,.14);
+  border-radius: 9px; padding: 3px 8px; }
+#sw-status.on { background: rgba(18,110,60,.9); }
+@media (max-width: 430px) { #sw-status { display: none; } #sw-district { display: none; } #sw-cash { font-size: 11.5px; } }
+
+#sw-banner { position: absolute; top: calc(54px + env(safe-area-inset-top)); left: 50%;
+  transform: translateX(-50%); z-index: 29; max-width: calc(100vw - 16px); text-align: center;
+  background: rgba(122,52,16,.92); color: #ffe9d2; font-weight: 800; font-size: 12px;
+  padding: 7px 13px; border-radius: 14px; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+
+/* ---- Minimap + quest tracker + debug ---- */
+#sw-minimap-wrap { position: absolute; top: calc(54px + env(safe-area-inset-top)); left: 8px; z-index: 26;
+  background: rgba(28,20,12,.72); border: 2px solid rgba(255,224,102,.7); border-radius: 12px; padding: 4px; }
+#sw-minimap { display: block; width: 132px; height: 99px; border-radius: 8px; cursor: pointer; }
+#sw-quest { color: #fff; font-size: 11px; font-weight: 800; text-align: center; padding: 3px 2px 1px; }
+#sw-quest b { color: #ffe066; }
+#sw-debug { position: absolute; top: calc(54px + env(safe-area-inset-top)); right: 8px; z-index: 25;
+  background: rgba(0,0,0,.5); color: #b8ffd0; font: 700 10.5px ui-monospace, monospace;
+  border-radius: 8px; padding: 3px 8px; pointer-events: none; }
+@media (max-width: 430px) { #sw-minimap { width: 104px; height: 78px; } }
+
+/* ---- Camera controls ---- */
+#sw-camctl { position: absolute; right: 8px; top: calc(86px + env(safe-area-inset-top)); z-index: 26;
+  display: flex; flex-direction: column; gap: 6px; }
+#sw-camctl button { width: 38px; height: 38px; border-radius: 50%; border: 2px solid rgba(255,255,255,.6);
+  background: rgba(28,20,12,.7); color: #fff; font-weight: 900; font-size: 16px; }
+
+/* ---- Nhãn tên + bong bóng ---- */
+.sw-tag { position: absolute; transform: translate(-50%, -100%); color: #fff; font-size: 12px;
+  font-weight: 800; text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 7px rgba(0,0,0,.6);
+  white-space: nowrap; pointer-events: none; text-align: center; }
+.sw-tag .sw-sign { display: inline-block; background: rgba(28,20,12,.8); border: 1.5px solid rgba(255,224,102,.85);
+  color: #ffe066; border-radius: 9px; padding: 2px 8px; font-size: 11.5px; }
+.sw-tag .sw-sub { display: block; font-size: 10px; color: #c8ffd8; }
+.sw-bubble { position: absolute; transform: translate(-50%, -100%); z-index: 17; pointer-events: none;
+  background: rgba(255,255,255,.96); color: #3a2a1c; font-size: 12px; font-weight: 700;
+  border-radius: 13px; padding: 5px 10px; max-width: 210px; text-align: center;
+  box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+.sw-bubble::after { content: ""; position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%);
+  border: 7px solid transparent; border-top-color: rgba(255,255,255,.96); border-bottom: 0; }
+
+/* ---- Joystick + cột phải ---- */
+#sw-joystick { position: absolute; left: 14px; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 20;
+  width: 112px; height: 112px; border-radius: 50%; background: rgba(255,255,255,.18);
+  border: 2px solid rgba(255,255,255,.55); touch-action: none; }
+#sw-joy-knob { position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; border-radius: 50%;
+  background: rgba(255,248,238,.95); box-shadow: 0 4px 12px rgba(0,0,0,.35); transform: translate(-50%,-50%); }
+#sw-right { position: absolute; right: 10px; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 24;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; max-height: 62vh; }
+#sw-icons { display: flex; flex-direction: column; gap: 7px; align-items: center; overflow-y: auto;
+  scrollbar-width: none; transition: opacity .18s, transform .18s; }
+#sw-icons::-webkit-scrollbar { display: none; }
+#sw-icons.collapsed { opacity: 0; transform: translateY(14px) scale(.85); pointer-events: none; height: 0; overflow: hidden; }
+.sw-icon { position: relative; width: 52px; height: 52px; border-radius: 50%; border: 2px solid rgba(255,255,255,.55);
+  background: rgba(28,20,12,.78); color: #fff; font-weight: 900; font-size: 9.5px; flex: 0 0 auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.sw-icon span { font-size: 19px; line-height: 1; }
+.sw-icon i { position: absolute; top: -3px; right: -3px; background: #e8322a; color: #fff; font-style: normal;
+  font-size: 10px; min-width: 18px; height: 18px; border-radius: 9px; display: flex; align-items: center; justify-content: center; }
+#sw-btn-toggle { width: 52px; height: 52px; border-radius: 50%; border: 2px solid rgba(255,255,255,.7);
+  background: rgba(58,42,28,.92); color: #fff; font-weight: 900; font-size: 10px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; }
+#sw-btn-toggle span { font-size: 18px; line-height: 1; }
+#sw-btn-ban { width: 66px; height: 66px; border-radius: 50%; border: 3px solid #ffe066;
+  background: linear-gradient(160deg, #ff7a3c, #e8572a); color: #fff; font-size: 22px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05;
+  box-shadow: 0 6px 18px rgba(232,87,42,.55); }
+#sw-btn-ban b { font-size: 14px; letter-spacing: .5px; }
+#sw-btn-ban:active { transform: scale(.94); }
+
+/* ---- Action bar ---- */
+#sw-actions { position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 23; display: flex; gap: 7px;
+  max-width: calc(100vw - 12px); overflow-x: auto; scrollbar-width: none; padding: 2px; }
+#sw-actions::-webkit-scrollbar { display: none; }
+#sw-actions button { flex: 0 0 auto; padding: 10px 14px; border-radius: 20px; font-weight: 900; font-size: 13px;
+  color: #fff; background: rgba(28,20,12,.82); border: 1.5px solid rgba(255,255,255,.4); }
+#sw-actions button.main { background: linear-gradient(160deg, #1a9e8f, #147a6e); border-color: #8ff0dd; }
+#sw-actions button:active { transform: scale(.95); }
+#sw-keys-hint { position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(56px + env(safe-area-inset-bottom)); z-index: 18; color: #fff; font-size: 11px; font-weight: 700;
+  text-shadow: 0 1px 4px rgba(0,0,0,.8); white-space: nowrap; pointer-events: none; }
+@media (max-width: 700px) { #sw-keys-hint { display: none; } }
+
+/* ---- Chat ẩn mặc định ---- */
+#sw-chat { position: absolute; left: 8px; bottom: calc(186px + env(safe-area-inset-bottom)); z-index: 32;
+  width: min(320px, calc(100vw - 90px)); background: rgba(28,20,12,.92); border-radius: 16px;
+  border: 1.5px solid rgba(255,224,102,.5); color: #fff; overflow: hidden; }
+#sw-chat-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; font-size: 13px; }
+#sw-chat-head button { background: rgba(255,255,255,.16); color: #fff; border-radius: 8px; padding: 3px 9px; font-weight: 900; }
+#sw-chat-log { height: 132px; overflow-y: auto; padding: 4px 12px; font-size: 12.5px; line-height: 1.45; }
+#sw-chat-log b { color: #ffe066; }
+#sw-chat-row { display: flex; gap: 6px; padding: 8px; }
+#sw-chat-input { flex: 1; min-width: 0; border: 0; border-radius: 12px; padding: 9px 11px; font: inherit; font-size: 13px; }
+#sw-chat-send { background: #e8572a; color: #fff; font-weight: 900; border-radius: 12px; padding: 0 16px; }
+
+/* ---- Panel bottom sheet / bản đồ lớn ---- */
+#sw-panel { position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 34; width: min(560px, calc(100vw - 14px));
+  max-height: 76vh; display: flex; flex-direction: column; background: #fff8ee; color: #3a2a1c;
+  border: 2px solid #f0dcc0; border-radius: 20px; box-shadow: 0 14px 40px rgba(0,0,0,.45); overflow: hidden; }
+#sw-panel-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px 8px; font-size: 16px; }
+#sw-panel-head button { background: #f3e6d2; color: #6b4a26; border-radius: 10px; padding: 4px 11px; font-weight: 900; }
+#sw-panel-body { overflow-y: auto; padding: 4px 16px 16px; font-size: 13.5px; line-height: 1.5; }
+.sw-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.sw-btn { padding: 10px 15px; border-radius: 16px; font-weight: 900; color: #fff; background: #1a9e8f; font-size: 13px;
+  box-shadow: 0 3px 0 rgba(0,0,0,.2); }
+.sw-btn.primary { background: #e8572a; }
+.sw-btn.ghost { background: #f3e6d2; color: #6b4a26; }
+.sw-btn:disabled { opacity: .45; }
+.sw-muted { opacity: .72; font-size: 12.5px; }
+#sw-worldmap { width: 100%; border-radius: 14px; border: 2px solid #e8d5b5; display: block; cursor: pointer; }
+.sw-district-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; }
+.sw-district-card { text-align: left; background: #fff; border: 2px solid #f0dcc0; border-radius: 14px; padding: 10px 12px; font: inherit; }
+.sw-district-card b { display: block; font-size: 13.5px; }
+.sw-district-card span { font-size: 11.5px; opacity: .75; }
+.sw-district-card .sw-ft { display: inline-block; margin-top: 6px; background: #e8572a; color: #fff;
+  font-weight: 900; font-size: 11.5px; border-radius: 10px; padding: 4px 10px; }
+.sw-district-card.locked { opacity: .55; }
+.sw-quest-row { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px dashed #ecd9ba; }
+.sw-quest-row .done { color: #1a9e8f; font-weight: 900; }
+
+/* ---- Loading GLB ---- */
+#sw-loading { position: absolute; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
+  background: rgba(20,14,8,.45); }
+#sw-loading-box { background: #fff8ee; border-radius: 18px; padding: 18px 20px; width: min(320px, 88vw);
+  text-align: center; font-weight: 800; color: #3a2a1c; }
+#sw-loading-bar { height: 12px; background: #eee0cb; border-radius: 7px; overflow: hidden; margin: 12px 0; }
+#sw-loading-bar i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #ffb347, #e8572a); transition: width .2s; }
+#sw-loading-cancel { background: #f3e6d2; color: #6b4a26; font-weight: 900; border-radius: 14px; padding: 9px 14px; }
+
+/* Panel âm thanh mở xuống dưới nút 🔊 (holder ở top:218px, mở lên trên bị cắt) */
+#sw-audio-holder .hangrong-audio-panel > div { top: 52px !important; bottom: auto !important; max-height: 60vh; overflow-y: auto; }

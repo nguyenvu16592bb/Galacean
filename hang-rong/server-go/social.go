@@ -360,6 +360,9 @@ var readOnlyActions = map[string]bool{
 	// CITY_DATA_FILE + markDirty qua nhánh dưới.
 	"ctState": true, "ctCatalog": true, "ctRankings": true,
 	"ctWeather": true, "ctStats": true,
+	// Street World (sw*): state/quest chỉ đọc; move/interact/
+	// fastTravel module tự lưu store riêng + markDirty qua nhánh dưới.
+	"swState": true, "swQuest": true,
 }
 
 // socialLocked xử lý 1 action dưới hub.mu, trả reply + các push.
@@ -371,6 +374,7 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 		msg.Action != "stPvpHit" &&
 		msg.Action != "arenaHit" && msg.Action != "arenaGuard" &&
 		msg.Action != "pvpInput" && msg.Action != "pvpGuard" &&
+		msg.Action != "swMove" &&
 		!allowRate(&p.socialAt, now, socialRateMax, socialRateWindow) {
 		return errReply(msg.Action, "rate_limit"), nil
 	}
@@ -408,6 +412,9 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 		reply, pushes = h.petLocked(p, msg, now)
 	case strings.HasPrefix(msg.Action, "ct"):
 		reply, pushes = h.cityLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "sw"):
+		// Street World: thế giới phố 8 khu (street_world.go).
+		reply, pushes = h.streetWorldLocked(p, msg, now)
 	default:
 		reply, pushes = h.socialLegacyLocked(p, msg, now)
 	}

@@ -63,7 +63,22 @@
   /* ---------- HUD ---------- */
   #hud { position: fixed; top: 0; left: 0; right: 0; z-index: 20; pointer-events: none;
     padding: calc(7px + env(safe-area-inset-top)) 8px 0; }
-  #hud-top { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  #hud-top { display: flex; gap: 6px; flex-wrap: nowrap; align-items: center; }
+  /* Nút chính (Chợ/Gian/Túi/Xã hội) script chuyển từ #hud-btns lên hàng trên
+     ở desktop; mobile chỉ hiện khi mở menu ☰ (xem media ≤640px). */
+  #hud-primary { display: none; gap: 6px; flex: 0 0 auto; }
+  #hud-primary .hud-btn { padding: 8px 11px; }
+  #status-pill { flex: 0 1 auto; min-width: 0; margin-left: auto; }
+  #hud-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #hud-toggle { display: flex; align-items: center; justify-content: center;
+    width: 40px; height: 40px; flex: 0 0 auto; pointer-events: auto;
+    background: rgba(255,248,238,.95); color: #6b3a14; font-size: 19px; font-weight: 900;
+    border-radius: 13px; border: 2px solid #f0dcc0; box-shadow: 0 3px 9px rgba(0,0,0,.28); }
+  /* Nhóm phụ (thông tin phụ + chức năng + khu vực + Mapgame) gom vào menu ☰ */
+  #hud-menu { display: none; }
+  #hud.hud-expanded #hud-menu { display: block; }
+  #hud-info { display: flex; gap: 6px; flex-wrap: wrap; }
+  .hud-menu-label { display: none; }
   .pill { pointer-events: auto; background: rgba(40,24,10,.72); color: #fff; border-radius: 16px;
     padding: 5px 11px; font-weight: 800; font-size: 13px; display: inline-flex; gap: 5px; align-items: center;
     box-shadow: 0 2px 8px rgba(0,0,0,.3); white-space: nowrap; }
@@ -101,7 +116,8 @@
   #menu .chars { max-height: 32dvh; object-fit: cover; }
   @media (max-height: 600px) { #menu .chars, #menu .note { display: none; } }
   #event-banner { margin-top: 6px; pointer-events: none; display: none; background: linear-gradient(90deg, #e8572a, #f59f00);
-    color: #fff; font-weight: 800; font-size: 12.5px; padding: 6px 12px; border-radius: 14px; max-width: 560px; }
+    color: #fff; font-weight: 800; font-size: 12.5px; padding: 6px 12px; border-radius: 14px;
+    max-width: min(560px, calc(100vw - 76px)); }
 
   /* ---------- Điều khiển cảm ứng ---------- */
   #joystick { position: fixed; left: 16px; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 20;
@@ -275,11 +291,51 @@
     z-index: 45; background: rgba(40,24,10,.92); color: #ffe9d2; font-weight: 700; padding: 10px 18px;
     border-radius: 18px; max-width: 92vw; text-align: center; display: none; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
 
+  /* ---------- Menu top PC (≥641px): gọn đúng 1 hàng ----------
+     Hàng trên chỉ: tiền · cấp · nút chính · online · ☰. Mọi nhóm phụ
+     (danh hiệu/giờ/mục tiêu/máu, chức năng còn lại, khu vực, Mapgame)
+     nằm trong dropdown ☰ neo phải, cuộn dọc nếu màn thấp, không tràn
+     ngang, không che game khi đóng. */
+  @media (min-width: 641px) {
+    #hud { padding: calc(7px + env(safe-area-inset-top)) 10px 0; }
+    #hud-primary { display: flex; }
+    #toast { top: calc(60px + env(safe-area-inset-top)); }
+    #hud.hud-expanded #hud-menu { position: absolute; top: calc(100% + 4px); right: 10px;
+      width: min(680px, calc(100vw - 20px)); max-height: calc(100dvh - 84px);
+      overflow-y: auto; pointer-events: auto; background: rgba(255,248,238,.97);
+      border: 2px solid #f0dcc0; border-radius: 18px; padding: 12px;
+      box-shadow: 0 14px 38px rgba(0,0,0,.42); }
+    body.dark #hud.hud-expanded #hud-menu { background: rgba(35,32,43,.97); border-color: #453e57; }
+    .hud-menu-label { display: block; font-weight: 900; color: var(--accent);
+      margin: 12px 2px 5px; font-size: 13.5px; }
+    #hud-info + .hud-menu-label { margin-top: 10px; }
+    #hud-menu #hud-btns, #hud-menu #area-bar, #hud-menu #mapgame-nav-hud {
+      flex-wrap: wrap; overflow: visible; margin-top: 0; }
+    #hud-menu .hud-btn, #hud-menu .area-btn, #hud-menu #mapgame-nav-hud a {
+      min-height: 40px; display: inline-flex; align-items: center; }
+  }
+  /* Màn desktop hẹp (641–1023px): hàng trên chỉ 2 nút chính đầu để không
+     tràn; mở ☰ thì hiện đủ nút chính (hàng trên được phép xuống hàng). */
+  @media (min-width: 641px) and (max-width: 1023px) {
+    #hud:not(.hud-expanded) #hud-primary .hud-btn:nth-child(n+3) { display: none; }
+    #hud.hud-expanded #hud-top { flex-wrap: wrap; }
+  }
+
+  /* ---------- Nút 🔊 BGM/SE (audio-pro mountAudioPanel) ----------
+     Neo góc trên-phải ngay dưới top bar: không che joystick (trái dưới)
+     hay BÁN (phải dưới). Panel mở xuống dưới. Ẩn khi dropdown ☰/creator
+     đang mở để không chồng lên chúng (body.audio-btn-hidden do script gắn). */
+  .hangrong-audio-panel { position: fixed !important; right: 10px !important;
+    top: calc(56px + env(safe-area-inset-top)) !important; bottom: auto !important;
+    z-index: 55 !important; }
+  .hangrong-audio-panel > div { top: 52px !important; bottom: auto !important;
+    right: 0 !important; max-width: calc(100vw - 20px); }
+  body.audio-btn-hidden .hangrong-audio-panel { display: none !important; }
+
   /* ---------- Top bar gọn cho mobile (≤640px) ----------
      Mặc định chỉ 1 hàng thấp: tiền · cấp · online/số người · nút menu ☰.
      Danh hiệu/giờ/mục tiêu/máu + hàng nút/khu/mapgame gom vào menu mở rộng.
      Vùng chạm nút ≥40px dù bar nhỏ; 360–430px không tràn/chồng chữ. */
-  #hud-toggle { display: none; }
   @media (max-width: 640px) {
     #hud { padding: calc(5px + env(safe-area-inset-top)) 6px 0; }
     #hud-top { flex-wrap: nowrap; gap: 4px; align-items: stretch; }
@@ -290,10 +346,14 @@
     #status-pill { flex: 1 1 auto; min-width: 0; }
     #hud-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #btn-reconnect { min-height: 32px; padding: 4px 10px; }
-    #hud-toggle { display: flex; align-items: center; justify-content: center;
-      width: 40px; min-height: 40px; flex: 0 0 auto; pointer-events: auto;
-      background: rgba(255,248,238,.95); color: #6b3a14; font-size: 19px; font-weight: 900;
-      border-radius: 13px; border: 2px solid #f0dcc0; box-shadow: 0 3px 9px rgba(0,0,0,.28); }
+    #hud-toggle { min-height: 40px; }
+    /* Mở menu: nút chính thành 1 hàng riêng dưới hàng tiền/cấp/online */
+    #hud.hud-expanded #hud-primary { display: flex; flex-wrap: nowrap; flex: 1 1 100%;
+      order: 10; margin-top: 2px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+    #hud.hud-expanded #hud-primary::-webkit-scrollbar { display: none; }
+    #hud.hud-expanded #hud-primary .hud-btn { flex: 0 0 auto; }
+    #hud-info { margin-top: 5px; }
+    .hangrong-audio-panel { top: calc(54px + env(safe-area-inset-top)) !important; }
     #hud:not(.hud-expanded) .pill-clock, #hud:not(.hud-expanded) .pill-goal,
     #hud:not(.hud-expanded) .pill-health, #hud:not(.hud-expanded) #hud-title-pill,
     #hud:not(.hud-expanded) #hud-btns, #hud:not(.hud-expanded) #area-bar,
@@ -309,7 +369,7 @@
     /* Trạng thái auto-save lên ngay dưới top bar, nhỏ gọn (ghi đè inline style) */
     #autosave-status { top: calc(52px + env(safe-area-inset-top)) !important;
       bottom: auto !important; left: 6px !important; font-size: 10.5px !important;
-      padding: 3px 9px !important; max-width: 72vw !important; opacity: .94; }
+      padding: 3px 9px !important; max-width: calc(100vw - 128px) !important; opacity: .94; }
     #hud.hud-expanded ~ #autosave-status { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -326,15 +386,22 @@
   <div id="hud-top">
     <span class="pill pill-cash">💰 <span id="hud-cash">0đ</span></span>
     <span class="pill pill-level">⭐ Lv<span id="hud-level">1</span><span id="xp-wrap"><span id="xp-bar" style="display:block"></span></span></span>
-    <span class="pill" id="hud-title-pill"><span id="hud-title">🌱 Tân Binh Chợ Lớn</span></span>
-    <span class="pill pill-clock"><span id="hud-clock">🌅 Ngày 1 · 06:00</span></span>
-    <span class="pill pill-goal">🎯 <span id="hud-goal">0đ</span><span id="goal-wrap"><span id="goal-bar" style="display:block"></span></span></span>
-    <span class="pill pill-health">❤️ <span id="hud-health">50</span></span>
+    <div id="hud-primary" aria-label="Nút chính"></div>
     <span class="pill" id="status-pill"><span id="hud-status">Offline</span><button id="btn-reconnect" class="hidden">Nối lại</button></span>
-    <button id="hud-toggle" aria-label="Mở menu" aria-expanded="false" title="Menu">☰</button>
+    <button id="hud-toggle" aria-label="Mở menu" aria-expanded="false" aria-controls="hud-menu" title="Menu">☰</button>
   </div>
-  <div id="hud-btns"></div>
-  <div id="area-bar"></div>
+  <div id="hud-menu">
+    <div id="hud-info">
+      <span class="pill" id="hud-title-pill"><span id="hud-title">🌱 Tân Binh Chợ Lớn</span></span>
+      <span class="pill pill-clock"><span id="hud-clock">🌅 Ngày 1 · 06:00</span></span>
+      <span class="pill pill-goal">🎯 <span id="hud-goal">0đ</span><span id="goal-wrap"><span id="goal-bar" style="display:block"></span></span></span>
+      <span class="pill pill-health">❤️ <span id="hud-health">50</span></span>
+    </div>
+    <div class="hud-menu-label">🧭 Chức năng</div>
+    <div id="hud-btns"></div>
+    <div class="hud-menu-label">🗺️ Khu vực</div>
+    <div id="area-bar"></div>
+    <div class="hud-menu-label">🏮 Trang Mapgame</div>
   <nav class="mapgame-nav" id="mapgame-nav-hud" aria-label="Điều hướng Mapgame">
     <a data-mapgame href="mapgame/home.html">🏠 Sảnh Mapgame</a>
     <a data-mapgame href="mapgame/shop.html">🧺 Chợ bán đồ</a>
@@ -349,6 +416,7 @@
     <a data-mapgame href="mapgame/guild.html">🏮 Bang hội</a>
     <a data-mapgame href="mapgame/model-preview.html">🧍 Xem model</a>
   </nav>
+  </div>
   <div id="event-banner"></div>
 </div>
 
@@ -437,17 +505,51 @@
 </div>
 
 <script>
-  // Top bar mobile: nút ☰ mở/thu menu phụ (desktop luôn hiện đầy đủ).
+  // Menu top: hàng trên gọn 1 hàng (tiền/cấp/nút chính/online/☰) ở cả PC
+  // lẫn mobile; nhóm phụ nằm trong dropdown #hud-menu mở bằng ☰.
+  // Nút chính (Chợ/Gian/Túi/Xã hội) do main.ts dựng trong #hud-btns —
+  // chuyển chúng lên #hud-primary ở hàng trên (handler giữ nguyên khi
+  // chuyển node). Mobile: #hud-primary chỉ hiện khi mở menu (CSS).
   (function () {
     var hud = document.getElementById("hud");
     var btn = document.getElementById("hud-toggle");
+    var menu = document.getElementById("hud-menu");
+    var primary = document.getElementById("hud-primary");
+    var hudBtns = document.getElementById("hud-btns");
     if (!hud || !btn) return;
-    btn.addEventListener("click", function () {
-      var open = hud.classList.toggle("hud-expanded");
+    var PRIMARY = ["market", "stall", "inventory", "social"];
+    function movePrimary() {
+      if (!primary || !hudBtns) return;
+      PRIMARY.forEach(function (id) {
+        var b = hudBtns.querySelector('[data-panel="' + id + '"]');
+        if (b) primary.appendChild(b);
+      });
+    }
+    movePrimary();
+    if (hudBtns) new MutationObserver(movePrimary).observe(hudBtns, { childList: true });
+
+    function setOpen(open) {
+      hud.classList.toggle("hud-expanded", open);
       btn.textContent = open ? "✕" : "☰";
       btn.setAttribute("aria-expanded", String(open));
       btn.setAttribute("aria-label", open ? "Thu gọn menu" : "Mở menu");
+      document.body.classList.toggle("hud-menu-open", open);
+    }
+    btn.addEventListener("click", function () {
+      setOpen(!hud.classList.contains("hud-expanded"));
     });
+    // Chạm ngoài HUD / Esc thì đóng dropdown; chọn 1 mục trong dropdown
+    // xong cũng đóng (panel/trang đích tự mở, menu không che nữa).
+    document.addEventListener("pointerdown", function (e) {
+      if (hud.classList.contains("hud-expanded") && !hud.contains(e.target)) setOpen(false);
+    }, true);
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && hud.classList.contains("hud-expanded")) setOpen(false);
+    });
+    if (menu) menu.addEventListener("click", function (e) {
+      if (e.target.closest("button, a")) setOpen(false);
+    });
+    if (primary) primary.addEventListener("click", function () { setOpen(false); });
   })();
 </script>
 <script>
@@ -529,6 +631,108 @@
 }
 </script>
 <script defer src="mapgame/google-login.js"></script>
+<script type="module">
+  // BGM phố chính riêng + SE cho index (mapgame/audio-pro.js, zone
+  // "pho-chinh" khác zone "pho" của street-world). Nhạc xếp hàng ngay,
+  // tự phát sau chạm/phím đầu tiên (autoplay policy); nút 🔊 góc
+  // trên-phải chỉnh volume BGM/SE + tắt/bật, nhớ localStorage.
+  import { initAudio, playBgm, sfx, audioState, mountAudioPanel,
+           toggleMute, setBgmVolume, setSfxVolume }
+    from "./mapgame/audio-pro.js";
+  initAudio();
+  playBgm("pho-chinh");
+  const audioPanel = mountAudioPanel();
+  window.__hangrongAudio = { initAudio, playBgm, sfx, audioState,
+    toggleMute, setBgmVolume, setSfxVolume };
+
+  // Ẩn nút 🔊 khi dropdown ☰ hoặc màn tạo nhân vật đang mở (không chồng),
+  // và đóng panel volume khi chạm ra ngoài / Esc.
+  const syncAudioBtn = () => {
+    const hudOpen = document.getElementById("hud")?.classList.contains("hud-expanded");
+    const creator = document.getElementById("creator");
+    const creatorOpen = creator && !creator.classList.contains("hidden");
+    document.body.classList.toggle("audio-btn-hidden", Boolean(hudOpen || creatorOpen));
+  };
+  syncAudioBtn();
+  for (const id of ["hud", "creator"]) {
+    const el = document.getElementById(id);
+    if (el) new MutationObserver(syncAudioBtn)
+      .observe(el, { attributes: true, attributeFilter: ["class"] });
+  }
+  const closeAudioPanel = () => {
+    const panel = audioPanel?.el?.querySelector(":scope > div");
+    if (panel) panel.style.display = "none";
+  };
+  document.addEventListener("pointerdown", (e) => {
+    if (audioPanel?.el && !audioPanel.el.contains(e.target)) closeAudioPanel();
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAudioPanel();
+  });
+
+  // SE điểm chính: nút bấm chung, BÁN, chat gửi, mở/đóng chat, lên xe,
+  // rao hàng. Panel/modal/tab + nút trong panel do ui.ts phát (open/close/
+  // buy/coin...) nên loại trừ ở đây để không chồng 2 tiếng.
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest?.("button, a, [role=button]");
+    if (!el || el.disabled) return;
+    if (el.closest(".hangrong-audio-panel, #panel-body, #panel-tabs, #modal-btns")) return;
+    if (el.id === "panel-close" || el.dataset?.panel) return;
+    let name = "click";
+    if (el.id === "btn-sell") name = "sell";
+    else if (el.id === "chat-send")
+      name = document.getElementById("chat-input")?.value.trim() ? "chat" : "";
+    else if (el.id === "chat-toggle" || el.id === "chat-preview") name = "open";
+    else if (el.dataset?.chan) name = el.dataset.chan === "hide" ? "close" : "click";
+    else if (el.id === "btn-vehicle") name = "vehicle";
+    else if (el.id === "btn-rao") name = "bell";
+    else if (el.id === "hud-toggle")
+      name = document.getElementById("hud")?.classList.contains("hud-expanded") ? "close" : "open";
+    else if (el.classList.contains("hud-btn")) name = "open";
+    if (name) sfx(name);
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.id === "chat-input" && e.target.value.trim()) sfx("chat");
+  }, true);
+
+  // SE tiền vào + lên cấp: theo dõi số trên HUD (mọi nguồn: bán hàng,
+  // nhiệm vụ, server đồng bộ). Chỉ "nạp đạn" 2s sau khi HUD hiện lần đầu
+  // để số khởi tạo/đồng bộ lúc vào game không kêu oan; coin thưa 0.8s.
+  const numOf = (id) => {
+    const t = document.getElementById(id)?.textContent ?? "";
+    const n = parseInt(t.replace(/[^0-9]/g, ""), 10);
+    return Number.isFinite(n) ? n : null;
+  };
+  let prevCash = null, prevLevel = null, lastCoinAt = 0, armed = false;
+  const hudEl = document.getElementById("hud");
+  const armAudioWatch = () => {
+    if (armed || !hudEl || hudEl.classList.contains("hidden")) return;
+    armed = true;
+    setTimeout(() => { prevCash = numOf("hud-cash"); prevLevel = numOf("hud-level"); }, 2000);
+  };
+  armAudioWatch();
+  if (hudEl) new MutationObserver(armAudioWatch)
+    .observe(hudEl, { attributes: true, attributeFilter: ["class"] });
+  const watchNum = (id, onUp) => {
+    const el = document.getElementById(id);
+    if (el) new MutationObserver(onUp)
+      .observe(el, { childList: true, characterData: true, subtree: true });
+  };
+  watchNum("hud-cash", () => {
+    const cash = numOf("hud-cash");
+    if (cash === null || prevCash === null) { if (prevCash !== null) prevCash = cash; return; }
+    if (cash > prevCash && Date.now() - lastCoinAt > 800) {
+      lastCoinAt = Date.now(); sfx("coin");
+    }
+    prevCash = cash;
+  });
+  watchNum("hud-level", () => {
+    const level = numOf("hud-level");
+    if (level === null || prevLevel === null) { if (prevLevel !== null) prevLevel = level; return; }
+    if (level > prevLevel) sfx("levelup");
+    prevLevel = level;
+  });
+</script>
 <script type="module" src="./dist/main.js"></script>
 </body>
 </html>

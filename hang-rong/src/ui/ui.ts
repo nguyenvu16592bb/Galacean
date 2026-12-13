@@ -53,6 +53,21 @@ export interface GameApi {
 }
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
+
+/** Cầu nối tới mapgame/audio-pro.js (index.html gắn window.__hangrongAudio):
+ *  BGM phố chính + SE dùng chung panel 🔊/localStorage, ui.ts không import
+ *  trực tiếp file ngoài rootDir. Chưa gắn/chưa unlock thì im lặng, không lỗi. */
+interface HangrongAudioBridge {
+  sfx(name: string): boolean;
+  toggleMute(force?: boolean): boolean;
+  audioState(): { muted: boolean; bgmZone: string | null };
+}
+const audioBridge = (): HangrongAudioBridge | undefined =>
+  (window as unknown as { __hangrongAudio?: HangrongAudioBridge }).__hangrongAudio;
+export const uiSfx = (name: string): void => {
+  if (!name) return;
+  try { audioBridge()?.sfx(name); } catch { /* audio chưa sẵn sàng */ }
+};
 export const esc = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -72,7 +87,7 @@ export class UI {
     $("panel-body").addEventListener("click", (e) => { void this.onPanelClick(e); });
     $("panel-tabs").addEventListener("click", (e) => {
       const btn = (e.target as HTMLElement).closest("[data-tab]") as HTMLElement | null;
-      if (btn) { this.panelTab = btn.dataset.tab!; this.renderPanel(); }
+      if (btn) { uiSfx("click"); this.panelTab = btn.dataset.tab!; this.renderPanel(); }
     });
   }
 
@@ -97,12 +112,17 @@ export class UI {
       wrap.appendChild(btn);
     }
     $("modal-wrap").style.display = "flex";
+    uiSfx("open");
   }
-  closeModal(): void { $("modal-wrap").style.display = "none"; }
+  closeModal(): void {
+    if ($("modal-wrap").style.display === "flex") uiSfx("close");
+    $("modal-wrap").style.display = "none";
+  }
   modalOpen(): boolean { return $("modal-wrap").style.display === "flex"; }
   panelOpen(): boolean { return $("panel-wrap").style.display === "flex"; }
 
   openPanel(name: string, tab = ""): void {
+    uiSfx("open");
     this.panelName = name;
     this.panelTab = tab;
     $("panel-wrap").style.display = "flex";
@@ -110,6 +130,7 @@ export class UI {
     if (name === "social") void this.refreshSocial();
   }
   closePanel(): void {
+    if ($("panel-wrap").style.display === "flex") uiSfx("close");
     $("panel-wrap").style.display = "none";
     this.panelName = "";
   }
@@ -469,7 +490,8 @@ export class UI {
         <button class="chip${lang === "en" ? " sel" : ""}" data-act="lang" data-id="en">🇬🇧 English</button></div></div>
       <div class="card"><b>Âm thanh &amp; nhạc</b><div class="chip-row" style="margin-top:8px">
         <button class="chip${s.soundOn ? " sel" : ""}" data-act="sound">${s.soundOn ? "🔊 Âm thanh: Bật" : "🔇 Âm thanh: Tắt"}</button>
-        <button class="chip${s.musicOn ? " sel" : ""}" data-act="music">🎵 Nhạc nền: <span id="music-state">${s.musicOn ? "Bật" : "Tắt"}</span></button></div></div>
+        <button class="chip${audioBridge() ? (audioBridge()!.audioState().muted ? "" : " sel") : (s.musicOn ? " sel" : "")}" data-act="music">🎵 Nhạc phố chính: <span id="music-state">${audioBridge() ? (audioBridge()!.audioState().muted ? "Tắt" : "Bật") : (s.musicOn ? "Bật" : "Tắt")}</span></button></div>
+        <p class="muted" style="margin-top:6px">Chỉnh âm lượng nhạc/hiệu ứng bằng nút 🔊 ở góc trên phải.</p></div>
       <div class="card"><b>✨ Hào quang &amp; vòng pháp trận</b><div class="chip-row" style="margin-top:8px">
         <button class="chip${s.auraOn !== false ? " sel" : ""}" data-act="aura-self">${s.auraOn !== false ? "✨ Hào quang của mình: Bật" : "🚫 Hào quang của mình: Tắt"}</button></div>
         <p class="muted" style="margin:8px 0 4px">Hiệu ứng của người chơi khác:</p><div class="chip-row">
@@ -794,6 +816,19 @@ export class UI {
     const btn = (e.target as HTMLElement).closest("[data-act]") as HTMLElement | null;
     if (!btn || (btn as HTMLButtonElement).disabled) return;
     const act = btn.dataset.act!;
+    // SE theo hành động chính trong panel; các act tự mở/đóng panel/modal
+    // để openPanel/closePanel/modal phát tiếng, tránh chồng 2 tiếng.
+    const sfxByAct: Record<string, string> = {
+      buy: "buy", "buy-slot": "buy", "buy-decor": "buy", "buy-fashion": "buy",
+      "pm-buy": "buy", "unlock-district": "unlock", "upgrade-stall": "unlock",
+      "claim-quest": "coin", "claim-ach": "coin", "title-claim": "coin",
+      "mail-claim": "coin", "pm-sell": "sell", "gift-player": "gift",
+      "couple-gift": "gift", "mail-send": "chat", "feed-post": "chat",
+      "battle-npc": "hit", "pvp-battle": "hit", "pvp-rps": "hit",
+      "open-neighbors": "", "open-buidoi": "", dm: "", "guild-chat-focus": "",
+      "switch-district": "", "title-preview": "", photo: "", reset: "", music: "",
+    };
+    uiSfx(sfxByAct[act] ?? "click");
     const id = btn.dataset.id ?? "";
     const sub = btn.dataset.sub ?? "";
     const api = this.api;
@@ -827,8 +862,20 @@ export class UI {
       case "open-buidoi": this.openPanel("buidoi"); return;
       case "photo": this.closePanel(); api.photoMode(); return;
       case "lang": i18n.setLang(id as "vi" | "en"); api.settingsChanged(); break;
-      case "sound": this.store.s.soundOn = !this.store.s.soundOn; this.store.save(); api.settingsChanged(); break;
-      case "music": api.settingsChanged(); document.dispatchEvent(new CustomEvent("hangrong-music")); break;
+      case "sound":
+        this.store.s.soundOn = !this.store.s.soundOn; this.store.save(); api.settingsChanged();
+        // Đồng bộ tắt/bật tiếng với BGM+SE phố chính (panel 🔊 cùng trạng thái).
+        try { audioBridge()?.toggleMute(!this.store.s.soundOn); } catch { /* bỏ qua */ }
+        if (this.store.s.soundOn) uiSfx("unlock");
+        break;
+      case "music": {
+        const bridge = audioBridge();
+        if (bridge) { // nhạc phố chính riêng (audio-pro), không bật nhạc procedural cũ chồng lên
+          const muted = bridge.toggleMute();
+          if (!muted) uiSfx("unlock");
+        } else { api.settingsChanged(); document.dispatchEvent(new CustomEvent("hangrong-music")); }
+        break;
+      }
       case "dark": document.body.classList.toggle("dark"); break;
       case "font-inc": case "font-dec": {
         const cur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--fs")) || 14;

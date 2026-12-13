@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<link rel="icon" href="../assets/img/icon-192.png" />
+<meta name="theme-color" content="#e8572a" />
+<title>🌆 Street World — Thế Giới Hàng Rong Isometric</title>
+<meta name="description" content="Street World: thế giới mở isometric 320×240m liên thông 8 khu (Hàng Rong, Chợ Đầu Mối, Dân Cư, Thương Mại, Quảng Trường, Chợ Đêm, Bến Cảng, Lễ Hội), chunk streaming, NPC lịch trình, người chơi online thấy nhau, nhiệm vụ khám phá, fast-travel. Cùng save/account/server Ông Chủ Chợ Lớn." />
+<link rel="stylesheet" href="common.css" />
+<link rel="stylesheet" href="street-world.css" />
+<script type="importmap">
+{
+  "imports": {
+    "@galacean/engine": "../vendor/@galacean/engine/module.js",
+    "@galacean/engine-core": "../vendor/@galacean/engine-core/module.js",
+    "@galacean/engine-loader": "../vendor/@galacean/engine-loader/module.js",
+    "@galacean/engine-math": "../vendor/@galacean/engine-math/module.js",
+    "@galacean/engine-rhi-webgl": "../vendor/@galacean/engine-rhi-webgl/module.js",
+    "@galacean/editor-decorators": "../vendor/@galacean/editor-decorators/es/index.js"
+  }
+}
+</script>
+</head>
+<body>
+<!-- Street World: thế giới mở isometric 1 bản đồ liên thông, engine
+     street-world.js, server sw* (đội server) qua online.social.
+     Offline vẫn đi dạo/khám phá local; tiền/thưởng server quyết khi online. -->
+<div id="sw-stage">
+  <canvas id="sw-canvas"></canvas>
+  <div id="sw-labels"></div>
+
+  <!-- Top bar gọn: profile + tiền/cấp + trạng thái -->
+  <div id="sw-topbar">
+    <a id="sw-home" href="../index.html" title="Trang chủ">🏠</a>
+    <div id="sw-profile">
+      <b id="sw-name">Người bán rong</b>
+      <span id="sw-level">Lv1</span>
+      <span id="sw-district">🏮 Hàng Rong</span>
+    </div>
+    <span id="sw-cash">💰 0</span>
+    <span id="sw-status" class="off">⚪ Offline</span>
+  </div>
+  <div id="sw-banner" class="hidden"></div>
+
+  <!-- Minimap góc + quest tracker -->
+  <div id="sw-minimap-wrap">
+    <canvas id="sw-minimap" width="132" height="99"></canvas>
+    <div id="sw-quest">🧭 Khám phá <b id="sw-quest-n">0/8</b> khu</div>
+  </div>
+  <div id="sw-debug">chunk 0/48 · mesh 0</div>
+
+  <!-- Zoom / xoay camera -->
+  <div id="sw-camctl">
+    <button id="sw-zoom-in" title="Phóng to">＋</button>
+    <button id="sw-zoom-out" title="Thu nhỏ">－</button>
+    <button id="sw-cam-reset" title="Đặt lại góc camera">🧭</button>
+  </div>
+
+  <!-- Joystick trái -->
+  <div id="sw-joystick"><div id="sw-joy-knob"></div></div>
+
+  <!-- Cột phải: BÁN luôn hiện + icon thu gọn 1 nút bật/tắt -->
+  <div id="sw-right">
+    <div id="sw-icons" class="collapsed">
+      <button class="sw-icon" data-open="map"><span>🗺️</span>Bản đồ</button>
+      <button class="sw-icon" data-open="quest"><span>🧭</span>Nhiệm vụ</button>
+      <button class="sw-icon" data-page="city-pro.html"><span>🏙️</span>City Pro</button>
+      <button class="sw-icon" data-page="shop.html"><span>🧺</span>Chợ</button>
+      <button class="sw-icon" data-page="marketplace.html"><span>🏪</span>Sàn TM</button>
+      <button class="sw-icon" data-page="house.html"><span>🏠</span>Nhà</button>
+      <button class="sw-icon" data-page="neighborhood.html"><span>🏘️</span>Hàng xóm</button>
+      <button class="sw-icon" data-page="inventory.html"><span>🎒</span>Túi đồ</button>
+      <button class="sw-icon" id="sw-btn-chat"><span>💬</span>Chat<i id="sw-chat-badge" class="hidden">0</i></button>
+    </div>
+    <button id="sw-btn-toggle"><span>☰</span>Menu</button>
+    <button id="sw-btn-ban">🛒<b>BÁN</b></button>
+  </div>
+
+  <!-- Action bar dưới: tương tác + emote -->
+  <div id="sw-actions">
+    <button id="sw-act-interact" class="main">✋ Tương tác</button>
+    <button data-emote="Wave">👋 Vẫy</button>
+    <button data-emote="Sit">🪑 Ngồi</button>
+    <button data-emote="Talk">💬 Nói</button>
+    <button id="sw-act-map">🗺️ Bản đồ</button>
+  </div>
+  <div id="sw-keys-hint">WASD/di chuyển · Shift chạy · E tương tác · Space vẫy · M bản đồ · click đất để đi · kéo chuột xoay nhẹ · lăn chuột zoom</div>
+
+  <!-- Chat ẩn mặc định -->
+  <div id="sw-chat" class="hidden">
+    <div id="sw-chat-head"><b>💬 Chat thế giới</b><button id="sw-chat-close">✕</button></div>
+    <div id="sw-chat-log"></div>
+    <div id="sw-chat-row">
+      <input id="sw-chat-input" maxlength="200" placeholder="Nhắn gì đó…" autocomplete="off" />
+      <button id="sw-chat-send">Gửi</button>
+    </div>
+  </div>
+
+  <!-- Panel hành động / bản đồ lớn / nhiệm vụ (bottom sheet) -->
+  <div id="sw-panel" class="hidden">
+    <div id="sw-panel-head"><b id="sw-panel-title">Panel</b><button id="sw-panel-close">✕</button></div>
+    <div id="sw-panel-body"></div>
+  </div>
+
+  <!-- Loading GLB nhân vật -->
+  <div id="sw-loading" class="hidden">
+    <div id="sw-loading-box">
+      <div>🧑 Đang tải nhân vật 3D… <b id="sw-loading-pct">0%</b></div>
+      <div id="sw-loading-bar"><i></i></div>
+      <button id="sw-loading-cancel">Hủy — dùng nhân vật chibi</button>
+    </div>
+  </div>
+</div>
+<script type="module" src="street-world.js"></script>
+</body>
+</html>
