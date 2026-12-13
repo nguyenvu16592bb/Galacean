@@ -1653,6 +1653,8 @@ func main() {
 	}
 	mux.HandleFunc("/health", h.handleHealth)
 	mux.HandleFunc("/ws", h.handleWS)
+	mux.HandleFunc("/auth/config", h.handleAuthConfig)
+	mux.HandleFunc("/auth/google", h.handleAuthGoogle)
 	// Điểm nối 4 module Pro (user duyệt 2026-12-12): chung 1 server.
 	mux.HandleFunc("/pvp/", h.handlePvPHTTP)
 	mux.HandleFunc("/social/", h.handleSocialProHTTP)

@@ -28,6 +28,7 @@ import { GlbBigBike, GlbCharacter } from "./world/glb-models.js";
 import { StreetFightHud, separateStreetNpcs, streetNpcLabelHtml, streetNpcLod } from "./world/street-fight.js";
 import { QinggongController, applyQinggongPose, createQinggongButtons, qgColliderBlocksAtY, qgPose, qgSampleRemote, qgShophouseRoofs, qgStallRoofs, qgStreetWalls, } from "./world/qinggong.js";
 import { DamageNumbers, VfxSyncGate, VfxSystem, vfxComboKind, vfxParseWire } from "./world/vfx.js";
+import { BlenderVfxLayer, VFX_KIND_TO_BLENDER } from "./world/vfx-blender.js";
 import { GUILD_LABEL_CSS, buildGuildFlag, buildNameplateHtml, flagDetailFor, guildFlagChipHtml, guildFlagKey, labelLodFor, nameplateKey, sanitizeGuildSummary, } from "./world/guild-flag.js";
 import { PET_BY_ID, PET_OUTFITS, evoName } from "./world/pet-catalog.js";
 import { buildPetFromCode } from "./world/pet-builder.js";
@@ -137,6 +138,7 @@ class Game {
         this.qgEnvCache = null;
         this.qgEnvArea = "";
         this.vfx = null;
+        this.blenderVfx = null;
         this.dmgNums = null;
         this.vfxGate = new VfxSyncGate();
         this.streetHud = null;
@@ -248,11 +250,28 @@ class Game {
     /** Bắn VFX tại chỗ + đồng bộ effect lớn cho người cùng khu (gate throttle). */
     spawnVfx(kind, x, y, z, opts = {}) {
         this.vfx?.spawn(kind, x, y, z, { power: opts.power ?? 1, yaw: opts.yaw ?? this.playerYaw });
+        this.playBlenderVfx(kind, x, y, z, opts.power ?? 1);
         if (opts.sync && online.connected) {
             const wire = this.vfxGate.trySend(kind, x, y, z, opts.yaw ?? this.playerYaw, opts.power ?? 1, this.time);
             if (wire)
                 online.sendVfx(wire.kind, wire.x, wire.y, wire.z, wire.yaw, wire.power);
         }
+    }
+    /** Sprite VFX Blender đi kèm effect hạt (chiếu thế giới -> màn hình). */
+    playBlenderVfx(kind, x, y, z, power = 1) {
+        const id = VFX_KIND_TO_BLENDER[kind];
+        if (!id || !this.blenderVfx || !this.camera)
+            return;
+        this.blenderVfx.enabled = this.vfxSettings().enabled;
+        const canvas = $("game-canvas");
+        const rect = canvas.getBoundingClientRect();
+        const scale = canvas.width > 0 && canvas.clientWidth > 0 ? canvas.width / canvas.clientWidth : 1;
+        const out = new Vector3();
+        this.camera.worldToScreenPoint(new Vector3(x, y, z), out);
+        const px = rect.left + out.x / scale, py = rect.top + out.y / scale;
+        if (px < -80 || py < -80 || px > innerWidth + 80 || py > innerHeight + 80)
+            return;
+        this.blenderVfx.play(id, px, py, power);
     }
     /** Khởi tạo hệ Pro sau khi engine/scene sẵn sàng (boot). */
     initPro() {
@@ -265,6 +284,8 @@ class Game {
         const scene = this.engine.sceneManager.activeScene;
         this.vfx = new VfxSystem(this.engine, scene.createRootEntity("VfxParent"), this.vfxSettings());
         this.vfx.setQuality(this.quality, online.players.size);
+        this.blenderVfx = new BlenderVfxLayer();
+        this.blenderVfx.setBudget(this.quality, online.players.size);
         this.dmgNums = new DamageNumbers($("bubbles"));
         this.qg.setLevel(store.s.level);
         this.qg.reset(this.playerPos.x, this.playerPos.z);
@@ -288,6 +309,8 @@ class Game {
                 return;
             const dist = Math.hypot(wire.x - this.playerPos.x, wire.z - this.playerPos.z);
             this.vfx.spawn(wire.kindName, wire.x, wire.y, wire.z, { power: Math.max(1, wire.power), yaw: wire.yaw, remote: true, dist });
+            if (dist < 26)
+                this.playBlenderVfx(wire.kindName, wire.x, wire.y, wire.z, Math.max(1, wire.power));
         };
         // Nạp sẵn hòm đồ + bang hội để push (invPresence/gdPresence/chat) xử lý ngay.
         void this.inventory();
@@ -297,6 +320,7 @@ class Game {
             streetNpcs: () => this.streetNpcs.size,
             streetFight: () => this.streetFight,
             vfx: () => this.vfx?.stats,
+            blenderVfx: () => ({ ready: this.blenderVfx?.isReady ?? false, active: this.blenderVfx?.activeCount ?? 0, ...(this.blenderVfx?.stats ?? {}) }),
             guild: () => this.myGuild?.name ?? "",
         };
     }
@@ -3455,8 +3479,10 @@ class Game {
             }
         }
         this.vfx?.update(dt);
-        if (this.frame % 30 === 0)
+        if (this.frame % 30 === 0) {
             this.vfx?.setQuality(this.quality, online.players.size);
+            this.blenderVfx?.setBudget(this.quality, online.players.size);
+        }
         this.dmgNums?.update(dt, (x, y, z) => {
             const canvas = $("game-canvas");
             const scale = canvas.width > 0 && canvas.clientWidth > 0

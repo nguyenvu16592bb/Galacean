@@ -70,6 +70,43 @@ func TestLegacyCharMapping(t *testing.T) {
 	}
 }
 
+func TestGangsterModels(t *testing.T) {
+	// 12 gangster 2026-12-13: unlockLevel trải 1–200, khớp client.
+	levels := map[string]int{
+		"du-con": 1, "dan-em": 5, "bao-ke-cho-dem": 10, "bao-ke": 15,
+		"dan-anh-chi-xam-tro": 25, "nu-giang-ho": 35, "tay-dam": 50,
+		"ve-si": 70, "xa-hoi-den-vest": 90, "sat-thu": 120,
+		"trum-bang": 160, "ong-trum-gia": 200,
+	}
+	for id, req := range levels {
+		if validateCharModelForLevel(id, req-1) {
+			t.Fatalf("%s phai can Lv%d", id, req)
+		}
+		if !validateCharModelForLevel(id, req) {
+			t.Fatalf("%s phai chon duoc o Lv%d", id, req)
+		}
+	}
+	// Prop gangster khong bi sanitize xoa; nu giang ho map char=0.
+	for _, hat := range []string{"kinh-den", "xam-tay", "day-chuyen-vang",
+		"vest-den", "gay-bong-chay", "dao-gam", "ao-da", "khau-trang-den"} {
+		o := sanitizeOutfit(outfitSelection{ModelID: "trum-bang", Shirt: -1, Hair: -1, Hat: hat})
+		if o.ModelID != "trum-bang" || o.Hat != hat {
+			t.Fatalf("prop gangster bi sanitize: %+v", o)
+		}
+	}
+	if legacyCharFromOutfit(outfitSelection{ModelID: "nu-giang-ho"}) != 0 {
+		t.Fatal("nu giang ho phai map char=0 cho client cu")
+	}
+	// Xe moi traffic-only: ma presence phai bi chan nhu xe buyt.
+	for _, id := range []string{"xe-tay-ga-the-thao", "mo-to-co",
+		"xe-ba-banh-cho-khach", "xe-tai-nho", "xe-khach-16-cho",
+		"xe-mui-tran", "xe-dia-hinh", "xe-dien-mini"} {
+		if got := sanitizeVehicleCode(id + ".#e03131"); got != "" {
+			t.Fatalf("xe traffic-only %s phai bi chan: %q", id, got)
+		}
+	}
+}
+
 func TestSanitizeVehicleCode(t *testing.T) {
 	if got := sanitizeVehicleCode("xe-ga.#1971C2"); got != "xe-ga.#1971c2" {
 		t.Fatalf("xe ga hop le: %q", got)

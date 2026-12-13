@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<link rel="icon" href="../assets/img/icon-192.png" />
+<meta name="theme-color" content="#e8572a" />
+<title>🧺 Chợ Đầu Mối — Ông Chủ Chợ Lớn</title>
+<meta name="description" content="Sạp hàng model 3D, mua sỉ bán lẻ, thương lái tấp nập, đấu giá lô hàng. Trang địa điểm chơi thật như index.html: nhân vật 3D đi lại, NPC, người chơi online thấy nhau, thú cưng đi theo, cùng save/account." />
+<link rel="stylesheet" href="common.css" />
+<script type="importmap">
+{
+  "imports": {
+    "@galacean/engine": "../vendor/@galacean/engine/module.js",
+    "@galacean/engine-core": "../vendor/@galacean/engine-core/module.js",
+    "@galacean/engine-loader": "../vendor/@galacean/engine-loader/module.js",
+    "@galacean/engine-math": "../vendor/@galacean/engine-math/module.js",
+    "@galacean/engine-rhi-webgl": "../vendor/@galacean/engine-rhi-webgl/module.js",
+    "@galacean/editor-decorators": "../vendor/@galacean/editor-decorators/es/index.js"
+  }
+}
+</script>
+</head>
+<body>
+<!-- Trang địa điểm riêng của mapgame: engine dùng chung place.js,
+     cấu hình ở place-data.js. Trang chủ vẫn là ../index.html. -->
+<script>window.__placeId = "cho";</script>
+<script type="module" src="place.js"></script>
+</body>
+</html>

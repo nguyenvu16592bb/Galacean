@@ -55,6 +55,7 @@ import {
 import type { QgButtons, QgEnv, QgEvent } from "./world/qinggong.js";
 import { DamageNumbers, VfxSyncGate, VfxSystem, vfxComboKind, vfxParseWire } from "./world/vfx.js";
 import type { VfxKind, VfxSettings } from "./world/vfx.js";
+import { BlenderVfxLayer, VFX_KIND_TO_BLENDER } from "./world/vfx-blender.js";
 import {
   GUILD_LABEL_CSS, buildGuildFlag, buildNameplateHtml, flagDetailFor, guildFlagChipHtml,
   guildFlagKey, labelLodFor, nameplateKey, sanitizeGuildSummary,
@@ -289,6 +290,7 @@ class Game {
   qgEnvCache: QgEnv | null = null;
   qgEnvArea = "";
   vfx: VfxSystem | null = null;
+  blenderVfx: BlenderVfxLayer | null = null;
   dmgNums: DamageNumbers | null = null;
   vfxGate = new VfxSyncGate();
   streetHud: StreetFightHud | null = null;
@@ -401,11 +403,27 @@ class Game {
   spawnVfx(kind: VfxKind, x: number, y: number, z: number,
     opts: { power?: number; yaw?: number; sync?: boolean } = {}): void {
     this.vfx?.spawn(kind, x, y, z, { power: opts.power ?? 1, yaw: opts.yaw ?? this.playerYaw });
+    this.playBlenderVfx(kind, x, y, z, opts.power ?? 1);
     if (opts.sync && online.connected) {
       const wire = this.vfxGate.trySend(kind, x, y, z, opts.yaw ?? this.playerYaw,
         opts.power ?? 1, this.time);
       if (wire) online.sendVfx(wire.kind, wire.x, wire.y, wire.z, wire.yaw, wire.power);
     }
+  }
+
+  /** Sprite VFX Blender đi kèm effect hạt (chiếu thế giới -> màn hình). */
+  playBlenderVfx(kind: VfxKind, x: number, y: number, z: number, power = 1): void {
+    const id = VFX_KIND_TO_BLENDER[kind];
+    if (!id || !this.blenderVfx || !this.camera) return;
+    this.blenderVfx.enabled = this.vfxSettings().enabled;
+    const canvas = $("game-canvas") as HTMLCanvasElement;
+    const rect = canvas.getBoundingClientRect();
+    const scale = canvas.width > 0 && canvas.clientWidth > 0 ? canvas.width / canvas.clientWidth : 1;
+    const out = new Vector3();
+    this.camera.worldToScreenPoint(new Vector3(x, y, z), out);
+    const px = rect.left + out.x / scale, py = rect.top + out.y / scale;
+    if (px < -80 || py < -80 || px > innerWidth + 80 || py > innerHeight + 80) return;
+    this.blenderVfx.play(id, px, py, power);
   }
 
   /** Khởi tạo hệ Pro sau khi engine/scene sẵn sàng (boot). */
@@ -419,6 +437,8 @@ class Game {
     const scene = this.engine.sceneManager.activeScene;
     this.vfx = new VfxSystem(this.engine, scene.createRootEntity("VfxParent"), this.vfxSettings());
     this.vfx.setQuality(this.quality, online.players.size);
+    this.blenderVfx = new BlenderVfxLayer();
+    this.blenderVfx.setBudget(this.quality, online.players.size);
     this.dmgNums = new DamageNumbers($("bubbles"));
     this.qg.setLevel(store.s.level);
     this.qg.reset(this.playerPos.x, this.playerPos.z);
@@ -442,6 +462,7 @@ class Game {
       const dist = Math.hypot(wire.x - this.playerPos.x, wire.z - this.playerPos.z);
       this.vfx.spawn(wire.kindName, wire.x, wire.y, wire.z,
         { power: Math.max(1, wire.power), yaw: wire.yaw, remote: true, dist });
+      if (dist < 26) this.playBlenderVfx(wire.kindName, wire.x, wire.y, wire.z, Math.max(1, wire.power));
     };
     // Nạp sẵn hòm đồ + bang hội để push (invPresence/gdPresence/chat) xử lý ngay.
     void this.inventory();
@@ -451,6 +472,7 @@ class Game {
       streetNpcs: () => this.streetNpcs.size,
       streetFight: () => this.streetFight,
       vfx: () => this.vfx?.stats,
+      blenderVfx: () => ({ ready: this.blenderVfx?.isReady ?? false, active: this.blenderVfx?.activeCount ?? 0, ...(this.blenderVfx?.stats ?? {}) }),
       guild: () => this.myGuild?.name ?? "",
     };
   }
@@ -3435,7 +3457,7 @@ class Game {
       }
     }
     this.vfx?.update(dt);
-    if (this.frame % 30 === 0) this.vfx?.setQuality(this.quality, online.players.size);
+    if (this.frame % 30 === 0) { this.vfx?.setQuality(this.quality, online.players.size); this.blenderVfx?.setBudget(this.quality, online.players.size); }
     this.dmgNums?.update(dt, (x, y, z) => {
       const canvas = $("game-canvas") as HTMLCanvasElement;
       const scale = canvas.width > 0 && canvas.clientWidth > 0

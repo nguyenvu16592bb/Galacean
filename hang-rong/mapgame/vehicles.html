@@ -53,7 +53,6 @@
       <span class="mg-pill" id="drive-info">Chưa lên xe</span>
       <button class="mg-btn primary small" id="btn-mount">🚀 Lên xe / xuống xe</button>
       <button class="mg-btn ghost small" id="btn-delivery">📦 Chở hàng giao (kiếm tiền)</button>
-      <button class="mg-btn ghost small" id="btn-race">🏁 Đua mini với NPC</button>
     </div>
     <div class="drive-btns">
       <button data-drive="left" aria-label="Trái">⬅️</button>
@@ -232,14 +231,13 @@ function render() {
 const cv = document.getElementById("drive-canvas");
 const ctx = cv.getContext("2d");
 const drive = { mounted: false, x: 360, y: 260, speed: 0, dist: 0, keys: {},
-  traffic: [], delivery: false, race: null, crashes: 0, lastT: performance.now() };
+  traffic: [], delivery: false, crashes: 0, lastT: performance.now() };
 for (let i = 0; i < 5; i++) drive.traffic.push({ x: 180 + (i % 3) * 160, y: -i * 180, v: 60 + i * 12, emoji: ["🚗", "🛵", "🚕"][i % 3] });
 function updateDriveInfo() {
   const v = activeVeh(); const m = v && modelOf(v.modelId);
   document.getElementById("drive-info").textContent = v
     ? `${drive.mounted ? "🏍️ Đang lái" : "🚶 Đang đi bộ"} ${m?.emoji ?? ""} ${v.name} · ` +
-      `${Math.round(drive.dist)}m · xăng ${Math.round(v.fuel)}% · bền ${Math.round(v.durability)}%` +
-      (drive.race ? ` · 🏁 đua ${Math.round(drive.race.me)}m/${Math.round(drive.race.npc)}m` : "")
+      `${Math.round(drive.dist)}m · xăng ${Math.round(v.fuel)}% · bền ${Math.round(v.durability)}%`
     : "Chưa có xe";
 }
 function drawDrive(dt) {
@@ -291,15 +289,6 @@ function driveStep(now) {
     if (drive.keys.right) drive.x += steer * dt;
     drive.x = Math.max(165, Math.min(555, drive.x)); // va chạm lề đường
     drive.dist += drive.speed * dt * 6;
-    if (drive.race) {
-      drive.race.me += drive.speed * dt * 6;
-      drive.race.npc += dt * 15;
-      if (drive.race.me >= 300 || drive.race.npc >= 300) {
-        toast(drive.race.me >= drive.race.npc ? "🏁 Thắng đua mini! +50.000đ thưởng giao hàng nhanh." : "🏁 Thua đua mini, thử lại nhé.");
-        if (drive.race.me >= drive.race.npc) void act("vehDrive", { distance: 120, delivery: true });
-        drive.race = null;
-      }
-    }
     if (Math.floor(drive.dist) % 50 === 0 && drive.dist > 0 && !drive._reported?.has(Math.floor(drive.dist / 50))) {
       (drive._reported ??= new Set()).add(Math.floor(drive.dist / 50));
       void act("vehDrive", { distance: 50, delivery: drive.delivery }).then((res) => {
@@ -336,8 +325,6 @@ document.getElementById("btn-delivery").onclick = () => {
   drive.delivery = !drive.delivery;
   toast(drive.delivery ? "📦 Đang chở hàng giao — lái đủ quãng để nhận tiền." : "Đã bỏ chở hàng.");
 };
-document.getElementById("btn-race").onclick = () => {
-  drive.mounted = true; drive.race = { me: 0, npc: 0 };
   toast("🏁 Đua 300m với NPC hàng xóm — giữ ga ⬆️!");
 };
 

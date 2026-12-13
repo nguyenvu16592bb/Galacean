@@ -30,6 +30,11 @@ var characterModelIDs = map[string]int{
 	"bac-si": 15, "tho-dien": 0, "ngu-dan": 0, "tho-may": 0,
 	"ban-hoa": 0, "ban-ve-so": 0, "dj": 10, "dau-bep-nu": 0,
 	"cu-ba-ao-dai": 0, "em-be-ban-keo": 0,
+	// Gangster/giang hồ 2026-12-13, unlockLevel trải 1–200 (khớp client).
+	"du-con": 1, "dan-em": 5, "bao-ke-cho-dem": 10, "bao-ke": 15,
+	"dan-anh-chi-xam-tro": 25, "nu-giang-ho": 35, "tay-dam": 50,
+	"ve-si": 70, "xa-hoi-den-vest": 90, "sat-thu": 120,
+	"trum-bang": 160, "ong-trum-gia": 200,
 }
 
 var outfitHatIDs = map[string]bool{
@@ -44,6 +49,10 @@ var outfitHatIDs = map[string]bool{
 	"hop-ve-so": true, "gio-hoa": true, "ong-nghe": true,
 	"ao-blouse": true, "tai-nghe": true, "day-dien": true,
 	"luoi-ca": true, "kim-chi": true, "khay-keo": true,
+	// Prop gangster 2026-12-13 (khớp GANGSTER_PROP_KINDS client).
+	"kinh-den": true, "xam-tay": true, "day-chuyen-vang": true,
+	"vest-den": true, "gay-bong-chay": true, "dao-gam": true,
+	"ao-da": true, "khau-trang-den": true,
 }
 
 const (
@@ -139,7 +148,7 @@ func legacyCharFromOutfit(o outfitSelection) int {
 		"sinh-vien-nu", "cong-nhan-nu", "doanh-nhan-nu", "van-phong-nu",
 		"ba-gia", "be-gai", "y-ta",
 		"ca-si-nu", "van-dong-vien-nu", "co-giao", "tho-may", "ban-hoa",
-		"dau-bep-nu", "cu-ba-ao-dai", "em-be-ban-keo":
+		"dau-bep-nu", "cu-ba-ao-dai", "em-be-ban-keo", "nu-giang-ho":
 		return 0
 	default:
 		return 1
@@ -190,6 +199,10 @@ func (h *hub) charModelLocked(p *player, msg clientMsg, now time.Time) (map[stri
 // Chỉ nhận xe mua được trong catalog server (11 bậc); lạ/hỏng -> rỗng
 // (đi bộ). Không kiểm sở hữu ở đây (presence hiển thị), tiền/xe thật do
 // vehBuy/vehDrive validate riêng.
+// Xe mới 2026-12-13 (xe-tay-ga-the-thao/mo-to-co/xe-ba-banh-cho-khach/
+// xe-tai-nho/xe-khach-16-cho/xe-mui-tran/xe-dia-hinh/xe-dien-mini) là
+// traffic-only phía client (purchasable=false) nên CỐ Ý không có ở đây:
+// sanitizeVehicleCode sẽ chặn mã presence của chúng như xe buýt/taxi.
 var purchasableVehicleIDs = map[string]bool{
 	"ganh-hang": true, "xe-dap": true, "cub-cu": true, "dream-cu": true,
 	"xe-so": true, "xe-ga": true, "con-tay": true, "phan-khoi-lon": true,

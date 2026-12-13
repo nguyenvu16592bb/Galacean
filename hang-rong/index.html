@@ -131,6 +131,20 @@
   #emote-menu { position: fixed; right: 12px; bottom: calc(268px + env(safe-area-inset-bottom)); z-index: 21;
     background: var(--panel); border-radius: 16px; padding: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.4); display: none; }
   #emote-menu button { font-size: 24px; padding: 6px 8px; background: none; border-radius: 12px; }
+  /* Thu gọn cụm icon bên phải: chỉ còn BÁN + nút 🧰 luôn hiện cạnh BÁN.
+     Nút toggle nằm trong #actions (hàng của BÁN) nên tự ẩn theo #actions
+     ở menu chính, và không xê dịch khi thu/mở (neo theo mép phải).
+     !important để thắng inline display:flex/block mà TS gán cho
+     .qg-buttons / #emote-menu; BÁN không bao giờ bị ẩn. */
+  #btn-right-toggle { width: 44px; height: 44px; font-size: 19px; flex: 0 0 auto;
+    background: rgba(40,24,10,.78); border: 2px solid rgba(255,255,255,.65); }
+  body.right-collapsed #actions .act-btn:not(#btn-sell):not(#btn-right-toggle),
+  body.right-collapsed .qg-buttons,
+  body.right-collapsed #emote-menu,
+  .qg-buttons.right-cluster-hidden { display: none !important; }
+  @keyframes rightClusterPop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
+  body:not(.right-collapsed) #actions .act-btn:not(#btn-sell):not(#btn-right-toggle),
+  body:not(.right-collapsed) .qg-buttons { animation: rightClusterPop .18s ease-out; }
 
   /* ---------- Bong bóng / nhãn nổi ---------- */
   #bubbles { position: fixed; inset: 0; z-index: 15; pointer-events: none; overflow: hidden; }
@@ -298,6 +312,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .float-money, .confetti { animation-duration: .01s; }
+    body:not(.right-collapsed) #actions .act-btn, body:not(.right-collapsed) .qg-buttons { animation: none; }
   }
 </style>
 </head>
@@ -344,6 +359,7 @@
   </div>
   <div class="act-row">
     <button class="act-btn act-small" id="btn-pack">🧺<span id="pack-label">BÀY RỘNG</span></button>
+    <button class="act-btn" id="btn-right-toggle" aria-label="Mở thêm nút" aria-expanded="false" aria-controls="actions" title="Mở/thu gọn nút bên phải">🧰</button>
     <button class="act-btn" id="btn-sell">💵<span id="sell-label">BÁN</span></button>
   </div>
 </div>
@@ -390,6 +406,8 @@
     onerror="this.outerHTML='&lt;div class=&quot;chars&quot; style=&quot;background:linear-gradient(135deg,#ffd43b,#ff8a3d);padding:26px 10px;text-align:center;font-size:44px&quot;&gt;🧑‍🌾 🛒 🏮 🥖 🍜&lt;div style=&quot;font-size:15px;font-weight:800;color:#7a3410&quot;&gt;Phố hàng rong Chợ Lớn&lt;/div&gt;&lt;/div&gt;'" />
   <button class="big-btn hidden" id="btn-continue">CHƠI TIẾP</button>
   <button class="big-btn secondary" id="btn-new">TẠO NHÂN VẬT MỚI</button>
+  <!-- Đăng nhập Google (mapgame/google-login.js tự dựng nút/trạng thái vào đây) -->
+  <div id="google-login-box"></div>
   <p class="note">Game mô phỏng buôn bán hàng rong: nhập hàng ở chợ đầu mối, bày gian hàng, phục vụ khách,
   né công an, đối phó bảo kê, kết bạn — hội buôn — cặp đôi với người chơi khác khi online.
   Hình ảnh &amp; nội dung nguyên bản tự tạo, gợi nhớ không khí game xã hội 2011–2016.</p>
@@ -431,6 +449,62 @@
   })();
 </script>
 <script>
+  // Thu gọn cụm icon bên phải: mặc định thu gọn trên mobile (≤640px),
+  // nhớ lựa chọn trong localStorage. BÁN (#btn-sell) không bao giờ bị ẩn;
+  // nút 🧰 nằm trong #actions nên ẩn theo khi ở menu chính.
+  (function () {
+    var KEY = "hangrong.rightClusterCollapsed";
+    var actions = document.getElementById("actions");
+    var btn = document.getElementById("btn-right-toggle");
+    var emoteMenu = document.getElementById("emote-menu");
+    if (!actions || !btn) return;
+    var stored = null;
+    try { stored = localStorage.getItem(KEY); } catch (e) { /* file:// hoặc chặn storage */ }
+    var collapsed = stored !== null ? stored === "1"
+      : window.matchMedia("(max-width: 640px)").matches;
+    function apply() {
+      document.body.classList.toggle("right-collapsed", collapsed);
+      var icon = collapsed ? "🧰" : "✕";
+      if (btn.textContent !== icon) btn.textContent = icon;
+      btn.setAttribute("aria-expanded", String(!collapsed));
+      btn.setAttribute("aria-label", collapsed ? "Mở thêm nút" : "Thu gọn nút bên phải");
+      // .qg-buttons do TS tạo động và append vào body sau: gắn class trực
+      // tiếp lên nó để trạng thái thu gọn áp ngay cả khi TS gán inline
+      // display:flex lúc vào game.
+      document.querySelectorAll(".qg-buttons").forEach(function (q) {
+        q.classList.toggle("right-cluster-hidden", collapsed);
+      });
+      if (collapsed && emoteMenu) emoteMenu.style.display = "none";
+    }
+    btn.addEventListener("click", function () {
+      collapsed = !collapsed;
+      try { localStorage.setItem(KEY, collapsed ? "1" : "0"); } catch (e) { /* bỏ qua */ }
+      apply();
+    });
+    apply();
+    // Quan sát DOM: .qg-buttons xuất hiện sau (append vào body) thì áp lại
+    // trạng thái; #actions bị ẩn (về menu) thì đóng luôn emote-menu.
+    // Chỉ nghe childList của body + class của #actions, không nghe subtree
+    // để tránh tốn pin vì bong bóng/chat cập nhật liên tục.
+    new MutationObserver(function (muts) {
+      // VFX sprite cũng append vào body liên tục: chỉ áp lại khi đúng
+      // .qg-buttons xuất hiện, tránh chạy thừa lúc đánh nhau.
+      for (var i = 0; i < muts.length; i++) {
+        var added = muts[i].addedNodes;
+        for (var j = 0; j < added.length; j++) {
+          var n = added[j];
+          if (n.nodeType === 1 && (n.classList.contains("qg-buttons") ||
+              (n.querySelector && n.querySelector(".qg-buttons")))) { apply(); return; }
+        }
+      }
+    }).observe(document.body, { childList: true });
+    new MutationObserver(function () {
+      if (actions.classList.contains("hidden") && emoteMenu) emoteMenu.style.display = "none";
+      apply();
+    }).observe(actions, { attributes: true, attributeFilter: ["class"] });
+  })();
+</script>
+<script>
   // Giữ ?ws= khi sang trang mapgame (kiểm thử offline/online cùng server).
   (function () {
     var ws = new URLSearchParams(location.search).get("ws");
@@ -452,6 +526,7 @@
   }
 }
 </script>
+<script defer src="mapgame/google-login.js"></script>
 <script type="module" src="./dist/main.js"></script>
 </body>
 </html>
