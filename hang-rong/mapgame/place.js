@@ -186,6 +186,58 @@ function hrEmit(action, extra = {}) {
   try { window.dispatchEvent(new CustomEvent("hr-action",
     { detail: { action, ...extra } })); } catch { /* bỏ qua */ }
 }
+// ---- A* pathfinding (pathfind-pro.js qua helper nav-guide.js) ----
+// Nav từ colliders thật: buildColliders(P.area) + đạo cụ riêng địa điểm
+// (giường/tủ thuốc/sạp/đài phun/hồ…). Biên = biên kẹp actorMove.
+// Chưa có PathPro -> đi thẳng như cũ + nhãn ghi rõ chim bay.
+let pathNav = null, walker = null;
+const hrRouteCache = new Map();
+function hrRouteDistance(target, pos) {
+  if (walker?.active()) {
+    const st = walker.state();
+    if (!st.planning && st.dest && Math.hypot(st.dest.x - target.x, st.dest.z - target.z) < 2.6)
+      return { ok: true, meters: walker.remaining(), fallback: st.fallback };
+  }
+  if (!pathNav) return null;
+  const key = `${target.id ?? ""}|${Math.round(target.x * 2)},${Math.round(target.z * 2)}|` +
+    `${Math.round(pos.x / 2)},${Math.round(pos.z / 2)}|${pathNav.version()}`;
+  const hit = hrRouteCache.get(key);
+  if (hit && Date.now() - hit.at < 1500) return hit.value;
+  const value = pathNav.routeDistance(pos, target);
+  hrRouteCache.set(key, { at: Date.now(), value });
+  if (hrRouteCache.size > 60) hrRouteCache.clear();
+  return value;
+}
+function walkToPoint(x, z, label = "điểm đến", wopts = {}) {
+  const dest = nearestFreePoint({ x, z }, ACTOR_RADIUS, colliders);
+  if (walker && walker.walkTo(dest, { label, ...wopts })) return dest;
+  moveTarget = dest;
+  return dest;
+}
+function hrOnSetTarget(t, meta = {}) {
+  if (!walker || !t) return;
+  const pid = t.playerId ?? (t.kind === "player" ? String(t.id).replace(/^player:/, "") : null);
+  walker.walkTo(t, { label: t.name, announce: !meta.silent,
+    arriveRadius: pid != null ? 2.0 : 0.4,
+    follow: pid != null ? () => {
+      const live = [...online.players.values()].find((pl) => String(pl.id) === String(pid));
+      return live && live.area === P.id ? { x: live.x, z: live.z } : null;
+    } : null });
+}
+function hrFeedPlayers() {
+  try {
+    const players = [...online.players.values()]
+      .filter((pl) => pl.id !== online.myId && pl.name !== store.s.name)
+      .filter((pl) => pl.area === P.id)
+      .filter((pl) => !(pl.blockedMe || pl.hidden ||
+        pl.presence === "invisible" || pl.privacy === "private"))
+      .map((pl) => ({ id: pl.id, name: pl.name, level: pl.level ?? null,
+        area: P.name, areaId: pl.area, sameArea: true, x: pl.x, z: pl.z,
+        blocked: Boolean(pl.blockedByMe || pl.blocked),
+        hidden: Boolean(pl.hidden) }));
+    hrNav?.setPlayers?.(players);
+  } catch { /* module chưa có setPlayers */ }
+}
 const HR_POINTS = {
   "benh-vien": [
     { id: "svc-main", name: "Cổng cấp cứu", emoji: "🏥", kind: "place", x: 8, z: -1.2 },
@@ -248,6 +300,18 @@ async function initNavTutorial() {
   };
   try {
     const m = await import("./nav-guide.js");
+    if (m.createPathNav && m.createAutoWalker) {
+      pathNav = m.createPathNav({ minX: -27.5, maxX: 27.5, minZ: -3.4, maxZ: 5.6,
+        cell: 0.5, radius: ACTOR_RADIUS, getColliders: () => colliders,
+        costAt: (x, z) => z > 4.2 ? 2.2 : z < -2.6 ? 1.4 : 1 });
+      walker = m.createAutoWalker({ pathNav, toast, speed: 3.6,
+        getPos: () => me?.pos ?? null,
+        setTarget: (pt) => { moveTarget = pt; },
+        getTarget: () => moveTarget,
+        screenOf: (x, y, z) => screenOf(x, y, z),
+        canWalk: () => Boolean(me),
+        watchExternal: true });
+    }
     hrNav = m.createNavGuide({
       getPlayerPos: () => ({ x: me?.pos.x ?? 0, z: me?.pos.z ?? 0 }),
       getScreenDir: (dx, dz) => {
@@ -258,11 +322,18 @@ async function initNavTutorial() {
       },
       getPlayerScreenPos: () => screenOf(me.pos.x, 1.0, me.pos.z),
       onArrive: hrOnArrive,
+      onSetTarget: hrOnSetTarget, // bấm đích/tutorial "Đi tới" -> auto-walk A*
+      onClearTarget: () => walker?.cancel("nav-clear"),
+      getRouteDistance: hrRouteDistance,
+      getNextWaypoint: () => walker?.nextWaypoint() ?? null,
+      routeSpeed: 3.6,
       showButton: false, // nút 🧭 ở topbar + panel
       toast,
     });
     hrDests = hrBuildDestinations();
     hrNav.registerDestinations(hrDests);
+    hrFeedPlayers();
+    window.setInterval(hrFeedPlayers, 1000);
   } catch (e) { hrNavFailed = true; console.warn("[nav-guide]", e); }
   try {
     const m = await import("./tutorial.js");
@@ -279,7 +350,9 @@ async function initNavTutorial() {
     // Không maybeAutoStart ở place theo thiết kế.
   } catch (e) { hrTutFailed = true; console.warn("[tutorial]", e); }
   window.__placeNav = { nav: () => hrNav, tutorial: () => hrTutorial,
-    destinations: () => hrDests.map((d) => ({ ...d })) };
+    destinations: () => hrDests.map((d) => ({ ...d })),
+    path: () => ({ ready: pathNav?.ready() ?? false, version: pathNav?.version() ?? 0,
+      walker: walker?.state() ?? null }) };
 }
 function hrOpenPicker() {
   if (!hrNav) { toast(hrNavFailed
@@ -619,6 +692,7 @@ async function boot() {
       cash: store.s.cash, bank: { ...placeState.bank }, pos: { ...me.pos } }),
     act: (id) => doAction(id),
     moveTo: (x, z) => moveTo(x, z),
+    path: () => ({ ready: pathNav?.ready() ?? false, walker: walker?.state() ?? null }),
   };
 }
 
@@ -1026,15 +1100,14 @@ function groundPointAt(clientX, clientY) {
   return { x: ray.origin.x + ray.direction.x * t, z: ray.origin.z + ray.direction.z * t };
 }
 function moveTo(x, z) {
-  moveTarget = nearestFreePoint({ x, z }, ACTOR_RADIUS, colliders);
-  return moveTarget;
+  return walkToPoint(x, z, "điểm đã chạm", { announce: false });
 }
 const EMOTES = ["😄", "👋", "❤️", "🔥", "👏", "😏"];
 let emoteIdx = 0;
 function talk() {
   const near = [...npcs].sort((a, b) => dist2d(me.pos, a.pos) - dist2d(me.pos, b.pos))[0];
   if (!near || dist2d(me.pos, near.pos) > 4.5) {
-    if (near) moveTarget = nearestFreePoint({ x: near.pos.x, z: near.pos.z + 1 }, ACTOR_RADIUS, colliders);
+    if (near) walkToPoint(near.pos.x, near.pos.z + 1, near.name);
     toast(near ? `Chạy tới nói chuyện với ${near.name}…` : "Không có ai gần đây.");
     return false;
   }

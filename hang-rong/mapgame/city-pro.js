@@ -402,6 +402,52 @@ function hrEmit(action, extra = {}) {
   try { window.dispatchEvent(new CustomEvent("hr-action",
     { detail: { action, ...extra } })); } catch { /* bỏ qua */ }
 }
+// ---- A* pathfinding (pathfind-pro.js qua helper nav-guide.js) ----
+// Nav dựng từ colliders thật của khu (nhà/sạp/đạo cụ/xe đậu + vật Build
+// Mode là collider build-*); biên = biên kẹp actor trong actorMove.
+// Chưa có PathPro -> walker đi thẳng như cũ + nhãn ghi rõ chim bay.
+let pathNav = null, walker = null;
+const hrRouteCache = new Map();
+function hrRouteDistance(target, pos) {
+  if (walker?.active()) {
+    const st = walker.state();
+    if (!st.planning && st.dest && Math.hypot(st.dest.x - target.x, st.dest.z - target.z) < 2.6)
+      return { ok: true, meters: walker.remaining(), fallback: st.fallback };
+  }
+  if (!pathNav) return null;
+  const key = `${target.id ?? ""}|${Math.round(target.x * 2)},${Math.round(target.z * 2)}|` +
+    `${Math.round(pos.x / 2)},${Math.round(pos.z / 2)}|${pathNav.version()}`;
+  const hit = hrRouteCache.get(key);
+  if (hit && Date.now() - hit.at < 1500) return hit.value;
+  const value = pathNav.routeDistance(pos, target);
+  hrRouteCache.set(key, { at: Date.now(), value });
+  if (hrRouteCache.size > 60) hrRouteCache.clear();
+  return value;
+}
+function walkToPoint(x, z, label = "điểm đến", wopts = {}) {
+  const dest = nearestFreePoint({ x, z }, ACTOR_RADIUS, colliders);
+  if (walker && walker.walkTo(dest, { label, ...wopts })) return dest;
+  moveTarget = dest; // chưa nạp walker / Build Mode: đi thẳng như cũ
+  return dest;
+}
+function hrOnSetTarget(t, meta = {}) {
+  if (!walker || !t) return;
+  if (build.on) setBuildMode(false); // chọn đích = rời Build Mode để đi
+  const pid = t.playerId ?? (t.kind === "player" ? String(t.id).replace(/^player:/, "") : null);
+  walker.walkTo(t, { label: t.name, announce: !meta.silent,
+    arriveRadius: pid != null ? 2.0 : 0.4,
+    follow: pid != null ? () => {
+      const live = [...online.players.values()].find((pl) => String(pl.id) === String(pid));
+      return live && live.area === `city-${cur.id}` ? { x: live.x, z: live.z } : null;
+    } : null });
+}
+/** Vật cản đổi (sạp/Build/khu): bỏ tuyến cũ của khách + tái tính walker. */
+function invalidatePath() {
+  pathNav?.invalidate();
+  hrRouteCache.clear();
+  for (const a of [...customers, ...npcs]) a.path = null;
+  if (walker?.active()) walker.replan();
+}
 const hrGateFor = (districtId) => {
   const idx = DISTRICTS.indexOf(cur);
   const target = DISTRICTS.findIndex((d) => d.id === districtId);
@@ -488,6 +534,20 @@ async function initNavTutorial() {
   };
   try {
     const m = await import("./nav-guide.js");
+    if (m.createPathNav && m.createAutoWalker) {
+      pathNav = m.createPathNav({ minX: -28.2, maxX: 28.2, minZ: -3.35, maxZ: 5.4,
+        cell: 0.5, radius: ACTOR_RADIUS, getColliders: () => colliders,
+        costAt: (x, z) => z > 4 ? 2.2 : z < -2.6 ? 1.4 : 1 });
+      walker = m.createAutoWalker({ pathNav, toast, speed: 3.7,
+        getPos: () => me?.pos ?? null,
+        setTarget: (pt) => { moveTarget = pt; },
+        getTarget: () => moveTarget,
+        screenOf: (x, y, z) => screenOf(x, y, z),
+        canWalk: () => Boolean(me) && !build.on,
+        watchExternal: true });
+      pathNav.setDynamicObstacles(build.items.map((it) =>
+        ({ x: it.x, z: it.z, r: 0.42 * it.scale, label: `build-${it.id}` })));
+    }
     hrNav = m.createNavGuide({
       getPlayerPos: () => ({ x: me?.pos.x ?? 0, z: me?.pos.z ?? 0 }),
       getScreenDir: (dx, dz) => {
@@ -498,6 +558,11 @@ async function initNavTutorial() {
       },
       getPlayerScreenPos: () => screenOf(me.pos.x, 1.0, me.pos.z),
       onArrive: (t) => void hrOnArrive(t),
+      onSetTarget: hrOnSetTarget, // bấm đích/tutorial "Đi tới" -> auto-walk A*
+      onClearTarget: () => walker?.cancel("nav-clear"),
+      getRouteDistance: hrRouteDistance,
+      getNextWaypoint: () => walker?.nextWaypoint() ?? null,
+      routeSpeed: 3.7,
       showButton: false, // nút 🧭 trong cụm icon thu gọn
       toast,
     });
@@ -522,7 +587,9 @@ async function initNavTutorial() {
     setTimeout(() => { try { hrTutorial?.maybeAutoStart(); } catch { /* bỏ qua */ } }, 1500);
   } catch (e) { hrTutFailed = true; console.warn("[tutorial]", e); }
   window.__cityProNav = { nav: () => hrNav, tutorial: () => hrTutorial,
-    destinations: () => hrDests.map((d) => ({ ...d })) };
+    destinations: () => hrDests.map((d) => ({ ...d })),
+    path: () => ({ ready: pathNav?.ready() ?? false, version: pathNav?.version() ?? 0,
+      walker: walker?.state() ?? null }) };
 }
 window.addEventListener("hr-nav-target", (e) => {
   const d = e.detail ?? {};
@@ -1298,9 +1365,13 @@ function refreshStalls() {
     if (!occupied.has(slot)) stallViews.push(buildEmptyPlot(slot));
   }
   renderTop();
+  const sig = stalls.map((x) => `${x.id}:${x.x}:${x.tier}`).join(",");
+  if (sig !== refreshStalls._sig) { refreshStalls._sig = sig; invalidatePath(); }
 }
 function buildDistrict(district, spawnX = 0) {
   cur = district;
+  walker?.cancel("district", false); // tuyến khu cũ không dùng ở khu mới
+  pathNav?.invalidate();
   // Dọn khu cũ.
   clearActors(npcs); clearActors(customers);
   for (const v of stallViews) { v.root.destroy(); v.label?.remove(); }
@@ -1519,6 +1590,18 @@ function renderBuildItems() {
     colliders.push(circle(it.x, it.z, 0.42 * it.scale, `build-${it.id}`));
   }
   updateBuildBar();
+  // Vật Build Mode = vật cản động: đổi vị trí/số lượng -> nav + tuyến khách
+  // + walker tái tính (chọn vật chỉ vẽ vòng chọn thì chữ ký không đổi).
+  const sig = build.items.map((it) =>
+    `${it.id}:${it.x.toFixed(2)},${it.z.toFixed(2)},${it.scale}`).join(";");
+  if (sig !== renderBuildItems._sig) {
+    renderBuildItems._sig = sig;
+    pathNav?.setDynamicObstacles(build.items.map((it) =>
+      ({ x: it.x, z: it.z, r: 0.42 * it.scale, label: `build-${it.id}` })));
+    hrRouteCache.clear();
+    for (const a of [...customers, ...npcs]) a.path = null;
+    if (walker?.active()) walker.replan();
+  }
 }
 function pushUndo() {
   build.undo.push(JSON.stringify(build.items.map(({ entity, ...rest }) => rest)));
@@ -1733,13 +1816,31 @@ function faceToward(a, tx, tz, dt, rate = 12) {
 }
 function moveActorTo(a, target, dt, speed) {
   const d = dist2d(a.pos, target);
-  if (d < 0.22) { a.speed = 0; return true; }
-  const steer = steerTarget(a.pos, target, ACTOR_RADIUS, colliders);
+  if (d < 0.22) { a.speed = 0; a.path = null; a.pathFailed = false; return true; }
+  // Tuyến A* theo từng actor: tính lại khi đích đổi hoặc collider đổi
+  // (version), đi theo waypoint; steerTarget vẫn né người/vật động tức thì.
+  // Không có tuyến -> a.pathFailed (khách tìm sạp sẽ bỏ sạp đó), vẫn steer
+  // thẳng + va chạm giữ không xuyên sạp/nhà cho các đích dạo chơi.
+  let steerPt = target;
+  if (pathNav?.ready()) {
+    const key = `${target.x.toFixed(1)},${target.z.toFixed(1)}`;
+    if (!a.path || a.path.key !== key || a.path.version !== pathNav.version()) {
+      const r = pathNav.findPath(a.pos, target);
+      a.path = { key, version: pathNav.version(), points: r.ok ? r.points : [], idx: 0 };
+      a.pathFailed = !r.ok;
+    }
+    if (a.path.points.length) {
+      while (a.path.idx < a.path.points.length - 1 &&
+             dist2d(a.pos, a.path.points[a.path.idx]) < 0.45) a.path.idx++;
+      steerPt = a.path.points[a.path.idx];
+    }
+  }
+  const steer = steerTarget(a.pos, steerPt, ACTOR_RADIUS, colliders);
   const dx = steer.x - a.pos.x, dz = steer.z - a.pos.z;
   const len = Math.hypot(dx, dz) || 1;
   a.speed = speed;
   actorMove(a, (dx / len) * speed * dt, (dz / len) * speed * dt);
-  faceToward(a, target.x, target.z, dt);
+  faceToward(a, steerPt.x, steerPt.z, dt);
   return dist2d(a.pos, target) < 0.3;
 }
 
@@ -1758,6 +1859,25 @@ const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 function openStallsForAI() {
   return displayStalls().filter((s) => s.open && s.products.length);
 }
+/** Sạp tới được gần nhất THEO ĐƯỜNG A* (nearestTarget + kiểm từng sạp);
+ *  trong nhóm cách sạp gần nhất <=4m thì chọn ngẫu nhiên cho đỡ dồn 1 sạp.
+ *  Không sạp nào tới được -> null. Chưa có PathPro -> ngẫu nhiên như cũ. */
+function pickReachableStall(c, stalls) {
+  if (!stalls.length) return null;
+  if (!pathNav?.ready()) return pick(stalls);
+  const stands = stalls.map((s) => ({ id: s.id, x: s.x, z: s.z + 1.85, stall: s }));
+  const near = pathNav.nearestTarget(c.pos, stands);
+  const scored = [];
+  for (const st of stands) {
+    const r = pathNav.findPath(c.pos, st);
+    if (r.ok) scored.push({ stall: st.stall, length: r.length });
+  }
+  if (!scored.length) return null;
+  scored.sort((a, b) => a.length - b.length);
+  if (near?.target?.stall && Math.random() < 0.6) return near.target.stall;
+  return pick(scored.filter((x) => x.length <= scored[0].length + 4)).stall;
+}
+const stallStand = (s) => ({ x: s.x + (Math.random() - 0.5) * 1.2, z: s.z + 1.85 });
 function customerAI(c, dt) {
   const ai = c.ai;
   const done = (next, wait) => { ai.state = next; ai.until = time + wait; };
@@ -1770,9 +1890,12 @@ function customerAI(c, dt) {
       // Quyết định tìm sạp.
       const stalls = openStallsForAI();
       if (stalls.length && Math.random() < 0.75) {
-        ai.stall = pick(stalls);
-        ai.compared = false;
-        done("seek", 14);
+        ai.stall = pickReachableStall(c, stalls);
+        if (ai.stall) {
+          ai.stand = stallStand(ai.stall);
+          ai.compared = false;
+          done("seek", 20);
+        }
       }
     }
     if (ai.state === "stroll" && c.target) moveActorTo(c, c.target, dt, 1.55);
@@ -1780,11 +1903,19 @@ function customerAI(c, dt) {
   } else if (ai.state === "seek") {
     const s = ai.stall;
     if (!s || time > ai.until) { done("stroll", 2); c.speed = 0; }
-    else if (moveActorTo(c, { x: s.x + (Math.random() - 0.5) * 1.2, z: s.z + 1.85 }, dt, 1.9)) {
-      faceToward(c, s.x, s.z, dt, 20);
-      c.speed = 0;
-      bubble(c, pick(SAY.look));
-      done("look", 1.6 + Math.random() * 1.4);
+    else {
+      const arrived = moveActorTo(c, ai.stand ?? stallStand(s), dt, 1.9);
+      if (arrived) {
+        faceToward(c, s.x, s.z, dt, 20);
+        c.speed = 0;
+        bubble(c, pick(SAY.look));
+        done("look", 1.6 + Math.random() * 1.4);
+      } else if (c.pathFailed && pathNav?.ready()) {
+        // Sạp bị vật Build/nhà chắn kín: bỏ sạp, đi dạo tiếp, không kẹt.
+        bubble(c, "🚧 Sạp này bị chắn đường rồi…");
+        ai.stall = null; c.path = null; c.pathFailed = false;
+        done("stroll", 2); c.speed = 0;
+      }
     }
   } else if (ai.state === "look" && time >= ai.until) {
     const s = ai.stall;
@@ -1809,11 +1940,13 @@ function customerAI(c, dt) {
         const alt = openStallsForAI().filter((x) => x.id !== s.id &&
           x.products.some((y) => y.itemId === p.itemId &&
             (y.price || prod.price) < price));
-        if (alt.length) {
+        const altStall = alt.length ? pickReachableStall(c, alt) : null;
+        if (altStall) {
           bubble(c, pick(SAY.compare));
-          ai.stall = alt[0];
+          ai.stall = altStall;
+          ai.stand = stallStand(altStall);
           ai.compared = true;
-          done("seek", 14);
+          done("seek", 20);
         } else { bubble(c, pick(SAY.reject)); done("leave", 1.4); }
       } else if (price <= fair * 1.25) {
         bubble(c, pick(SAY.buy(prod)));
@@ -2486,7 +2619,7 @@ async function panelAction(act, data) {
     else toast("📦 Kho chưa có hàng đúng loại sạp — mua sỉ ở tab Kinh doanh trước.", 5200);
   } else if (act === "stall-visit") {
     closePanel();
-    moveTarget = nearestFreePoint({ x: Number(data.x), z: 0.4 }, ACTOR_RADIUS, colliders);
+    walkToPoint(Number(data.x), 0.4, "sạp");
   } else if (act === "template-save") {
     const name = $("cp-template-name")?.value?.trim() || `Mẫu ${cur.name}`;
     await afterMutation(await ct("ctStallTemplateSave", { ...stallPayload, template: name, name }),
@@ -2618,7 +2751,7 @@ async function pressSell() {
 function talk() {
   const near = [...npcs].sort((a, b) => dist2d(me.pos, a.pos) - dist2d(me.pos, b.pos))[0];
   if (!near || dist2d(me.pos, near.pos) > 4.5) {
-    if (near) moveTarget = nearestFreePoint({ x: near.pos.x, z: near.pos.z + 1 }, ACTOR_RADIUS, colliders);
+    if (near) walkToPoint(near.pos.x, near.pos.z + 1, near.name);
     toast(near ? `Chạy tới nói chuyện với ${near.name}…` : "Không có ai gần đây.");
     return false;
   }
@@ -2729,18 +2862,18 @@ function wireInput() {
         toast(`🏪 ${s.sign || s.ownerName} · cấp ${s.tier} · ${s.open ? "🟢 đang mở" : "🔒 đang đóng"}` +
           `${p ? ` · ${productOf(p.itemId).emoji} ${productOf(p.itemId).name} ${fmt(p.price || productOf(p.itemId).price)}` : ""}` +
           `${s.demo ? " (sạp demo offline)" : ""}`, 5200);
-        moveTarget = nearestFreePoint({ x: s.x, z: 0.6 }, ACTOR_RADIUS, colliders);
+        walkToPoint(s.x, 0.6, s.sign || s.ownerName || "sạp hàng");
       } else openPanel("stall");
       return;
     }
     const nearNpc = npcs.find((n) => dist2d(n.pos, g) < 1.3);
     if (nearNpc) {
       if (dist2d(me.pos, nearNpc.pos) > 4.5) {
-        moveTarget = nearestFreePoint({ x: nearNpc.pos.x, z: nearNpc.pos.z + 1 }, ACTOR_RADIUS, colliders);
+        walkToPoint(nearNpc.pos.x, nearNpc.pos.z + 1, nearNpc.name);
       } else talk();
       return;
     }
-    moveTarget = nearestFreePoint({ x: g.x, z: g.z }, ACTOR_RADIUS, colliders);
+    walkToPoint(g.x, g.z, "điểm đã chạm", { announce: false });
   };
   canvas.addEventListener("pointerup", endPointer);
   canvas.addEventListener("pointercancel", endPointer);
@@ -3067,7 +3200,8 @@ async function boot() {
     buildRotate, buildScale, buildRemove,
     buildUndo: () => buildUndoRedo("undo"),
     buildRedo: () => buildUndoRedo("redo"),
-    moveTo: (x, z) => { moveTarget = nearestFreePoint({ x, z }, ACTOR_RADIUS, colliders); return moveTarget; },
+    moveTo: (x, z) => walkToPoint(x, z, "điểm đến", { announce: false }),
+    path: () => ({ ready: pathNav?.ready() ?? false, walker: walker?.state() ?? null }),
     ct: (action, payload) => ct(action, payload ?? {}, { quiet: true }),
   };
 }

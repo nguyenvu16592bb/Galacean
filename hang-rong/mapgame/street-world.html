@@ -88,6 +88,13 @@
   </div>
   <div id="sw-keys-hint">WASD/di chuyển · Shift chạy · E tương tác · Space vẫy · M bản đồ · 🧭 chỉ đường/đích nhanh · click đất để đi · kéo chuột xoay nhẹ · lăn chuột zoom</div>
 
+  <!-- Auto-walk A*: tuyến đường + mét + thời gian ước tính + nút hủy.
+       Hiện khi đang tự đi theo tuyến; chạm joystick/WASD cũng hủy. -->
+  <div id="sw-autowalk" class="hidden">
+    <span id="sw-autowalk-info">🧭 Đang đi…</span>
+    <button id="sw-autowalk-cancel" title="Hủy đi tự động">✕ Hủy</button>
+  </div>
+
   <!-- Chat ẩn mặc định -->
   <div id="sw-chat" class="hidden">
     <div id="sw-chat-head"><b>💬 Chat thế giới</b><button id="sw-chat-close">✕</button></div>
@@ -113,6 +120,10 @@
     </div>
   </div>
 </div>
+<!-- PathPro A* (đội pathfinding): nạp TRƯỚC street-world.js (module deferred
+     nên script thường này chạy trước). Thiếu/lỗi file -> window.PathPro
+     undefined -> street-world.js tự fallback A* nội bộ, trang vẫn chạy. -->
+<script src="pathfind-pro.js"></script>
 <script type="module" src="street-world.js"></script>
 </body>
 </html>

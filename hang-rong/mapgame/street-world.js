@@ -10,8 +10,11 @@
  * Kỹ thuật: camera orthographic thật (Galacean Camera.isOrthographic +
  * orthographicSize, yaw 45°/pitch ~50°), chunk streaming 40m (chỉ dựng
  * chunk quanh người chơi, unload xa = destroy entity, LOD ẩn chi tiết xa,
- * pooling NPC/remote), occlusion fade nhà che người chơi, A* trên lưới 2m
- * né collider cho click-to-move/auto-path, va chạm AABB/tròn trượt trục
+ * pooling NPC/remote), occlusion fade nhà che người chơi, A* PathPro
+ * (pathfind-pro.js: cost đường/khu, portal fast-travel khóa cấp, vật cản
+ * động NPC/người, steer, async cho NPC; thiếu file -> fallback A* nội bộ
+ * lưới 2m né collider) cho click-to-move/auto-walk có tuyến vẽ + mét/ETA
+ * + hủy được + repath khi bị chắn, va chạm AABB/tròn trượt trục
  * (collision.js moveWithCollision kẹp biên phố cũ 57×13m nên ở đây dùng
  * collides() + tự trượt trục theo biên thế giới 320×240).
  * Nhân vật chính: nạp GLB hangrongnhanvatchinhnam_anim.glb (Idle/Walk/Run)
@@ -381,8 +384,11 @@ function lineFree(a, b) {
   }
   return true;
 }
-/** A* 8 hướng + làm mượt đường (bỏ điểm thừa khi đoạn thẳng trống). */
-function findPath(from, to) {
+/** A* 8 hướng + làm mượt đường (bỏ điểm thừa khi đoạn thẳng trống).
+ *  FALLBACK nội bộ: chỉ dùng khi pathfind-pro.js (window.PathPro) không
+ *  tải được / lỗi / báo không có đường. Trả null khi thật sự không có
+ *  đường (trước đây trả [goalPt] đi thẳng xuyên tường — bỏ). */
+function findPathLegacy(from, to) {
   if (!gridBlocked) buildGrid();
   const goalPt = freePoint(to.x, to.z);
   if (lineFree(from, goalPt)) return [goalPt];
@@ -443,7 +449,7 @@ function findPath(from, to) {
       }
     }
   }
-  if (!found) return [goalPt];
+  if (!found) return null; // không có đường thật — caller báo toast/đợi
   const cells = [];
   let cur = found;
   while (cur) { cells.push(cur); cur = came.get(key(cur.i, cur.j)); }
@@ -459,6 +465,394 @@ function findPath(from, to) {
     smooth.push(pts[far]); anchor = pts[far]; idx = far + 1;
   }
   return smooth;
+}
+
+// ---------------- PathPro A* (pathfind-pro.js) + fallback nội bộ ----------------
+// Đội pathfinding cung cấp window.PathPro.createNav({...}) -> nav với
+// findPath/findPathAsync/nearestTarget/setDynamicObstacles/invalidate/
+// steer/cacheStats. File nạp bằng <script> thường trước module này.
+// KHÔNG tải được / API lệch / ném lỗi -> fallback findPathLegacy ở trên
+// (ghi rõ ở pathStats.engine + HUD debug + console), game không vỡ.
+let navPro = null, navPortalPro = null, navProLevel = -1, navProAnnounced = false;
+const pathStats = { engine: "chua-tai", calls: 0, fails: 0, npcCalls: 0,
+  lastMs: 0, totalMs: 0, maxMs: 0, repaths: 0 };
+function recordPathMs(ms, ok) {
+  pathStats.calls++;
+  if (!ok) pathStats.fails++;
+  pathStats.lastMs = ms; pathStats.totalMs += ms;
+  pathStats.maxMs = Math.max(pathStats.maxMs, ms);
+}
+/** Chi phí ô theo loại đường + khu: đường chính rẻ nhất (ưu tiên trục
+ *  lớn), phụ vừa, ngõ đắt, ngoài đường đắt nhất; chợ đêm đông/nguy hiểm
+ *  + chợ đầu mối + bến cảng + lễ hội đắt hơn; khu chưa mở khóa cấp đắt
+ *  gấp bội (vẫn đi bộ vào ngắm cảnh được như thiết kế cũ, chỉ không
+ *  ưu tiên xuyên qua). */
+function navCostAt(x, z) {
+  const road = onRoad(x, z);
+  let cost = !road ? 2.3 : road.kind === "main" ? 0.55 : road.kind === "sub" ? 1.0 : 1.7;
+  const d = districtAt(x, z);
+  if (d.id === "pho-am-thuc") cost *= 1.55;        // chợ đêm: đông + nguy hiểm hơn
+  else if (d.id === "cho-ben-thanh") cost *= 1.3;  // chợ đầu mối: xe đẩy/thùng hàng
+  else if (d.id === "ben-song") cost *= 1.25;      // bến cảng: gần nước/cầu tàu
+  else if (d.id === "khu-cong-nhan") cost *= 1.2;  // lễ hội: đông người
+  if (store.s.level < d.unlockLevel) cost *= 2.6;  // khu chưa mở khóa cấp
+  return cost;
+}
+/** Portal fast-travel giữa các cột dịch chuyển (travelpost) của 8 khu,
+ *  khóa theo cấp khu đích. Cost cố ý CAO hơn đi bộ (quãng đường ×1.05 +
+ *  phí/100): auto-walk không bao giờ tự ý trừ phí fast-travel của
+ *  server — dịch chuyển vẫn là nút bấm tường minh trên bản đồ. Portal
+ *  chỉ được A* chọn khi đường bộ thật sự bị chặn/không có; khi đó
+ *  người chơi đi tới cổng rồi mới gọi fastTravel() thật (server quyết
+ *  phí/khóa, offline thì đi bộ — xem pendingPortal ở updatePlayer). */
+function navPortals() {
+  const out = [];
+  for (const a of DISTRICTS) for (const b of DISTRICTS) {
+    if (a.id === b.id) continue;
+    out.push({ x: a.x + 6.5, z: a.z + 5.5, toX: b.x + 6.5, toZ: b.z + 5.5,
+      cost: Math.hypot(b.x - a.x, b.z - a.z) * 1.05 + b.fee / 100,
+      oneWay: true, locked: store.s.level < b.unlockLevel,
+      fromDistrict: a.id, toDistrict: b.id });
+  }
+  return out;
+}
+function createNavPro(withPortals) {
+  return window.PathPro.createNav({
+    minX: WORLD.minX, minZ: WORLD.minZ, maxX: WORLD.maxX, maxZ: WORLD.maxZ,
+    cell: GRID, radius: ACTOR_RADIUS,
+    isBlocked: (x, z, r) => collides(x, z, (r ?? ACTOR_RADIUS) + 0.12, collidersNear(x, z)),
+    costAt: navCostAt,
+    portals: withPortals ? navPortals() : [],
+  });
+}
+/** Nav đi bộ (KHÔNG portal) là chính: đo thật cho thấy tuyến portal có
+ *  thể được chọn khi đám NPC/vật cản động làm đường bộ đắt/tắc, và
+ *  auto-walk tuyệt đối không được tự ý trừ phí fast-travel của server.
+ *  Nav portal chỉ được thử khi đường bộ thật sự không có (xem
+ *  findPathResult) và người chơi online — tới cổng mới gọi fastTravel
+ *  tường minh. Cấp thay đổi -> dựng lại cả hai (khóa cấp/cost đổi). */
+function ensureNavPro() {
+  if (navPro && navProLevel === store.s.level) return navPro;
+  if (typeof window === "undefined" || !window.PathPro?.createNav) {
+    if (pathStats.engine !== "fallback-A*-noi-bo") {
+      pathStats.engine = "fallback-A*-noi-bo";
+      console.info("[street-world] PathPro không tải được (pathfind-pro.js) — dùng A* nội bộ fallback.");
+    }
+    return null;
+  }
+  try {
+    navPro = createNavPro(false);
+    navPortalPro = null; // dựng lười khi thật sự cần portal
+    navProLevel = store.s.level;
+    pathStats.engine = "PathPro";
+    if (!navProAnnounced) {
+      navProAnnounced = true;
+      console.info("[street-world] PathPro A* sẵn sàng (cost đường/khu + portal fast-travel khóa cấp).");
+    }
+    return navPro;
+  } catch (e) {
+    console.warn("[street-world] PathPro.createNav lỗi — fallback A* nội bộ:", e);
+    navPro = null; navPortalPro = null; pathStats.engine = "fallback-A*-noi-bo";
+    return null;
+  }
+}
+function ensurePortalNav() {
+  if (!ensureNavPro()) return null;
+  if (!navPortalPro) {
+    try { navPortalPro = createNavPro(true); }
+    catch (e) { console.warn("[street-world] PathPro portal nav lỗi:", e); return null; }
+  }
+  return navPortalPro;
+}
+/** Vật cản động đưa vào tìm đường người chơi: NPC đông + người chơi
+ *  khác + thuyền bến cảng. Street-world hiện KHÔNG có xe traffic chạy
+ *  trên đường (chỉ thuyền neo) — nếu đội khác gắn traffic qua
+ *  window.__trafficVehicles/window.trafficVehicles ([{x,z,r|radius,
+ *  vx,vz}]) thì tự được đưa vào đây. */
+function dynamicObstacles(excludeNpc = null) {
+  const list = [];
+  const cx = me?.pos.x ?? 0, cz = me?.pos.z ?? 0;
+  for (const npc of npcs) {
+    if (npc === excludeNpc) continue;
+    if (Math.hypot(npc.pos.x - cx, npc.pos.z - cz) > 48) continue;
+    list.push({ x: npc.pos.x, z: npc.pos.z, r: 0.45, radius: 0.45,
+      vx: Math.sin(npc.yaw) * npc.speed, vz: Math.cos(npc.yaw) * npc.speed, kind: "npc" });
+  }
+  for (const r of remotes.values())
+    list.push({ x: r.pos.x, z: r.pos.z, r: 0.45, radius: 0.45, vx: 0, vz: 0, kind: "player" });
+  for (const b of boats) {
+    const p = b.root?.transform?.position;
+    if (p) list.push({ x: p.x, z: p.z, r: 2.2, radius: 2.2, vx: 0, vz: 0, kind: "boat" });
+  }
+  const traffic = window.__trafficVehicles ?? window.trafficVehicles;
+  if (Array.isArray(traffic)) for (const v of traffic) {
+    const x = v?.x ?? v?.pos?.x, z = v?.z ?? v?.pos?.z;
+    if (Number.isFinite(x) && Number.isFinite(z))
+      list.push({ x, z, r: v.r ?? v.radius ?? 1.6, radius: v.r ?? v.radius ?? 1.6,
+        vx: v.vx ?? 0, vz: v.vz ?? 0, kind: "vehicle" });
+  }
+  if (excludeNpc && me) // NPC tìm đường cũng né người chơi
+    list.push({ x: me.pos.x, z: me.pos.z, r: 0.45, radius: 0.45, vx: me.vel.x, vz: me.vel.z, kind: "player" });
+  return list;
+}
+const normalizePoints = (points) => (Array.isArray(points) ? points : [])
+  .map((p) => Array.isArray(p) ? { x: p[0], z: p[1] } : { x: p?.x, z: p?.z ?? p?.y })
+  .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.z));
+const pathLengthOf = (from, points) => {
+  let len = 0, prev = from;
+  for (const p of points) { len += dist2d(prev, p); prev = p; }
+  return len;
+};
+/** Đoạn nhảy portal = 2 waypoint liên tiếp cách nhau >30m VÀ hai đầu
+ *  khớp cột dịch chuyển (travelpost) của hai khu khác nhau. Chỉ xét
+ *  trên kết quả của nav portal: nav đi bộ không có portal nên đoạn
+ *  thẳng dài do smoothing (đo thật 47m dọc đường chính) là đi bộ thật,
+ *  không được nhận nhầm thành nhảy portal. */
+function splitPortalJump(points) {
+  const postOf = (pt) => DISTRICTS.find((d) =>
+    Math.hypot(pt.x - (d.x + 6.5), pt.z - (d.z + 5.5)) < 3.5);
+  for (let i = 0; i + 1 < points.length; i++) {
+    if (dist2d(points[i], points[i + 1]) <= 30) continue;
+    const a = postOf(points[i]), b = postOf(points[i + 1]);
+    if (a && b && a.id !== b.id)
+      return { walk: points.slice(0, i + 1),
+        portal: { entry: points[i], exit: points[i + 1] }, rest: points.slice(i + 1) };
+  }
+  return null;
+}
+/** Tìm đường thống nhất: PathPro trước (dynamic obstacles + cost +
+ *  portal), không được thì fallback A* nội bộ, cả hai không có ->
+ *  {ok:false} để caller báo "Không tìm thấy đường" thay vì đứng im.
+ *  opts: {dynamic, excludeNpc, allowPortal (chỉ người chơi, online),
+ *  maxNodes}. Trả {ok,points,length,cost,ms,engine,portal?,reason?}. */
+function findPathResult(from, to, opts = {}) {
+  const t0 = performance.now();
+  const goal = freePoint(to.x, to.z);
+  const nav = ensureNavPro();
+  if (nav) {
+    // API thật: opts.dynamic = MẢNG vật cản cho lần tìm này (không phải
+    // boolean); lớp động cấp nav do setDynamicObstacles đồng bộ định kỳ
+    // ở update() (xe/thuyền/người chơi — NPC đưa theo từng lần tìm để
+    // NPC không tự chặn chính mình).
+    const dyn = opts.dynamic === false ? [] : dynamicObstacles(opts.excludeNpc ?? null);
+    const attempt = (navObj, dynList, engineName, isPortalNav = false) => {
+      const res = navObj.findPath({ x: from.x, z: from.z }, { x: goal.x, z: goal.z },
+        { maxNodes: opts.maxNodes ?? 60000, dynamic: dynList, smooth: true });
+      const points = normalizePoints(res?.points);
+      if (!res?.ok || !points.length) return null;
+      const ms = Number.isFinite(res.ms) ? res.ms : performance.now() - t0;
+      const jump = isPortalNav ? splitPortalJump(points) : null;
+      if (jump && !opts.allowPortal) return null; // NPC không dùng portal
+      recordPathMs(ms, true);
+      if (jump) return { ok: true, points: jump.walk, portal: jump.portal,
+        length: pathLengthOf(from, jump.walk), cost: res.cost, ms, engine: engineName };
+      return { ok: true, points,
+        length: Number.isFinite(res.length) ? res.length : pathLengthOf(from, points),
+        cost: res.cost, ms, engine: engineName };
+    };
+    try {
+      // 1) Đi bộ + vật cản động. 2) Vật cản động là thoáng qua: đám đông
+      // bịt kín hành lang thì thử lại không dynamic (steering + repath
+      // khi bị chắn lo phần tránh người) thay vì rơi xuống A* cũ chậm.
+      // 3) Chỉ khi đường bộ thật sự không có mới thử portal fast-travel
+      // (người chơi + online + không bị suppress chống vòng lặp).
+      const found = attempt(nav, dyn, "PathPro")
+        ?? (dyn.length ? attempt(nav, [], "PathPro") : null)
+        ?? (opts.allowPortal && ensurePortalNav()
+          ? attempt(navPortalPro, [], "PathPro+portal", true) : null);
+      if (found) return found;
+      // PathPro báo không có đường: kiểm chứng lại bằng fallback trước
+      // khi kết luận (tránh báo oan nếu lưới PathPro lệch collider).
+    } catch (e) {
+      console.warn("[street-world] PathPro.findPath lỗi — fallback A* nội bộ:", e);
+      navPro = null; navPortalPro = null; pathStats.engine = "fallback-A*-noi-bo";
+    }
+  }
+  const pts = findPathLegacy(from, goal);
+  const ms = performance.now() - t0;
+  if (pts?.length) {
+    recordPathMs(ms, true);
+    return { ok: true, points: pts, length: pathLengthOf(from, pts), ms,
+      engine: "fallback-A*-noi-bo" };
+  }
+  recordPathMs(ms, false);
+  return { ok: false, points: [], length: 0, ms, engine: pathStats.engine,
+    reason: "no-path" };
+}
+/** Tương thích caller cũ: trả mảng waypoint ([] = không có đường). */
+function findPath(from, to, opts) { return findPathResult(from, to, opts).points; }
+/** Đích gần nhất theo chi phí đường thật (PathPro.nearestTarget) —
+ *  shape trả về chưa chốt với đội pathfinding nên nhận diện phòng thủ
+ *  (target trực tiếp / {target} / {index}); không nhận ra -> null để
+ *  caller fallback khoảng cách thẳng. */
+function nearestByPath(from, targets) {
+  const nav = ensureNavPro();
+  if (!nav?.nearestTarget || !targets?.length) return null;
+  try {
+    const res = nav.nearestTarget({ x: from.x, z: from.z }, targets, { dynamic: [] });
+    const t = res?.target ?? res;
+    if (t && typeof t === "object")
+      return targets.find((x) => x === t || (t.id && x.id === t.id) ||
+        (Number.isFinite(t.x) && Math.hypot(x.x - t.x, x.z - t.z) < 0.01)) ?? null;
+    if (Number.isInteger(res?.index)) return targets[res.index] ?? null;
+  } catch { /* fallback khoảng cách thẳng */ }
+  return null;
+}
+
+// ---------------- Auto-walk: trạng thái, tuyến vẽ, hủy, repath ----------------
+let autoDest = null;          // {x,z} đích cuối của auto-walk
+let autoInfo = { length: 0, eta: 0, ms: 0, engine: "" };
+let pendingPortal = null;     // {entry,exit,district,finalDest} chờ tới cổng
+let portalSuppressUntil = 0;  // chống vòng lặp portal khi fastTravel fallback đi bộ
+let repathCooldownUntil = 0, repathCheckTimer = 0, stuckTimer = 0;
+let routeRoot = null, routeDots = [], routeDestMark = null, routeRefreshTimer = 0;
+const ROUTE_DOT_MAX = 140;
+function ensureRouteVisual() {
+  if (routeRoot || !scene || !engine) return;
+  routeRoot = scene.createRootEntity("RouteGuide");
+  for (let i = 0; i < ROUTE_DOT_MAX; i++) {
+    const dot = cyl(routeRoot, engine, "routeDot", 0.3, 0.3, 0.07, 0, -5, 0,
+      [1, 0.78, 0.14], 12, false);
+    dot.isActive = false;
+    routeDots.push(dot);
+  }
+  routeDestMark = cyl(routeRoot, engine, "routeDest", 0.95, 0.95, 0.06, 0, -5, 0,
+    [0.95, 0.35, 0.12], 20, false);
+  routeDestMark.isActive = false;
+}
+/** Chấm sáng trên mặt đất dọc tuyến còn lại (cách nhau ~2.4m) + vòng đích. */
+function layoutRouteDots() {
+  ensureRouteVisual();
+  if (!routeRoot) return;
+  const pts = me && pathQueue.length ? [me.pos, ...pathQueue] : [];
+  let placed = 0, travelled = 0, nextAt = 1.2;
+  for (let i = 0; i + 1 < pts.length && placed < ROUTE_DOT_MAX; i++) {
+    const a = pts[i], b = pts[i + 1], seg = dist2d(a, b);
+    while (seg > 0 && nextAt <= travelled + seg && placed < ROUTE_DOT_MAX) {
+      const d = nextAt - travelled, dot = routeDots[placed++];
+      dot.isActive = true;
+      dot.transform.setPosition(lerp(a.x, b.x, d / seg), 0.07, lerp(a.z, b.z, d / seg));
+      nextAt += 2.4;
+    }
+    travelled += seg;
+  }
+  for (let i = placed; i < ROUTE_DOT_MAX; i++) routeDots[i].isActive = false;
+  if (routeDestMark) {
+    const dest = pendingPortal?.finalDest ?? autoDest;
+    routeDestMark.isActive = !!(dest && (pathQueue.length || pendingPortal));
+    if (dest) routeDestMark.transform.setPosition(dest.x, 0.06, dest.z);
+  }
+}
+function hideRoute() {
+  for (const dot of routeDots) dot.isActive = false;
+  if (routeDestMark) routeDestMark.isActive = false;
+}
+const fmtEta = (sec) => sec < 60 ? `~${Math.max(1, Math.round(sec))} giây`
+  : `~${Math.floor(sec / 60)} phút ${Math.round(sec % 60)} giây`;
+function remainingRouteLength() {
+  return me && pathQueue.length ? pathLengthOf(me.pos, pathQueue) : 0;
+}
+function updateAutoWalkHud() {
+  const el = document.getElementById("sw-autowalk");
+  if (!el) return;
+  const active = !!(pathQueue.length || pendingPortal);
+  el.classList.toggle("hidden", !active);
+  if (!active) return;
+  const len = remainingRouteLength();
+  const eta = len / (autoRun ? 6.4 : 3.1);
+  document.getElementById("sw-autowalk-info").textContent =
+    `🧭 Còn ${Math.round(len)} m · ${fmtEta(eta)}`;
+}
+/** Hủy auto-walk triệt để: tuyến, đích, portal chờ, chấm vẽ, pill HUD.
+ *  Gọi khi: nút ✕ Hủy, chạm joystick, WASD, Esc, teleport, server hiệu
+ *  chỉnh vị trí, hủy đích nav-guide. Không tự xóa đích nav-guide (mũi
+ *  tên) trừ khi caller yêu cầu — xem nút hủy trong wireInput. */
+function cancelAutoWalk() {
+  pathQueue = []; autoRun = false; autoDest = null; pendingPortal = null;
+  navAutoFollow = false;
+  hideRoute(); updateAutoWalkHud();
+}
+/** Tính lại đường tới đích hiện tại khi đoạn sắp đi bị NPC/xe/người
+ *  chắn hoặc kẹt vật. Cooldown 2.5s chống repath liên tục; thất bại
+ *  thì GIỮ tuyến cũ (không hủy, không toast spam). */
+function tryRepath(reason) {
+  if (!autoDest || time < repathCooldownUntil) return false;
+  repathCooldownUntil = time + 2.5;
+  const res = findPathResult(me.pos, autoDest, { dynamic: true,
+    allowPortal: online.connected && !serverMissing && time > portalSuppressUntil });
+  if (!res.ok || !res.points.length) return false;
+  pathQueue = res.points;
+  if (pathQueue.length && dist2d(me.pos, pathQueue[0]) < 0.3) pathQueue.shift();
+  pendingPortal = res.portal
+    ? { ...res.portal, district: districtAt(res.portal.exit.x, res.portal.exit.z).id,
+        finalDest: { ...autoDest } }
+    : null;
+  autoInfo = { length: res.length, eta: res.length / 6.4, ms: res.ms, engine: res.engine };
+  pathStats.repaths++;
+  console.info(`[street-world] repath (${reason}) ${res.engine} ${res.ms.toFixed(1)}ms còn ${Math.round(res.length)}m`);
+  layoutRouteDots(); updateAutoWalkHud();
+  return true;
+}
+/** Đoạn đường sắp đi (tới waypoint + đoạn kế) có bị vật cản động chắn
+ *  trong ~6m phía trước không (khoảng cách điểm-đoạn < r + 0.55). */
+function routeBlockedAhead() {
+  if (!pathQueue.length || !me) return false;
+  const a = me.pos, b = pathQueue[0];
+  const abx = b.x - a.x, abz = b.z - a.z, len2 = abx * abx + abz * abz;
+  if (len2 < 0.04) return false;
+  for (const o of dynamicObstacles()) {
+    if (o.kind === "boat") continue;
+    const t = clamp(((o.x - a.x) * abx + (o.z - a.z) * abz) / len2, 0, 1);
+    if (t * Math.sqrt(len2) > 6) continue; // chỉ quan tâm 6m phía trước
+    const px = a.x + abx * t, pz = a.z + abz * t;
+    if (Math.hypot(o.x - px, o.z - pz) < o.r + 0.55) return true;
+  }
+  return false;
+}
+/** Steering tránh NPC/người khi auto-walk: ưu tiên nav.steer của
+ *  PathPro (shape trả về nhận diện phòng thủ {x,z}|{vx,vz}), không có
+ *  thì lực đẩy tránh cục bộ. Trả hướng đơn vị đã trộn với hướng đích. */
+function steerDirection(desired) {
+  const neighbors = [];
+  for (const npc of npcs) {
+    const d = dist2d(me.pos, npc.pos);
+    if (d < 3.6) neighbors.push({ x: npc.pos.x, z: npc.pos.z, r: 0.45, radius: 0.45,
+      vx: Math.sin(npc.yaw) * npc.speed, vz: Math.cos(npc.yaw) * npc.speed, kind: "npc" });
+  }
+  for (const r of remotes.values())
+    if (dist2d(me.pos, r.pos) < 3.6)
+      neighbors.push({ x: r.pos.x, z: r.pos.z, r: 0.45, radius: 0.45, vx: 0, vz: 0, kind: "player" });
+  if (!neighbors.length) return desired;
+  const nav = ensureNavPro();
+  if (nav?.steer) {
+    try {
+      const s = nav.steer({ x: me.pos.x, z: me.pos.z },
+        { x: desired.x, z: desired.z, vx: desired.x, vz: desired.z }, neighbors);
+      const sx = s?.x ?? s?.vx, sz = s?.z ?? s?.vz;
+      if (Number.isFinite(sx) && Number.isFinite(sz) && Math.hypot(sx, sz) > 0.01) {
+        const l = Math.hypot(sx, sz);
+        const bx = desired.x * 0.35 + (sx / l) * 0.65;
+        const bz = desired.z * 0.35 + (sz / l) * 0.65;
+        const bl = Math.hypot(bx, bz) || 1;
+        return { x: bx / bl, z: bz / bl };
+      }
+    } catch { /* rơi xuống tránh cục bộ */ }
+  }
+  let ax = desired.x, az = desired.z;
+  for (const n of neighbors) {
+    const dx = me.pos.x - n.x, dz = me.pos.z - n.z, d = Math.hypot(dx, dz);
+    if (d > 0.01 && d < 1.7) { const w = (1.7 - d) / 1.7 * 1.1; ax += (dx / d) * w; az += (dz / d) * w; }
+  }
+  const l = Math.hypot(ax, az) || 1;
+  return { x: ax / l, z: az / l };
+}
+/** Cập nhật chấm tuyến + pill mét/ETA định kỳ khi đang auto-walk. */
+function updateRouteVisual(dt) {
+  if (!pathQueue.length && !pendingPortal) return;
+  routeRefreshTimer -= dt;
+  if (routeRefreshTimer > 0) return;
+  routeRefreshTimer = 0.45;
+  layoutRouteDots(); updateAutoWalkHud();
 }
 
 // ---------------- Trạng thái runtime ----------------
@@ -509,10 +903,14 @@ function navDestinations() {
 function suggestQuestTarget() {
   if (!navGuide || !me || questNavDismissed) return;
   if (navGuide.getTarget() && navTargetSource !== "quest") return;
-  const next = DISTRICTS.filter((d) => !explored.has(d.id))
+  const candidates = DISTRICTS.filter((d) => !explored.has(d.id))
     .map((d) => ({ d, dist: Math.hypot(d.x - me.pos.x, d.z - me.pos.z) }))
     .filter(({ dist }) => dist > 6)
-    .sort((a, b) => a.dist - b.dist)[0];
+    .sort((a, b) => a.dist - b.dist);
+  // Gần nhất theo chi phí đường thật (PathPro.nearestTarget) nếu có,
+  // không thì khoảng cách thẳng như cũ.
+  const byPath = nearestByPath(me.pos, candidates.map((c) => c.d));
+  const next = (byPath && candidates.find((c) => c.d.id === byPath.id)) || candidates[0];
   if (!next) {
     if (navTargetSource === "quest") navGuide.clearTarget({ source: "quest-done" });
     return;
@@ -581,7 +979,7 @@ function initNavGuide() {
       navAutoFollow = false;
       if (meta.source === "picker-cancel") {
         questNavDismissed = true;
-        pathQueue = []; autoRun = false;
+        cancelAutoWalk();
       }
     },
     onArrive: () => { navTargetSource = null; suggestQuestTarget(); },
@@ -1078,8 +1476,51 @@ function spawnNpcs() {
     npcs.push(npc);
   }
 }
+let npcPathInFlight = 0;
+function requestNpcPath(npc, target) {
+  // NPC lịch trình dùng A* mới: PathPro.findPathAsync chia khung hình
+  // (tối đa 3 chuyến đang bay, token hủy kết quả cũ) để 40 NPC không
+  // giật; không có async/fallback thì đồng bộ nhưng ngân sách/frame
+  // ở updateNpcs vẫn giới hạn. Không có đường -> đợi rồi bỏ đích này,
+  // không đi thẳng xuyên nhà như bản cũ.
+  const nav = ensureNavPro();
+  const apply = (res) => {
+    npc.pathPending = false;
+    const points = res?.ok ? normalizePoints(res.points) : [];
+    if (points.length) { npc.path = points; return; } // nav đi bộ: không portal
+    const legacy = findPathLegacy(npc.pos, target);
+    if (legacy?.length) npc.path = legacy;
+    else { npc.path = []; npc.waitUntil = time + 2 + Math.random() * 2; }
+  };
+  if (nav?.findPathAsync && npcPathInFlight < 3) {
+    npc.pathPending = true;
+    if (npc.pathTokenObj) npc.pathTokenObj.cancelled = true; // hủy chuyến cũ
+    const tokenObj = (npc.pathTokenObj = { cancelled: false });
+    const gen = (npc.pathToken = (npc.pathToken ?? 0) + 1);
+    npcPathInFlight++;
+    pathStats.npcCalls++;
+    try {
+      const r = nav.findPathAsync({ x: npc.pos.x, z: npc.pos.z },
+        { x: target.x, z: target.z },
+        { token: tokenObj, smooth: true,
+          dynamic: me ? [{ x: me.pos.x, z: me.pos.z, r: 0.45 }] : [] });
+      if (r?.then) {
+        r.then((res) => { npcPathInFlight--; if (npc.pathToken === gen && !tokenObj.cancelled) apply(res); })
+         .catch(() => { npcPathInFlight--; if (npc.pathToken === gen) apply(null); });
+        return;
+      }
+      npcPathInFlight--;
+      apply(r);
+      return;
+    } catch { npcPathInFlight--; npc.pathPending = false; /* rơi xuống đồng bộ */ }
+  }
+  pathStats.npcCalls++;
+  const res = findPathResult(npc.pos, target, { dynamic: false, excludeNpc: npc });
+  if (res.ok && res.points.length) npc.path = res.points;
+  else { npc.path = []; npc.waitUntil = time + 2 + Math.random() * 2; }
+}
 function updateNpcs(dt) {
-  let pathBudget = 2; // tối đa 2 lần A* NPC mỗi frame, tránh khựng
+  let pathBudget = 2; // tối đa 2 lần khởi động A* NPC mỗi frame, tránh khựng
   for (const npc of npcs) {
     const dMe = dist2d(npc.pos, me.pos);
     // Pooling/LOD: NPC xa > 70m ẩn mesh + nhãn, chỉ cập nhật lịch trình thô.
@@ -1092,13 +1533,14 @@ function updateNpcs(dt) {
     }
     if (time < npc.waitUntil) { npc.speed = 0; }
     else {
-      if (!npc.path.length && pathBudget-- <= 0) { npc.speed = 0; }
+      if (npc.pathPending) { npc.speed = 0; }
+      else if (!npc.path.length && pathBudget-- <= 0) { npc.speed = 0; }
       else if (!npc.path.length) {
         const dest = npc.route[npc.routeIdx % npc.route.length];
         const target = freePoint(dest.x + (Math.sin(npc.routeIdx * 12.9 + npc.pos.x) * 7),
           dest.z + (Math.cos(npc.routeIdx * 7.7 + npc.pos.z) * 7));
-        npc.path = findPath(npc.pos, target);
         npc.routeIdx++;
+        requestNpcPath(npc, target);
       }
       const wp = npc.path[0];
       if (wp) {
@@ -1106,7 +1548,13 @@ function updateNpcs(dt) {
         if (d < 0.45) npc.path.shift();
         else {
           const sp = 1.55;
-          const dx = ((wp.x - npc.pos.x) / d) * sp * dt, dz = ((wp.z - npc.pos.z) / d) * sp * dt;
+          let dx = ((wp.x - npc.pos.x) / d) * sp * dt, dz = ((wp.z - npc.pos.z) / d) * sp * dt;
+          for (const other of npcs) { // tách nhẹ khỏi NPC kề bên (<0.9m)
+            if (other === npc || !other.visible) continue;
+            const ox = npc.pos.x - other.pos.x, oz = npc.pos.z - other.pos.z;
+            const od = Math.hypot(ox, oz);
+            if (od > 0.01 && od < 0.9) { dx += (ox / od) * 0.5 * dt; dz += (oz / od) * 0.5 * dt; }
+          }
           npc.pos = moveActorPos(npc.pos, dx, dz);
           npc.speed = sp;
           faceToward(npc, wp.x, wp.z, dt, 8);
@@ -1326,17 +1774,42 @@ function updatePlayer(dt) {
   const running = keys.has("shift") || autoRun || Math.hypot(ix, iz) > 0.92;
   let vx = 0, vz = 0;
   if (manual) {
-    pathQueue = []; autoRun = false; navAutoFollow = false;
+    if (pathQueue.length || pendingPortal) cancelAutoWalk(); // WASD/joystick dừng auto-walk
+    navAutoFollow = false;
     const len = Math.hypot(ix, iz);
     const nx = ix / Math.max(1, len), nz = iz / Math.max(1, len); // diagonal chuẩn hóa
     vx = fwd.x * nz + right.x * nx;
     vz = fwd.z * nz + right.z * nx;
   } else if (pathQueue.length) {
+    // Repath khi đoạn sắp đi bị NPC/xe/người chắn (cooldown trong tryRepath)
+    repathCheckTimer -= dt;
+    if (repathCheckTimer <= 0) {
+      repathCheckTimer = 0.6;
+      if (routeBlockedAhead()) tryRepath("bi-chan");
+    }
     const wp = pathQueue[0];
     const d = dist2d(me.pos, wp);
     if (d < 0.4) pathQueue.shift();
-    else { vx = (wp.x - me.pos.x) / d; vz = (wp.z - me.pos.z) / d; }
-    if (!pathQueue.length) autoRun = false;
+    else {
+      const dir = steerDirection({ x: (wp.x - me.pos.x) / d, z: (wp.z - me.pos.z) / d });
+      vx = dir.x; vz = dir.z;
+    }
+    if (!pathQueue.length) {
+      autoRun = false;
+      if (pendingPortal) {
+        // Tới cổng portal: fast-travel THẬT qua server (phí/khóa server
+        // quyết), xong tính đường tiếp tới đích cuối. Chống vòng lặp
+        // khi fastTravel fallback đi bộ bằng portalSuppressUntil.
+        const pp = pendingPortal; pendingPortal = null;
+        portalSuppressUntil = time + 25;
+        hideRoute(); updateAutoWalkHud();
+        void (async () => {
+          await fastTravel(pp.district);
+          if (me && Math.hypot(pp.finalDest.x - me.pos.x, pp.finalDest.z - me.pos.z) > 4)
+            moveToPoint(pp.finalDest.x, pp.finalDest.z, true, { quiet: true });
+        })();
+      } else { autoDest = null; hideRoute(); updateAutoWalkHud(); }
+    }
   }
   const targetSpeed = (vx || vz) ? (running ? 6.4 : 3.1) : 0;
   // Smoothing vận tốc (tăng/giảm tốc mượt, không giật)
@@ -1359,12 +1832,13 @@ function updatePlayer(dt) {
       emitHrAction({ action: "move", distance: +movedDistance.toFixed(2),
         x: +me.pos.x.toFixed(2), z: +me.pos.z.toFixed(2) });
     }
-    if (Math.hypot(me.pos.x - before.x, me.pos.z - before.z) < me.speed * dt * 0.15 && pathQueue.length) {
-      // Kẹt vào vật khi auto-path: tính lại đường 1 lần rồi bỏ nếu vẫn kẹt.
-      const dest = pathQueue[pathQueue.length - 1];
-      pathQueue = findPath(me.pos, dest);
-      if (pathQueue.length && dist2d(me.pos, pathQueue[0]) < 0.3) pathQueue.shift();
-    }
+    if (pathQueue.length && me.speed > 0.5 &&
+        Math.hypot(me.pos.x - before.x, me.pos.z - before.z) < me.speed * dt * 0.15) {
+      // Kẹt vào vật/NPC khi auto-walk: đủ 0.5s mới repath (cooldown
+      // 2.5s trong tryRepath), repath hỏng thì giữ tuyến cũ.
+      stuckTimer += dt;
+      if (stuckTimer > 0.5) { stuckTimer = 0; tryRepath("ket-vat"); }
+    } else stuckTimer = 0;
   }
   me.anim = time < me.emoteUntil ? me.anim : me.speed > 3.4 ? "Run" : me.speed > 0.15 ? "Walk" : "Idle";
   if (me.speed > 0.6) {
@@ -1373,17 +1847,35 @@ function updatePlayer(dt) {
   }
   syncPlayerVisual(dt);
 }
-function moveToPoint(x, z, run = true) {
+function moveToPoint(x, z, run = true, opts = {}) {
+  if (!me) return 0;
   const dest = freePoint(x, z);
-  pathQueue = findPath(me.pos, dest);
+  const res = findPathResult(me.pos, dest, { dynamic: true,
+    allowPortal: online.connected && !serverMissing && time > portalSuppressUntil });
+  if (!res.ok || !res.points.length) {
+    cancelAutoWalk();
+    if (!opts.quiet)
+      toast("🚫 Không tìm thấy đường tới điểm đó — thử chạm điểm gần đường/khu trống hơn.", 4400);
+    return 0;
+  }
+  pathQueue = res.points;
+  if (pathQueue.length && dist2d(me.pos, pathQueue[0]) < 0.3) pathQueue.shift();
   autoRun = run;
-  return pathQueue.length;
+  autoDest = { ...dest };
+  autoInfo = { length: res.length, eta: res.length / (run ? 6.4 : 3.1),
+    ms: res.ms, engine: res.engine };
+  pendingPortal = res.portal
+    ? { ...res.portal, district: districtAt(res.portal.exit.x, res.portal.exit.z).id,
+        finalDest: { ...dest } }
+    : null;
+  layoutRouteDots(); updateAutoWalkHud();
+  return Math.max(pathQueue.length, pendingPortal ? 1 : 0);
 }
 function teleportTo(districtId) {
   const d = DISTRICT_BY_ID[districtId];
   if (!d) return false;
   me.pos = freePoint(d.x, d.z + 6);
-  pathQueue = []; autoRun = false;
+  cancelAutoWalk();
   cam.follow = { ...me.pos };
   updateChunks(true);
   onEnterDistrict(d, true);
@@ -1495,7 +1987,7 @@ function sendSwMove(force = false) {
     const px = res?.pos?.x ?? res?.x, pz = res?.pos?.z ?? res?.z;
     if (res?.corrected && typeof px === "number" && typeof pz === "number") {
       me.pos = freePoint(px, pz); // server sửa vị trí (chống tốc độ bất thường)
-      pathQueue = [];
+      cancelAutoWalk();
       toast("🛰️ Server đã hiệu chỉnh vị trí của bạn.", 3200);
     }
   });
@@ -1537,7 +2029,7 @@ async function fastTravel(districtId) {
     const res = await swCall("swFastTravel", { district: districtId, txId: txId() });
     if (res?.ok) {
       if (typeof res.cash === "number") { store.s.cash = res.cash; store.save(); }
-      if (res.pos) { me.pos = freePoint(res.pos.x, res.pos.z + 6); cam.follow = { ...me.pos }; pathQueue = []; updateChunks(true); onEnterDistrict(d, true); }
+      if (res.pos) { me.pos = freePoint(res.pos.x, res.pos.z + 6); cam.follow = { ...me.pos }; cancelAutoWalk(); updateChunks(true); onEnterDistrict(d, true); }
       else teleportTo(districtId);
       toast(`🌀 Dịch chuyển tới ${d.emoji} ${d.name}${res.charged ? ` — phí ${fmt(res.charged)} (server)` : " — miễn phí"}`, 5200);
       closePanel(); renderHud();
@@ -1646,6 +2138,22 @@ function drawMapCanvas(cv, big) {
     ctx.lineWidth = r.kind === "main" ? (big ? 5 : 2.4) : r.kind === "sub" ? (big ? 3.4 : 1.6) : 1;
     ctx.beginPath(); ctx.moveTo(sx(r.x1), sz(r.z1)); ctx.lineTo(sx(r.x2), sz(r.z2)); ctx.stroke();
   }
+  // Tuyến auto-walk A* (minimap + bản đồ lớn cùng vẽ): viền trắng + lõi cam
+  if (me && pathQueue.length) {
+    const route = [me.pos, ...pathQueue];
+    for (const [style, width] of [["rgba(255,255,255,.95)", big ? 7 : 4.5],
+        ["#ff7a1a", big ? 4 : 2.6]]) {
+      ctx.strokeStyle = style; ctx.lineWidth = width;
+      ctx.lineJoin = "round"; ctx.lineCap = "round";
+      ctx.beginPath();
+      route.forEach((pt, i) => i ? ctx.lineTo(sx(pt.x), sz(pt.z)) : ctx.moveTo(sx(pt.x), sz(pt.z)));
+      ctx.stroke();
+    }
+    const dest = pendingPortal?.finalDest ?? autoDest ?? pathQueue[pathQueue.length - 1];
+    ctx.fillStyle = "#ff7a1a";
+    ctx.beginPath(); ctx.arc(sx(dest.x), sz(dest.z), big ? 7 : 4.5, 0, 6.29); ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+  }
   // Marker: shop/quest/fast-travel
   for (const it of interactables) {
     ctx.font = `${big ? 15 : 9}px sans-serif`;
@@ -1745,7 +2253,15 @@ function updateMinimap(dt) {
   minimapTimer = 0.25;
   drawMapCanvas($("sw-minimap"), false);
   const cs = chunkStats();
-  $("sw-debug").textContent = `chunk ${cs.active}/${cs.total} · ${cs.meshes} mesh · ${fpsValue}fps`;
+  const avgMs = pathStats.calls ? pathStats.totalMs / pathStats.calls : 0;
+  let cacheNote = "";
+  try {
+    const c = navPro?.cacheStats?.();
+    if (c && typeof c === "object")
+      cacheNote = ` cache:${c.hits ?? c.size ?? c.entries ?? ""}${c.misses != null ? `/${c.misses}` : ""}`;
+  } catch { /* cacheStats chưa sẵn */ }
+  $("sw-debug").textContent = `chunk ${cs.active}/${cs.total} · ${cs.meshes} mesh · ${fpsValue}fps` +
+    ` · A* ${pathStats.engine} ${pathStats.lastMs.toFixed(1)}ms avg${avgMs.toFixed(1)} rp${pathStats.repaths}${cacheNote}`;
 }
 function addChat(name, text) {
   const log = $("sw-chat-log");
@@ -1806,12 +2322,18 @@ function wireInput() {
     }
     const k = e.key.toLowerCase();
     keys.add(k === " " ? "space" : k);
+    // WASD/mũi tên: tự lái tay -> dừng auto-walk ngay (không đợi frame sau)
+    if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k) &&
+        (pathQueue.length || pendingPortal)) cancelAutoWalk();
     if (e.repeat) return;
     if (k === "e") interactNearest();
     else if (k === " ") { e.preventDefault(); playEmote("Wave"); }
     else if (k === "m") openWorldMap();
     else if (k === "q") openQuestPanel();
-    else if (k === "escape") { closePanel(); toggleChat(false); }
+    else if (k === "escape") {
+      closePanel(); toggleChat(false);
+      if (pathQueue.length || pendingPortal) { cancelAutoWalk(); toast("🧭 Đã hủy đi tự động.", 2200); }
+    }
   });
   window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase() === " " ? "space" : e.key.toLowerCase()));
   window.addEventListener("blur", () => keys.clear());
@@ -1867,7 +2389,7 @@ function wireInput() {
     if (!quick) return;
     const hit = pickRemote(e.clientX, e.clientY);
     if (hit) {
-      pathQueue = [];
+      cancelAutoWalk();
       openInteractPlayer(hit.r.name, { x: e.clientX, y: e.clientY }, hit.r.presence);
       return;
     }
@@ -1909,6 +2431,9 @@ function wireInput() {
   joyEl.addEventListener("pointerdown", (e) => {
     if (joyId !== null) return; // ngón 2 không cướp joystick, để bấm nút
     e.preventDefault();
+    // Chạm joystick = tự lái -> dừng auto-walk ngay (giữ nguyên cơ chế
+    // joystick cũ: ngón 2 không cướp, vùng chết tâm, BÁN luôn hiện).
+    if (pathQueue.length || pendingPortal) cancelAutoWalk();
     joyId = e.pointerId; joy.active = true;
     try { joyEl.setPointerCapture(e.pointerId); } catch { /* bỏ qua */ }
     joyMove(e);
@@ -1954,6 +2479,11 @@ function wireInput() {
   $("sw-chat-close").onclick = () => toggleChat(false);
   $("sw-chat-send").onclick = sendChat;
   $("sw-panel-close").onclick = closePanel;
+  $("sw-autowalk-cancel").onclick = () => {
+    cancelAutoWalk();
+    navGuide?.clearTarget({ source: "autowalk-cancel" });
+    toast("🧭 Đã hủy đi tự động.", 2200);
+  };
   $("sw-act-interact").onclick = interactNearest;
   $("sw-act-map").onclick = openWorldMap;
   document.querySelectorAll("#sw-actions [data-emote]").forEach((b) => {
@@ -1983,6 +2513,7 @@ function wireInput() {
 
 // ---------------- Vòng lặp chính ----------------
 let labelTimer = 0, fpsValue = 0, fpsAcc = 0, fpsFrames = 0, quality = 2, qualityTimer = 0;
+let dynSyncTimer = 1;
 function applyQuality() {
   if (!engine || !scene) return;
   try {
@@ -2015,10 +2546,23 @@ function update(dtRaw) {
   // user chưa tự lái tay — manual đã tắt navAutoFollow ở updatePlayer).
   navFollowTimer -= dt;
   if (navAutoFollow && navFollowTimer <= 0) {
-    navFollowTimer = 1.5;
+    navFollowTimer = 0.8;
     const t = navGuide?.getTarget();
-    if (t?.kind === "player" && Math.hypot(t.x - me.pos.x, t.z - me.pos.z) > 4)
-      moveToPoint(t.x, t.z, true);
+    // Đích người chơi di động: họ dời >3m khỏi đích tuyến hiện tại (hoặc
+    // tuyến đã hết mà còn xa) -> tính lại đường lặng lẽ, không toast spam.
+    if (t?.kind === "player" && Math.hypot(t.x - me.pos.x, t.z - me.pos.z) > 4 &&
+        (!autoDest || Math.hypot(t.x - autoDest.x, t.z - autoDest.z) > 3 || !pathQueue.length))
+      moveToPoint(t.x, t.z, true, { quiet: true });
+  }
+  updateRouteVisual(dt);
+  // Đồng bộ lớp vật cản động cấp nav (xe traffic nếu có/thuyền/người
+  // chơi khác) mỗi 2.5s cho NPC async + lineOfSight; NPC đông đưa theo
+  // từng lần tìm đường người chơi qua opts.dynamic (tránh NPC tự chặn).
+  dynSyncTimer -= dt;
+  if (dynSyncTimer <= 0) {
+    dynSyncTimer = 2.5;
+    try { ensureNavPro()?.setDynamicObstacles?.(
+      dynamicObstacles().filter((o) => o.kind !== "npc")); } catch { /* PathPro lỗi -> fallback */ }
   }
   updateOcclusion(dt);
   updateMinimap(dt);
@@ -2133,11 +2677,24 @@ async function boot() {
       navDestinations: navGuide?.getDestinations().length ?? 0,
       navPlayers: navGuide?.getPlayers().length ?? 0,
       cash: store.s.cash, level: store.s.level, fps: fpsValue, quality, audio: audioStateSafe(),
+      pathfind: { engine: pathStats.engine, calls: pathStats.calls, fails: pathStats.fails,
+        npcCalls: pathStats.npcCalls, npcInFlight: npcPathInFlight,
+        lastMs: +pathStats.lastMs.toFixed(2),
+        avgMs: +(pathStats.calls ? pathStats.totalMs / pathStats.calls : 0).toFixed(2),
+        maxMs: +pathStats.maxMs.toFixed(2), repaths: pathStats.repaths,
+        autoDest, routeLength: +remainingRouteLength().toFixed(1),
+        eta: +(remainingRouteLength() / 6.4).toFixed(1),
+        pendingPortal: !!pendingPortal,
+        routeDots: routeDots.filter((d) => d.isActive).length },
     }),
     teleport: (districtId) => teleportTo(districtId),
     nav: () => navGuide,
     openNavPicker: () => navGuide?.openPicker(),
     moveTo: (x, z) => moveToPoint(x, z, true),
+    cancelAutoWalk: () => { cancelAutoWalk(); return pathQueue.length; },
+    findPath: (x, z) => findPathResult(me.pos, { x, z }, { dynamic: true }),
+    navPro: () => ensureNavPro(),
+    dynamicObstacles: () => dynamicObstacles(),
     setAnim: (name) => { playEmote(name); return me.anim; },
     chunks: () => chunkStats(),
     sw: (action, payload) => swCall(action, payload ?? {}),

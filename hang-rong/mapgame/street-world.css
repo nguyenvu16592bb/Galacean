@@ -105,6 +105,19 @@ body { display: flex; flex-direction: column; }
   text-shadow: 0 1px 4px rgba(0,0,0,.8); white-space: nowrap; pointer-events: none; }
 @media (max-width: 700px) { #sw-keys-hint { display: none; } }
 
+/* ---- Auto-walk A*: pill mét/ETA + nút hủy (trên action bar, không che
+   joystick trái / BÁN phải; container không chặn chạm canvas) ---- */
+#sw-autowalk { position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(58px + env(safe-area-inset-bottom)); z-index: 24; pointer-events: none;
+  display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 16px);
+  background: rgba(28,20,12,.86); border: 1.5px solid rgba(255,180,60,.85); color: #fff;
+  border-radius: 999px; padding: 5px 6px 5px 13px; font-size: 12.5px; font-weight: 800;
+  white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+#sw-autowalk-info { color: #ffe066; overflow: hidden; text-overflow: ellipsis; }
+#sw-autowalk-cancel { pointer-events: auto; background: #e8322a; color: #fff; font-weight: 900;
+  font-size: 12.5px; border-radius: 999px; padding: 7px 13px; }
+#sw-autowalk-cancel:active { transform: scale(.94); }
+
 /* ---- Chat ẩn mặc định ---- */
 #sw-chat { position: absolute; left: 8px; bottom: calc(186px + env(safe-area-inset-bottom)); z-index: 32;
   width: min(320px, calc(100vw - 90px)); background: rgba(28,20,12,.92); border-radius: 16px;

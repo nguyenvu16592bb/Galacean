@@ -57,6 +57,16 @@
  *                    đã gọi update() mỗi frame thì truyền false.
  *   showButton       mặc định true: hiện nút 🧭 nổi. Host tự có nút riêng
  *                    thì truyền false và tự gọi openPicker().
+ *   getRouteDistance(target, pos) -> { ok, meters, etaSec?, fallback?,
+ *                    reason? } | number | null. Có thì nhãn/picker hiện mét
+ *                    THEO TUYẾN A* + ETA; ok:false (reason khác
+ *                    "no-pathpro") hiện "🚧 không có đường"; null/fallback
+ *                    hiện mét chim bay kèm ghi rõ "(chim bay)".
+ *   getNextWaypoint(target, pos) -> { x, z } | null: mũi tên chỉ theo
+ *                    waypoint A* kế tiếp thay vì thẳng tới đích.
+ *   routeSpeed       m/s để tính ETA (mặc định 3.6).
+ *   onSetTarget/onClearTarget: host dùng để auto-walk A* (createAutoWalker
+ *                    bên dưới) khi bấm đích trong picker/tutorial "Đi tới".
  *   nearRadius       mét, mặc định 10: trong khoảng này mũi tên/nhãn đổi
  *                    màu + nhấp nháy.
  *   playerInteractRadius  mét, mặc định 3: khoảng hiện nút Tương tác khi
@@ -155,6 +165,18 @@ const CSS = `
   background:rgba(16,84,44,.94);color:#fff;font-weight:900;font-size:13.5px;
   border-radius:14px;padding:9px 16px;box-shadow:0 8px 22px rgba(0,0,0,.4);text-align:center}
 .hr-nav-hidden{display:none!important}
+.hr-path-chip{position:fixed;left:50%;transform:translateX(-50%);
+  bottom:calc(148px + env(safe-area-inset-bottom));z-index:22;pointer-events:none;
+  background:rgba(28,20,12,.86);color:#fff;border:1.5px solid rgba(255,224,102,.85);
+  border-radius:999px;padding:5px 13px;font-size:12.5px;font-weight:800;
+  white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis;
+  box-shadow:0 5px 16px rgba(0,0,0,.4)}
+.hr-path-chip b{color:#ffe066}
+.hr-path-dot{position:fixed;left:0;top:0;width:11px;height:11px;margin:-5px 0 0 -5px;
+  border-radius:50%;background:#ffe066;border:2px solid rgba(180,84,30,.9);
+  pointer-events:none;z-index:20;box-shadow:0 2px 6px rgba(0,0,0,.45)}
+.hr-path-dot.hr-path-final{width:16px;height:16px;margin:-8px 0 0 -8px;
+  background:#2ee66b;border-color:#147a3e}
 `;
 
 const KIND_LABEL = {
@@ -185,6 +207,460 @@ export function formatNavDistance(m) {
 }
 
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
+
+// =====================================================================
+// A* PATHFINDING (mapgame/pathfind-pro.js — window.PathPro, đội khác làm)
+// Helper dùng chung cho index/city-pro/place: host chỉ cấp colliders sẵn
+// có của trang + cách đặt moveTarget, helper lo tìm tuyến async, đi theo
+// waypoint, chấm tuyến trên mặt đất, nhãn mét/ETA, hủy khi chạm joystick/
+// phím (host tự null moveTarget khi input tay — walker phát hiện), tái
+// tính khi đích người chơi di chuyển / kẹt / vật cản động thay đổi.
+// PathPro chưa nạp được (404/chưa xong) -> fallback đi thẳng + ghi rõ
+// "chim bay", KHÔNG phá trang. Có PathPro mà không có đường -> toast rõ.
+// =====================================================================
+
+/** isBlocked(x,z,r) từ danh sách collider {kind:"aabb"|"circle"} sẵn có
+ *  của các trang (dist/world/collision.js + extra từng trang). */
+export function collidersBlocked(getColliders) {
+  return (x, z, r = 0.32) => {
+    const list = typeof getColliders === "function" ? getColliders() : getColliders;
+    if (!Array.isArray(list)) return false;
+    for (const c of list) {
+      if (!c) continue;
+      if (c.kind === "aabb") {
+        const nx = Math.max(c.minX, Math.min(x, c.maxX));
+        const nz = Math.max(c.minZ, Math.min(z, c.maxZ));
+        if ((x - nx) ** 2 + (z - nz) ** 2 < r * r) return true;
+      } else if (finite(c.x) && finite(c.z)) {
+        const rr = r + (finite(c.r) ? c.r : 0);
+        if ((x - c.x) ** 2 + (z - c.z) ** 2 < rr * rr) return true;
+      }
+    }
+    return false;
+  };
+}
+
+function normalizePoints(points) {
+  if (!Array.isArray(points)) return [];
+  return points.map((p) => Array.isArray(p) ? { x: p[0], z: p[1] }
+    : { x: p?.x, z: p?.z }).filter((p) => finite(p.x) && finite(p.z));
+}
+function polylineLength(from, points) {
+  let len = 0, prev = from;
+  for (const p of points) { len += Math.hypot(p.x - prev.x, p.z - prev.z); prev = p; }
+  return len;
+}
+function normalizePathResult(res, from) {
+  if (!res || typeof res !== "object") return { ok: false, points: [], reason: "empty" };
+  const points = normalizePoints(res.points ?? res.path ?? res.waypoints);
+  const ok = res.ok !== false && points.length > 0;
+  return { ...res, ok, points,
+    length: finite(res.length) ? res.length : polylineLength(from, points),
+    reason: res.reason ?? (ok ? undefined : "no-path") };
+}
+
+/**
+ * Bọc window.PathPro.createNav cho 1 trang. Nav được dựng lười và DỰNG LẠI
+ * khi chữ ký collider đổi (đổi khu, sạp mới, vật Build Mode đặt/xóa…) vì
+ * lưới A* có thể đã nướng sẵn lúc createNav — không tin isBlocked live.
+ * opts: { minX,minZ,maxX,maxZ, cell?, radius?, getColliders | isBlocked,
+ *         costAt?, portals? }
+ */
+export function createPathNav(opts = {}) {
+  const isBlocked = typeof opts.isBlocked === "function" ? opts.isBlocked
+    : collidersBlocked(opts.getColliders);
+  let nav = null, sig = "", dynamic = [], version = 0, lastError = null;
+  let distCache = null; // {key, at, value}
+  const colliderSig = () => {
+    const list = typeof opts.getColliders === "function" ? opts.getColliders() : null;
+    if (!Array.isArray(list)) return "static";
+    let h = list.length * 7919;
+    for (const c of list) {
+      if (!c) continue;
+      const a = Math.round((c.minX ?? c.x ?? 0) * 20), b = Math.round((c.minZ ?? c.z ?? 0) * 20);
+      const d = Math.round((c.maxX ?? c.r ?? 0) * 20), e = Math.round((c.maxZ ?? 0) * 20);
+      h = ((h * 31 + a) * 31 + b) | 0; h = ((h * 31 + d) * 31 + e) | 0;
+    }
+    return `${list.length}:${h}`;
+  };
+  const dynamicSig = () => dynamic.map((d) =>
+    `${Math.round(d.x * 10)},${Math.round(d.z * 10)},${Math.round((d.r ?? 0) * 10)}`).join(";");
+  function ensure() {
+    if (typeof window === "undefined" || !window.PathPro?.createNav) return null;
+    const s = `${colliderSig()}|${dynamicSig()}`;
+    if (nav && s === sig) return nav;
+    try {
+      nav = window.PathPro.createNav({
+        minX: opts.minX, minZ: opts.minZ, maxX: opts.maxX, maxZ: opts.maxZ,
+        cell: opts.cell ?? 0.5, isBlocked, costAt: opts.costAt,
+        portals: opts.portals, radius: opts.radius ?? 0.32,
+      });
+      sig = s; version++; distCache = null; lastError = null;
+      if (dynamic.length) try { nav.setDynamicObstacles?.(dynamic); } catch { /* API phụ */ }
+    } catch (e) { lastError = e; nav = null; }
+    return nav;
+  }
+  function findPath(from, to, o = {}) {
+    const n = ensure();
+    if (!n) return { ok: false, points: [], length: 0, reason: "no-pathpro" };
+    try { return normalizePathResult(n.findPath(from, to, { smooth: true, ...o }), from); }
+    catch (e) { lastError = e; return { ok: false, points: [], length: 0, reason: "error" }; }
+  }
+  async function findPathAsync(from, to, o = {}) {
+    const n = ensure();
+    if (!n) return { ok: false, points: [], length: 0, reason: "no-pathpro" };
+    if (typeof n.findPathAsync === "function") {
+      try {
+        const res = await Promise.race([
+          Promise.resolve(n.findPathAsync(from, to, { smooth: true, ...o })),
+          new Promise((r) => setTimeout(() => r("__timeout"), 1500)),
+        ]);
+        if (res && res !== "__timeout" && typeof res === "object")
+          return normalizePathResult(res, from);
+      } catch (e) { lastError = e; /* rơi xuống sync */ }
+    }
+    // Nhường 1 nhịp cho khung hình vẽ trước khi tính sync (lưới nhỏ).
+    await new Promise((r) => setTimeout(r, 0));
+    return findPath(from, to, o);
+  }
+  /** Đích tới được gần nhất theo đường. Trả {target,length,points,raw} hoặc
+   *  null nếu API không diễn giải được (host tự tính từng đích). */
+  function nearestTarget(from, targets, o = {}) {
+    const n = ensure();
+    if (!n || typeof n.nearestTarget !== "function" || !targets?.length) return null;
+    try {
+      const raw = n.nearestTarget(from, targets, o);
+      if (!raw || typeof raw !== "object") return null;
+      let target = raw.target ?? raw.item ?? raw.dest ?? null;
+      if (!target && Number.isInteger(raw.index)) target = targets[raw.index];
+      if (!target && raw.id != null) target = targets.find((t) => String(t.id) === String(raw.id));
+      if (!target && finite(raw.x) && finite(raw.z))
+        target = targets.find((t) => Math.hypot(t.x - raw.x, t.z - raw.z) < 0.01) ?? null;
+      if (!target) return null;
+      const points = normalizePoints(raw.path?.points ?? raw.points ?? raw.path);
+      return { target, raw, points,
+        length: finite(raw.path?.length) ? raw.path.length
+          : finite(raw.length) ? raw.length
+          : points.length ? polylineLength(from, points)
+          : Math.hypot(target.x - from.x, target.z - from.z) };
+    } catch (e) { lastError = e; return null; }
+  }
+  /** Mét theo tuyến (cache theo ô 1m + version collider) cho nhãn nav. */
+  function routeDistance(from, to) {
+    if (!ensure()) return null;
+    const key = `${version}|${Math.round(from.x)},${Math.round(from.z)}|` +
+      `${Math.round(to.x * 2)},${Math.round(to.z * 2)}`;
+    if (distCache?.key === key && Date.now() - distCache.at < 4000) return distCache.value;
+    const r = findPath(from, to);
+    const value = r.ok ? { ok: true, meters: r.length, points: r.points }
+      : { ok: false, meters: null, reason: r.reason };
+    distCache = { key, at: Date.now(), value };
+    return value;
+  }
+  return {
+    ensure, findPath, findPathAsync, nearestTarget, routeDistance, isBlocked,
+    ready: () => Boolean(ensure()),
+    version: () => version,
+    lastError: () => lastError,
+    invalidate() { sig = ""; version++; distCache = null; },
+    setDynamicObstacles(list) {
+      dynamic = (Array.isArray(list) ? list : [])
+        .filter((d) => d && finite(d.x) && finite(d.z))
+        .map((d) => ({ x: d.x, z: d.z, r: finite(d.r) ? d.r : 0.42, label: d.label }));
+      // Chữ ký đổi -> ensure() dựng lại nav + forward setDynamicObstacles.
+      try { ensure(); } catch { /* bỏ qua */ }
+    },
+  };
+}
+
+/**
+ * Auto-walk theo tuyến A*: host cấp getPos/setTarget/getTarget (moveTarget
+ * sẵn có của trang), walker đặt từng waypoint, vẽ chấm tuyến + chip
+ * "còn X m · ~Ys", hủy khi host null moveTarget do input tay/joystick,
+ * tái tính khi đích di động (follow) dời xa hoặc nhân vật kẹt.
+ * opts: { getPos, setTarget(p|null), getTarget, pathNav, toast?, speed?,
+ *         screenOf?(x,y,z)->{x,y}px, canWalk?()->bool,
+ *         watchExternal? (click mặt đất của host đặt moveTarget thẳng ->
+ *         walker nhận làm đích và reroute A*) }
+ */
+export function createAutoWalker(opts = {}) {
+  ensureStyle();
+  const getPos = opts.getPos, setTarget = opts.setTarget, getTarget = opts.getTarget;
+  const pathNav = opts.pathNav ?? null;
+  const speed = finite(opts.speed) && opts.speed > 0 ? opts.speed : 3.6;
+  const toast = typeof opts.toast === "function" ? opts.toast : () => {};
+  let route = null, token = 0, destroyed = false, frame = 0, rafId = 0;
+  let chip = null, dots = [];
+  if (typeof document !== "undefined") {
+    chip = document.createElement("div");
+    chip.className = "hr-path-chip hr-nav-hidden";
+    document.body.appendChild(chip);
+    for (let i = 0; i < 36; i++) {
+      const d = document.createElement("div");
+      d.className = "hr-path-dot hr-nav-hidden";
+      document.body.appendChild(d);
+      dots.push(d);
+    }
+  }
+  const hideFx = () => {
+    chip?.classList.add("hr-nav-hidden");
+    for (const d of dots) d.classList.add("hr-nav-hidden");
+  };
+  const remaining = () => {
+    if (!route) return 0;
+    const pos = getPos?.(); if (!pos) return route.length ?? 0;
+    return polylineLength(pos, route.points.slice(route.idx));
+  };
+  function clearRoute() { route = null; hideFx(); }
+  function cancel(reason = "cancel", stop = true) {
+    token++;
+    if (route && stop) { try { setTarget?.(null); } catch { /* bỏ qua */ } }
+    clearRoute();
+    return reason;
+  }
+  async function plan(dest, wopts, myToken, isReplan) {
+    const pos = getPos?.();
+    if (!pos) return;
+    route.planning = true;
+    const avoid = route.stuckAvoid; route.stuckAvoid = null;
+    const res = pathNav ? await pathNav.findPathAsync(pos, dest,
+      { allowPartial: true, ...(avoid ? { dynamic: [avoid] } : {}) })
+      : { ok: false, points: [], reason: "no-pathpro" };
+    if (destroyed || myToken !== token || !route) return;
+    route.planning = false;
+    route.lastPlanAt = Date.now();
+    if (!res.ok && res.reason !== "no-pathpro") {
+      // Có A* mà không có đường: báo rõ, không đi thẳng vào vật cản/đứng im.
+      const label = route.label;
+      const partial = res.points?.length > 1 ? res.points : null;
+      if (!partial) {
+        const onFail = route.onFail;
+        clearRoute();
+        try { setTarget?.(null); } catch { /* bỏ qua */ }
+        toast(`🚧 Không có đường tới ${label} — thử điểm khác nhé!`, 4200);
+        try { onFail?.(res); } catch { /* bỏ qua */ }
+        return;
+      }
+      route.points = partial; route.idx = 0; route.partial = true;
+      toast(`🚧 Chỉ đi được một đoạn tới gần ${label} thôi!`, 4200);
+    } else if (!res.ok) {
+      route.points = [{ x: dest.x, z: dest.z }]; route.idx = 0;
+      route.fallback = true; // chưa có PathPro: đi thẳng như cũ, ghi rõ
+    } else {
+      route.points = res.points.slice(); route.idx = 0; route.fallback = false;
+      route.length = res.length;
+      // Nối điểm đích thật nếu tuyến dừng ở ô kề và điểm đích không bị chặn.
+      const last = route.points[route.points.length - 1];
+      if (last && Math.hypot(dest.x - last.x, dest.z - last.z) > 0.25 &&
+          Math.hypot(dest.x - last.x, dest.z - last.z) < 2.2 &&
+          !pathNav?.isBlocked?.(dest.x, dest.z, 0.32))
+        route.points.push({ x: dest.x, z: dest.z });
+    }
+    // Bỏ waypoint đã ở sát chân.
+    const p2 = getPos();
+    while (route.idx < route.points.length - 1 &&
+           Math.hypot(route.points[route.idx].x - p2.x, route.points[route.idx].z - p2.z) < 0.45)
+      route.idx++;
+    route.bestDist = Infinity; route.bestAt = Date.now();
+    route.nullSince = 0;
+    const wp = route.points[route.idx];
+    if (wp) { try { setTarget?.({ x: wp.x, z: wp.z }); } catch { /* bỏ qua */ } }
+    if (!isReplan && wopts.announce !== false) {
+      const m = Math.round(remaining());
+      if (m >= 4) toast(route.fallback
+        ? `🧭 Đi tới ${route.label} · còn ${m} m (chim bay — chưa có A*)`
+        : `🧭 Đi tới ${route.label} · tuyến ${m} m · ~${Math.max(1, Math.round(m / speed))}s`, 3200);
+    }
+  }
+  function walkTo(dest, wopts = {}) {
+    if (destroyed || !dest || !finite(dest.x) || !finite(dest.z)) return false;
+    if (opts.canWalk && !opts.canWalk()) return false;
+    const myToken = ++token;
+    const prevTarget = (() => { try { return getTarget?.() ?? null; } catch { return null; } })();
+    route = { dest: { x: dest.x, z: dest.z }, prevTarget, label: wopts.label ?? dest.name ?? "điểm đến",
+      points: [], idx: 0, length: 0, follow: wopts.follow ?? null,
+      onArrive: wopts.onArrive ?? null, onFail: wopts.onFail ?? null,
+      arriveRadius: finite(wopts.arriveRadius) ? wopts.arriveRadius : 0.4,
+      replans: 0, planning: true, fallback: false, partial: false,
+      lastPlanAt: 0, bestDist: Infinity, bestAt: Date.now(), nullSince: 0,
+      external: Boolean(wopts.external) };
+    void plan(route.dest, wopts, myToken, false);
+    return true;
+  }
+  function replan(reason) {
+    if (!route || route.planning) return;
+    if (reason === "stuck") {
+      // Vật chắn không có trong colliders (NPC/khách đứng chặn): đặt vật cản
+      // tạm phía trước để tuyến mới vòng qua thay vì tính lại cùng đường.
+      const pos = getPos?.(), wp = route.points[route.idx];
+      if (pos && wp) {
+        const dx = wp.x - pos.x, dz = wp.z - pos.z, len = Math.hypot(dx, dz) || 1;
+        route.stuckAvoid = { x: pos.x + (dx / len) * 1.1, z: pos.z + (dz / len) * 1.1, r: 0.55 };
+      }
+    }
+    if (route.replans >= 6 && reason === "stuck") {
+      const label = route.label, onFail = route.onFail;
+      clearRoute();
+      try { setTarget?.(null); } catch { /* bỏ qua */ }
+      toast(`🚧 Kẹt đường tới ${label} — chạm joystick để tự đi nhé!`, 4200);
+      try { onFail?.({ ok: false, reason: "stuck" }); } catch { /* bỏ qua */ }
+      return;
+    }
+    route.replans++;
+    try { route.prevTarget = getTarget?.() ?? null; } catch { route.prevTarget = null; }
+    const myToken = ++token;
+    void plan(route.dest, { announce: false }, myToken, true);
+  }
+  function renderFx() {
+    if (!route || route.planning || !route.points.length) { hideFx(); return; }
+    const rem = remaining();
+    if (chip) {
+      const eta = Math.max(1, Math.round(rem / speed));
+      const etaText = eta >= 60 ? `${Math.floor(eta / 60)}p${String(eta % 60).padStart(2, "0")}s` : `${eta}s`;
+      const text = `🧭 ${route.label} · còn ${rem < 10 ? rem.toFixed(1).replace(".", ",") : Math.round(rem)} m · ~${etaText}` +
+        (route.fallback ? " (chim bay)" : route.partial ? " (đoạn gần nhất)" : "");
+      if (chip.textContent !== text) chip.textContent = text;
+      chip.classList.remove("hr-nav-hidden");
+    }
+    if (typeof opts.screenOf !== "function") return;
+    // Chấm dọc tuyến còn lại mỗi ~1,2m (tối đa số chấm có sẵn).
+    const pos = getPos?.(); if (!pos) return;
+    const pts = [pos, ...route.points.slice(route.idx)];
+    let shown = 0, carry = 0.7;
+    for (let i = 1; i < pts.length && shown < dots.length; i++) {
+      let ax = pts[i - 1].x, az = pts[i - 1].z;
+      const bx = pts[i].x, bz = pts[i].z;
+      let seg = Math.hypot(bx - ax, bz - az);
+      while (seg >= carry && shown < dots.length) {
+        const t = seg > 0 ? carry / seg : 0;
+        ax += (bx - ax) * t; az += (bz - az) * t;
+        seg = Math.hypot(bx - ax, bz - az);
+        const s = (() => { try { return opts.screenOf(ax, 0.06, az); } catch { return null; } })();
+        const dot = dots[shown++];
+        if (s && finite(s.x) && finite(s.y) &&
+            s.x > -30 && s.y > -30 && s.x < innerWidth + 30 && s.y < innerHeight + 30) {
+          dot.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px)`;
+          dot.classList.remove("hr-nav-hidden");
+          dot.classList.toggle("hr-path-final", i === pts.length - 1 && seg < 1.2);
+        } else dot.classList.add("hr-nav-hidden");
+        carry = 1.2;
+      }
+      carry -= seg;
+    }
+    for (; shown < dots.length; shown++) dots[shown].classList.add("hr-nav-hidden");
+  }
+  function tick() {
+    if (destroyed) return;
+    frame++;
+    const pos = getPos?.();
+    // Click/chạm mặt đất của host: moveTarget bị đặt thẳng tới đích cuối
+    // (không phải waypoint của walker) -> nhận làm đích, reroute A*.
+    if (opts.watchExternal && frame % 4 === 0 && pos &&
+        (!opts.canWalk || opts.canWalk())) {
+      const cur = (() => { try { return getTarget?.(); } catch { return null; } })();
+      if (cur && finite(cur.x) && finite(cur.z)) {
+        const wp = route?.points?.[route.idx];
+        const isOurs = route && !route.planning && wp &&
+          Math.hypot(cur.x - wp.x, cur.z - wp.z) < 0.08;
+        const isDest = route && Math.hypot(cur.x - route.dest.x, cur.z - route.dest.z) < 0.08;
+        // Đang tính tuyến: moveTarget cũ (waypoint tuyến trước) chưa bị thay
+        // — không nhận nhầm nó làm đích mới; click thật mới thì khác prevTarget.
+        const isStale = route?.planning && (
+          (route.prevTarget &&
+            Math.hypot(cur.x - route.prevTarget.x, cur.z - route.prevTarget.z) < 0.08) ||
+          // Đang tái tính (kẹt/đích dời): moveTarget vẫn là waypoint hiện tại
+          // của tuyến cũ — tuyệt đối không nhận nó làm đích mới.
+          (wp && Math.hypot(cur.x - wp.x, cur.z - wp.z) < 0.08));
+        if (!isOurs && !isDest && !isStale && Math.hypot(cur.x - pos.x, cur.z - pos.z) > 0.35)
+          walkTo({ x: cur.x, z: cur.z }, { label: "điểm đã chạm", external: true, announce: false });
+      }
+    }
+    if (!route || !pos) return;
+    if (route.planning) return;
+    // Đích di động (người chơi): dời xa điểm đã tính -> tái tính tuyến.
+    if (route.follow) {
+      let fp = null;
+      try { fp = route.follow(); } catch { /* bỏ qua */ }
+      if (fp && finite(fp.x) && finite(fp.z)) {
+        const moved = Math.hypot(fp.x - route.dest.x, fp.z - route.dest.z);
+        route.dest = { x: fp.x, z: fp.z };
+        if (route.followWait) {
+          // Đã tới gần người chơi: đứng chờ, họ đi xa lại thì bám tiếp.
+          if (Math.hypot(fp.x - pos.x, fp.z - pos.z) > route.arriveRadius + 1.2 &&
+              Date.now() - route.lastPlanAt > 800) { route.followWait = false; replan("follow"); }
+          else hideFx();
+          return;
+        }
+        if (moved > 2.2 && Date.now() - route.lastPlanAt > 1200) { replan("follow"); return; }
+      }
+    }
+    const wp = route.points[route.idx];
+    if (!wp) { clearRoute(); return; }
+    const dWp = Math.hypot(wp.x - pos.x, wp.z - pos.z);
+    const isFinal = route.idx >= route.points.length - 1;
+    if (dWp < (isFinal ? route.arriveRadius : 0.5)) {
+      if (isFinal) {
+        if (route.follow && Math.hypot(route.dest.x - pos.x, route.dest.z - pos.z) > route.arriveRadius + 0.6) {
+          replan("follow"); return;
+        }
+        const onArrive = route.onArrive, wasExternal = route.external;
+        if (route.follow) {
+          // Đích người chơi: không hủy tuyến, chờ họ di chuyển rồi bám tiếp.
+          route.followWait = true; route.points = [{ ...route.dest }]; route.idx = 0;
+          hideFx();
+          try { setTarget?.(null); } catch { /* bỏ qua */ }
+          try { onArrive?.(); } catch { /* bỏ qua */ }
+          return;
+        }
+        clearRoute();
+        try { setTarget?.(null); } catch { /* bỏ qua */ }
+        try { onArrive?.(); } catch { /* bỏ qua */ }
+        // Host có tương tác chờ tại điểm click (index pendingInteract):
+        // walker tới đích thì host tự kích hoạt, không để mất tương tác.
+        if (wasExternal) try { opts.onExternalArrive?.(); } catch { /* bỏ qua */ }
+        return;
+      }
+      route.idx++; route.bestDist = Infinity; route.bestAt = Date.now(); route.nullSince = 0;
+      const next = route.points[route.idx];
+      try { setTarget?.({ x: next.x, z: next.z }); } catch { /* bỏ qua */ }
+      return;
+    }
+    // Host null moveTarget khi input tay (joystick/phím) hoặc click người
+    // khác: không phải tới waypoint (đã xét ở trên) -> hủy auto-walk.
+    const cur = (() => { try { return getTarget?.(); } catch { return undefined; } })();
+    if (cur === null) {
+      if (!route.nullSince) route.nullSince = Date.now();
+      else if (Date.now() - route.nullSince > 280) { cancel("manual", false); return; }
+    } else route.nullSince = 0;
+    // Kẹt: 3s không tiến gần waypoint hơn -> tái tính (tối đa 3 lần).
+    if (dWp < route.bestDist - 0.15) { route.bestDist = dWp; route.bestAt = Date.now(); }
+    else if (Date.now() - route.bestAt > 4000) { replan("stuck"); return; }
+    renderFx();
+  }
+  const loop = () => { if (destroyed) return; tick(); rafId = requestAnimationFrame(loop); };
+  if (typeof requestAnimationFrame === "function") rafId = requestAnimationFrame(loop);
+  // Dự phòng khi rAF bị throttle (tab nền/headless): tick vẫn chạy 8 lần/s
+  // để advance waypoint/hủy/tái tính không phụ thuộc khung hình vẽ.
+  const timerId = typeof setInterval === "function" ? setInterval(tick, 120) : 0;
+  return {
+    walkTo, cancel, replan: () => replan("manual-replan"),
+    active: () => Boolean(route),
+    remaining,
+    nextWaypoint: () => route?.points?.[route.idx] ? { ...route.points[route.idx] } : null,
+    state: () => route ? { active: true, label: route.label, dest: { ...route.dest },
+      points: route.points.map((p) => ({ ...p })), idx: route.idx,
+      length: route.length, remaining: remaining(), fallback: route.fallback,
+      partial: route.partial, planning: route.planning,
+      etaSec: Math.round(remaining() / speed) } : { active: false },
+    destroy() {
+      destroyed = true; token++;
+      if (rafId) cancelAnimationFrame(rafId);
+      if (timerId) clearInterval(timerId);
+      chip?.remove(); for (const d of dots) d.remove();
+      route = null;
+    },
+  };
+}
 function normalizeTarget(t) {
   if (!t || !finite(t.x) || !finite(t.z)) return null;
   return {
@@ -272,6 +748,38 @@ export function createNavGuide(opts = {}) {
     } catch { return null; }
   };
   const distanceTo = (t, p) => Math.hypot(t.x - p.x, t.z - p.z);
+  const routeSpeed = finite(opts.routeSpeed) && opts.routeSpeed > 0 ? opts.routeSpeed : 3.6;
+  // Mét theo tuyến A* nếu host cấp; null -> chim bay (ghi rõ ở nhãn).
+  const routeInfo = (t, p) => {
+    if (typeof opts.getRouteDistance !== "function") return null;
+    try {
+      const r = opts.getRouteDistance({ ...t }, { ...p });
+      if (r == null) return null;
+      if (typeof r === "number" && finite(r)) return { ok: true, meters: r };
+      return typeof r === "object" ? r : null;
+    } catch { return null; }
+  };
+  const etaText = (meters, r) => {
+    const eta = finite(r?.etaSec) ? r.etaSec : meters / routeSpeed;
+    if (!finite(eta) || eta < 4) return "";
+    const s = Math.round(eta);
+    return s >= 60 ? ` · ~${Math.floor(s / 60)}p${String(s % 60).padStart(2, "0")}s` : ` · ~${s}s`;
+  };
+  // "còn X m · ~Ys" theo tuyến; "🚧 không có đường"; fallback chim bay rõ.
+  const distText = (t, p) => {
+    const crow = distanceTo(t, p);
+    const r = routeInfo(t, p);
+    if (r && r.ok === false && r.reason && r.reason !== "no-pathpro")
+      return "🚧 không có đường";
+    if (r && r.ok && finite(r.meters))
+      return formatNavDistance(r.meters) + etaText(r.meters, r) +
+        (r.fallback ? " (chim bay)" : "");
+    return `${formatNavDistance(crow)} (chim bay)`;
+  };
+  const sortMeters = (t, p) => {
+    const r = routeInfo(t, p);
+    return r && r.ok && finite(r.meters) ? r.meters : distanceTo(t, p);
+  };
   // Góc màn hình: host cấp getScreenDir, không thì +x=phải, +z=xuống.
   function screenAngle(dx, dz) {
     if (typeof opts.getScreenDir === "function") {
@@ -369,7 +877,16 @@ export function createNavGuide(opts = {}) {
       } else if (dist > playerInteractRadius * 2) playerArriveArmed = true;
     }
 
-    const angle = screenAngle(dx, dz);
+    // Mũi tên theo waypoint A* kế tiếp (né vật cản) nếu host cấp.
+    let adx = dx, adz = dz;
+    if (typeof opts.getNextWaypoint === "function") {
+      try {
+        const wp = opts.getNextWaypoint({ ...target }, { ...p });
+        if (wp && finite(wp.x) && finite(wp.z) &&
+            Math.hypot(wp.x - p.x, wp.z - p.z) > 0.3) { adx = wp.x - p.x; adz = wp.z - p.z; }
+      } catch { /* giữ hướng thẳng */ }
+    }
+    const angle = screenAngle(adx, adz);
     // Neo quanh nhân vật: host cấp toạ độ px, không thì giữa màn hình hơi cao.
     let anchor = null;
     if (typeof opts.getPlayerScreenPos === "function") {
@@ -398,14 +915,15 @@ export function createNavGuide(opts = {}) {
     label.style.left = `${labelX.toFixed(1)}px`;
     label.style.top = `${Math.max(56, ay - ring - 14).toFixed(1)}px`;
     const emoji = target.emoji ?? KIND_EMOJI[target.kind] ?? "📍";
-    const text = `${emoji} ${target.name} · ${formatNavDistance(dist)}`;
+    const dText = distText(target, p);
+    const text = `${emoji} ${target.name} · ${dText}`;
     if (text !== lastLabelText) {
       lastLabelText = text;
       label.textContent = "";
       const nameEl = document.createElement("span");
       nameEl.textContent = `${emoji} ${target.name} · `;
       const distEl = document.createElement("b");
-      distEl.textContent = formatNavDistance(dist);
+      distEl.textContent = dText;
       label.append(nameEl, distEl);
     }
     root.classList.toggle("hr-nav-near", dist < nearRadius || (pid != null && dist <= playerInteractRadius));
@@ -435,12 +953,12 @@ export function createNavGuide(opts = {}) {
     // Người chơi gần: ẩn hidden/blocked (riêng tư), sắp gần -> xa.
     const playerRows = [...players.values()]
       .filter((pl) => !pl.hidden && !pl.blocked)
-      .map((pl) => ({ pl, dist: distanceTo(pl, p) }))
+      .map((pl) => ({ pl, dist: sortMeters(pl, p) }))
       .filter(({ pl }) => !q || pl.name.toLowerCase().includes(q) ||
         (pl.area ?? "").toLowerCase().includes(q))
       .sort((a, b) => a.dist - b.dist);
     const rows = destinations
-      .map((d) => ({ d, dist: distanceTo(d, p) }))
+      .map((d) => ({ d, dist: sortMeters(d, p) }))
       .filter(({ d }) => !q || d.name.toLowerCase().includes(q) ||
         (KIND_LABEL[d.kind] ?? d.kind).toLowerCase().includes(q))
       .sort((a, b) => a.dist - b.dist);
@@ -462,7 +980,7 @@ export function createNavGuide(opts = {}) {
       const cur = document.createElement("div");
       cur.className = "hr-nav-current";
       const curText = document.createElement("span");
-      curText.textContent = `🎯 Đang chỉ đường: ${target.name} · ${formatNavDistance(distanceTo(target, p))}`;
+      curText.textContent = `🎯 Đang chỉ đường: ${target.name} · ${distText(target, p)}`;
       const cancelBtn = document.createElement("button");
       cancelBtn.type = "button";
       cancelBtn.textContent = "Hủy mục tiêu";
@@ -494,7 +1012,7 @@ export function createNavGuide(opts = {}) {
       list.appendChild(el);
     };
     if (playerRows.length) {
-      section(`👥 Người chơi gần (${playerRows.length}) — bấm tên để chỉ đường tới họ`);
+      section(`👥 Người chơi gần (${playerRows.length}) — bấm tên để 🚶 đi tới họ (né vật cản)`);
       for (const { pl, dist } of playerRows) {
         const row = document.createElement("button");
         row.type = "button";
@@ -507,8 +1025,8 @@ export function createNavGuide(opts = {}) {
         nm.className = "hr-nav-name";
         nm.textContent = pl.name;
         const sub = document.createElement("small");
-        sub.textContent = [finite(pl.level) ? `Lv${pl.level}` : null, pl.area || null]
-          .filter(Boolean).join(" · ") || "Người chơi";
+        sub.textContent = ([finite(pl.level) ? `Lv${pl.level}` : null, pl.area || null]
+          .filter(Boolean).join(" · ") || "Người chơi") + " · bấm 🚶 đi tới";
         nm.appendChild(sub);
         const dir = document.createElement("span");
         dir.className = "hr-nav-dir";
@@ -520,8 +1038,8 @@ export function createNavGuide(opts = {}) {
         dir.appendChild(dirGlyph);
         const ds = document.createElement("span");
         ds.className = "hr-nav-dist";
-        ds.textContent = dist <= playerInteractRadius ? "📍 Ngay đây"
-          : formatNavDistance(dist).replace(/^còn /, "");
+        ds.textContent = distanceTo(pl, p) <= playerInteractRadius ? "📍 Ngay đây"
+          : distText(pl, p).replace(/^còn /, "");
         row.append(em, nm, dir, ds);
         row.onclick = () => {
           closePicker();
@@ -552,11 +1070,12 @@ export function createNavGuide(opts = {}) {
       nm.className = "hr-nav-name";
       nm.textContent = d.name;
       const sub = document.createElement("small");
-      sub.textContent = KIND_LABEL[d.kind] ?? d.kind;
+      sub.textContent = `${KIND_LABEL[d.kind] ?? d.kind} · bấm 🚶 đi tới`;
       nm.appendChild(sub);
       const ds = document.createElement("span");
       ds.className = "hr-nav-dist";
-      ds.textContent = dist <= arriveRadius ? "📍 Ngay đây" : formatNavDistance(dist).replace(/^còn /, "");
+      ds.textContent = distanceTo(d, p) <= arriveRadius ? "📍 Ngay đây"
+        : distText(d, p).replace(/^còn /, "");
       row.append(em, nm, ds);
       row.onclick = () => { closePicker(); setTarget(d, { source: "picker" }); };
       list.appendChild(row);

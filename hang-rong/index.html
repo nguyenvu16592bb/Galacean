@@ -630,6 +630,7 @@
   }
 }
 </script>
+<script defer src="mapgame/pathfind-pro.js"></script>
 <script defer src="mapgame/google-login.js"></script>
 <script type="module">
   // BGM phố chính riêng + SE cho index (mapgame/audio-pro.js, zone
@@ -773,6 +774,13 @@
 
   let hrNav = null, hrTutorial = null, hrNavFailed = false, hrTutFailed = false;
   let hrDests = [], hrDestSig = "";
+  // A* (pathfind-pro.js): nav từ game.colliders thật của khu hiện tại
+  // (sạp/nhà/xe đậu/vật phố), walker lái game.moveTarget theo waypoint.
+  // Click mặt đất của game đặt moveTarget thẳng -> walker nhận + reroute;
+  // joystick/phím tay game tự null moveTarget -> walker hủy. Chưa có
+  // PathPro -> đi thẳng như cũ, nhãn ghi rõ chim bay.
+  let pathNav = null, walker = null;
+  const hrRouteCache = new Map();
 
   const hrWaitHooks = () => new Promise((resolve) => {
     let tries = 0;
@@ -789,6 +797,37 @@
     if (!H) return;
     const { game, store, online } = H;
     const toast = (t, ms) => { try { H.ui()?.toast(t, ms); } catch { /* chưa có ui */ } };
+    const hrRouteDistance = (target, pos) => {
+      if (walker?.active()) {
+        const st = walker.state();
+        if (!st.planning && st.dest && Math.hypot(st.dest.x - target.x, st.dest.z - target.z) < 2.6)
+          return { ok: true, meters: walker.remaining(), fallback: st.fallback };
+      }
+      if (!pathNav) return null;
+      const key = `${target.id ?? ""}|${Math.round(target.x * 2)},${Math.round(target.z * 2)}|` +
+        `${Math.round(pos.x / 2)},${Math.round(pos.z / 2)}|${game.area}|${pathNav.version()}`;
+      const hit = hrRouteCache.get(key);
+      if (hit && Date.now() - hit.at < 1500) return hit.value;
+      const value = pathNav.routeDistance(pos, target);
+      hrRouteCache.set(key, { at: Date.now(), value });
+      if (hrRouteCache.size > 60) hrRouteCache.clear();
+      return value;
+    };
+    const clearDestMarker = () => {
+      try { if (game.destMarker) game.destMarker.isActive = false; } catch { /* bỏ qua */ }
+    };
+    const hrOnSetTarget = (t, meta = {}) => {
+      if (!walker || !t) return;
+      game.pendingInteract = null; // đích mới thay tương tác click cũ
+      const pid = t.playerId ?? (t.kind === "player" ? String(t.id).replace(/^player:/, "") : null);
+      walker.walkTo(t, { label: t.name, announce: !meta.silent,
+        arriveRadius: pid != null ? 2.0 : 0.4,
+        onArrive: clearDestMarker,
+        follow: pid != null ? () => {
+          const live = [...online.players.values()].find((pl) => String(pl.id) === String(pid));
+          return live && (!live.area || live.area === game.area) ? { x: live.x, z: live.z } : null;
+        } : null });
+    };
     const send = (a, p) => {
       if (a && typeof a === "object")
         return online.social(a.action ?? a.type, a.payload ?? a);
@@ -905,6 +944,29 @@
     // ---- Nạp động 2 module (độc lập, lỗi 1 cái không kéo cái kia) ----
     try {
       const m = await import("./mapgame/nav-guide.js");
+      if (m.createPathNav && m.createAutoWalker) {
+        pathNav = m.createPathNav({ minX: -28.5, maxX: 28.5, minZ: -3.35, maxZ: 10.2,
+          cell: 0.5, radius: 0.32, getColliders: () => game.colliders ?? [],
+          costAt: (x, z) => z > 4.2 ? 2.2 : z < -2.6 ? 1.4 : 1 });
+        walker = m.createAutoWalker({ pathNav, toast, speed: 3.6,
+          getPos: () => game.playerPos,
+          setTarget: (pt) => {
+            game.moveTarget = pt ? { x: pt.x, z: pt.z } : null;
+            game.moveTargetT = 0;
+          },
+          getTarget: () => game.moveTarget,
+          screenOf: (x, y, z) => H.screenOf(x, y, z),
+          // Không cướp điều khiển khi lái xe/khinh công/chưa vào game.
+          canWalk: () => Boolean(game.started && !game.creating &&
+            !game.drive?.state?.mounted && !(game.qg?.y > 0.6)),
+          watchExternal: true,
+          onExternalArrive: () => {
+            clearDestMarker();
+            const act = game.pendingInteract;
+            game.pendingInteract = null;
+            try { act?.(); } catch { /* tương tác click lỗi không vỡ trang */ }
+          } });
+      }
       hrNav = m.createNavGuide({
         getPlayerPos: () => ({ x: game.playerPos.x, z: game.playerPos.z }),
         getScreenDir: (dx, dz) => {
@@ -917,6 +979,12 @@
         getPlayerScreenPos: () =>
           H.screenOf(game.playerPos.x, 1.0, game.playerPos.z),
         onArrive: onNavArrive,
+        onSetTarget: hrOnSetTarget, // bấm đích/tutorial "Đi tới" -> auto-walk A*
+        onClearTarget: () => { game.pendingInteract = null; clearDestMarker();
+          walker?.cancel("nav-clear"); },
+        getRouteDistance: hrRouteDistance,
+        getNextWaypoint: () => walker?.nextWaypoint() ?? null,
+        routeSpeed: 3.6,
         showButton: false, // nút 🧭 nằm trong menu ☰
         toast,
       });
@@ -931,7 +999,9 @@
     } catch (e) { hrTutFailed = true; console.warn("[tutorial]", e); }
     ensureMenuButtons();
     window.__hangrongNav = { nav: () => hrNav, tutorial: () => hrTutorial,
-      destinations: () => hrDests.map((d) => ({ ...d })) };
+      destinations: () => hrDests.map((d) => ({ ...d })),
+      path: () => ({ ready: pathNav?.ready() ?? false, version: pathNav?.version() ?? 0,
+        walker: walker?.state() ?? null }) };
 
     // Tutorial "Đi tới" -> setTarget đích tương ứng.
     window.addEventListener("hr-nav-target", (e) => {
