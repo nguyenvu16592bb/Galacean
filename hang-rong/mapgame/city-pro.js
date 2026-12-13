@@ -319,6 +319,8 @@ stage.innerHTML = `
       <button class="cp-icon" data-open="rank"><span class="emo">🏆</span>Hạng</button>
       <button class="cp-icon" id="cp-btn-chat"><span class="emo">💬</span>Chat
         <span class="cp-badge hidden" id="cp-chat-badge">0</span></button>
+      <button class="cp-icon" id="cp-btn-nav"><span class="emo">🧭</span>Chỉ đường</button>
+      <button class="cp-icon" id="cp-btn-tutorial"><span class="emo">🎓</span>Tân thủ</button>
     </div>
     <button class="cp-icon" id="cp-btn-toggle" title="Mở/thu gọn icon"><span class="emo">☰</span>Menu</button>
     <button class="cp-icon" id="cp-btn-ban"><span class="emo">🧺</span>BÁN</button>
@@ -386,6 +388,177 @@ const REASON_LABEL = { insufficient_cash: "không đủ tiền", district_locked
   tx_required: "thiếu mã giao dịch (lỗi client)", unknown_action: "server chưa có action này" };
 const myOutfit = () => store.s.outfit ? sanitizeOutfit(store.s.outfit)
   : outfitFromLegacyChar(store.s.appearance.gender === "nam" ? 1 : 0);
+
+// ---------------- Điều hướng 🧭 + tân thủ 🎓 ----------------
+// nav-guide.js/tutorial.js nạp động + try/catch (thiếu/lỗi không vỡ trang).
+// Đích khu khác: mũi tên dẫn tới cổng đông/tây thật (±28.5, z=0.6), tới nơi
+// chuyển khu rồi trỏ tiếp tâm khu/sạp thật. nav-guide tự phát hr-action
+// nav-set/nav-arrive; trang phát các action còn lại từ hành động thật.
+let hrNav = null, hrTutorial = null, hrNavFailed = false, hrTutFailed = false;
+let hrDests = [], hrDestSig = "", hrMoveAcc = 0, hrLastPos = null, hrPetEmitted = false;
+function hrEmit(action, extra = {}) {
+  try { window.dispatchEvent(new CustomEvent("hr-action",
+    { detail: { action, ...extra } })); } catch { /* bỏ qua */ }
+}
+const hrGateFor = (districtId) => {
+  const idx = DISTRICTS.indexOf(cur);
+  const target = DISTRICTS.findIndex((d) => d.id === districtId);
+  const fwd = (target - idx + DISTRICTS.length) % DISTRICTS.length;
+  return fwd <= DISTRICTS.length / 2 ? { x: 26.5, z: 0.6 } : { x: -26.5, z: 0.6 };
+};
+function hrBuildDestinations() {
+  const list = [];
+  const mine = myStallHere();
+  if (mine) list.push({ id: "stall-mine", kind: "stall", emoji: "🏪",
+    name: "Sạp của mình", x: mine.x, z: 0.5 });
+  for (const s of S.myStalls) {
+    if (s.district === cur.id) continue;
+    const d = DISTRICT_BY_ID[s.district];
+    list.push({ id: `stall-${s.district}`, kind: "stall", emoji: "🏪",
+      name: `Sạp của mình · ${d?.name ?? s.district}`, ...hrGateFor(s.district) });
+  }
+  for (const d of DISTRICTS) {
+    const here = d.id === cur.id;
+    list.push({ id: `district-${d.id}`,
+      kind: here ? (d.id === "cho-dau-moi" ? "market" : "district") : "gate",
+      emoji: d.emoji, name: d.name,
+      ...(here ? { x: 0, z: 0.6 } : hrGateFor(d.id)) });
+  }
+  return list;
+}
+function hrRefreshDestinations(force = false) {
+  const sig = `${cur.id}|${S.myStalls.map((s) => `${s.district}:${s.x}`).join(",")}`;
+  if (!force && sig === hrDestSig) return;
+  hrDestSig = sig;
+  hrDests = hrBuildDestinations();
+  try { hrNav?.registerDestinations(hrDests); } catch { /* module lỗi */ }
+}
+async function hrOnArrive(target) {
+  const id = String(target?.id ?? "");
+  if (id.startsWith("district-")) {
+    const districtId = id.slice(9);
+    if (districtId !== cur.id && DISTRICT_BY_ID[districtId]) {
+      await gotoDistrict(districtId);
+      hrRefreshDestinations(true);
+      const d = DISTRICT_BY_ID[districtId];
+      try { hrNav?.setTarget({ id, name: d.name, emoji: d.emoji,
+        kind: districtId === "cho-dau-moi" ? "market" : "district",
+        x: 0, z: 0.6 }, { source: "gate", silent: true }); } catch { /* bỏ qua */ }
+    }
+  } else if (id.startsWith("stall-") && id !== "stall-mine") {
+    const districtId = id.slice(6);
+    if (districtId !== cur.id && DISTRICT_BY_ID[districtId]) {
+      await gotoDistrict(districtId);
+      hrRefreshDestinations(true);
+      const mine = myStallHere();
+      if (mine) try { hrNav?.setTarget({ id: "stall-mine", name: "Sạp của mình",
+        emoji: "🏪", kind: "stall", x: mine.x, z: 0.5 },
+        { source: "gate", silent: true }); } catch { /* bỏ qua */ }
+    }
+  }
+}
+function hrFeedPlayers() {
+  try {
+    // Chỉ cùng khu: khác khu tọa độ local của scene kia, mét sẽ giả.
+    const players = [...online.players.values()]
+      .filter((p) => p.id !== online.myId && p.name !== store.s.name)
+      .filter((p) => p.area === `city-${cur.id}`)
+      .filter((p) => !(p.blockedMe || p.hidden ||
+        p.presence === "invisible" || p.privacy === "private"))
+      .map((p) => {
+        const areaId = p.area ?? `city-${cur.id}`;
+        const district = areaId.startsWith("city-")
+          ? DISTRICT_BY_ID[areaId.slice(5)] : null;
+        return { id: p.id, name: p.name, level: p.level ?? null,
+          area: district ? district.name : areaId, areaId,
+          sameArea: areaId === `city-${cur.id}`, x: p.x, z: p.z,
+          blocked: Boolean(p.blockedByMe || p.blocked),
+          hidden: Boolean(p.hidden) };
+      });
+    hrNav?.setPlayers?.(players);
+  } catch { /* module chưa có setPlayers */ }
+}
+async function initNavTutorial() {
+  const send = (a, p) => {
+    if (a && typeof a === "object")
+      return online.social(a.action ?? a.type, a.payload ?? a);
+    return online.social(a, p ?? {});
+  };
+  try {
+    const m = await import("./nav-guide.js");
+    hrNav = m.createNavGuide({
+      getPlayerPos: () => ({ x: me?.pos.x ?? 0, z: me?.pos.z ?? 0 }),
+      getScreenDir: (dx, dz) => {
+        const len = Math.hypot(dx, dz) || 1;
+        const a = screenOf(me.pos.x, 1.0, me.pos.z);
+        const b = screenOf(me.pos.x + dx / len, 1.0, me.pos.z + dz / len);
+        return Math.atan2(b.y - a.y, b.x - a.x);
+      },
+      getPlayerScreenPos: () => screenOf(me.pos.x, 1.0, me.pos.z),
+      onArrive: (t) => void hrOnArrive(t),
+      showButton: false, // nút 🧭 trong cụm icon thu gọn
+      toast,
+    });
+    hrRefreshDestinations(true);
+    hrFeedPlayers();
+    // Nuôi presence theo thời gian thật (không theo frame: FPS thấp vẫn tươi).
+    window.setInterval(hrFeedPlayers, 1000);
+  } catch (e) { hrNavFailed = true; console.warn("[nav-guide]", e); }
+  try {
+    const m = await import("./tutorial.js");
+    hrTutorial = m.createTutorial({
+      send, page: "city-pro",
+      getCharacterId: () => store.s.created && store.s.name
+        ? `name:${store.s.name}` : (online.myId || "guest"),
+      onReward: (r) => {
+        const msg = typeof r === "string" ? r : r?.message ?? r?.text ??
+          (r?.amount ? `🎓 Thưởng tân thủ +${fmt(r.amount)}!` : "");
+        if (msg) toast(msg, 4200);
+      },
+    });
+    // maybeAutoStart tự quyết theo nhân vật (đã bắt đầu ở index thì thôi).
+    setTimeout(() => { try { hrTutorial?.maybeAutoStart(); } catch { /* bỏ qua */ } }, 1500);
+  } catch (e) { hrTutFailed = true; console.warn("[tutorial]", e); }
+  window.__cityProNav = { nav: () => hrNav, tutorial: () => hrTutorial,
+    destinations: () => hrDests.map((d) => ({ ...d })) };
+}
+window.addEventListener("hr-nav-target", (e) => {
+  const d = e.detail ?? {};
+  hrRefreshDestinations();
+  let dyn = null;
+  if (d.kind === "npc" && me && npcs.length) {
+    const near = [...npcs].sort((a, b) =>
+      dist2d(me.pos, a.pos) - dist2d(me.pos, b.pos))[0];
+    dyn = { id: "npc-nearest", name: d.name ?? near.name, kind: "npc",
+      emoji: "🧑", x: near.pos.x, z: near.pos.z + 0.9 };
+  } else if (d.kind === "pet" && myPetPos) {
+    dyn = { id: "my-pet", name: d.name ?? "Thú cưng của bạn", kind: "point",
+      emoji: "🐾", x: myPetPos.x, z: myPetPos.z };
+  } else if (d.kind === "questboard") {
+    dyn = { id: "questboard", name: d.name ?? "Bảng nhiệm vụ",
+      kind: "questboard", emoji: "📜", x: 0, z: 0.6 };
+  }
+  let dest = dyn ?? hrDests.find((x) => x.id === d.id) ??
+    hrDests.find((x) => d.name && x.name.toLowerCase()
+      .includes(String(d.name).toLowerCase())) ??
+    hrDests.find((x) => d.kind && (x.kind === d.kind ||
+      x.id === `district-${d.kind}` ||
+      (d.kind === "market" && x.id === "district-cho-dau-moi") ||
+      (d.kind === "stall" && x.id === "stall-mine")));
+  if (!dest && Number.isFinite(d.x) && Number.isFinite(d.z))
+    dest = { id: d.id ?? "tutorial", name: d.name ?? "Điểm đến",
+      kind: d.kind ?? "point", x: d.x, z: d.z };
+  if (dest) try { hrNav?.setTarget(dest); } catch { /* bỏ qua */ }
+});
+window.addEventListener("hr-player-interact", (e) => {
+  const d = e.detail ?? {};
+  const rp = [...online.players.values()].find((p) =>
+    p.id === d.id || p.name === d.name);
+  // nav-guide đã phát hr-action interact, không phát trùng.
+  openInteractPlayer(rp?.name ?? d.name,
+    { x: window.innerWidth / 2, y: window.innerHeight / 2 },
+    rp ? { ...rp } : null);
+});
 
 function mkActor(parts, pos, name) {
   return { parts, pos: { ...pos }, yaw: 0, speed: 0, name, label: null, target: null };
@@ -1682,6 +1855,7 @@ async function npcTick(force = false) {
   const mine = myStallHere();
   for (const sale of sales) {
     if (mine && sale.stallId === mine.id) {
+      hrEmit("sell");
       floater(me, `💰 +${fmt(sale.amount)} ${productOf(sale.itemId).emoji} ⭐${sale.stars}`);
       toast(`🛍️ Khách NPC mua ${sale.qty} × ${productOf(sale.itemId).name} ở sạp của bạn: +${fmt(sale.amount)}!`);
     }
@@ -1723,6 +1897,7 @@ function setMyPet(code) {
   myPet?.dispose?.(); myPet = null;
   myPetLabel?.remove(); myPetLabel = null;
   if (!code) return;
+  if (!hrPetEmitted) { hrPetEmitted = true; hrEmit("pet"); }
   const { pet, instance } = buildPetFromCode(engine, scene.createRootEntity("MyPet"), code, true);
   myPet = pet;
   myPetPos = { x: me.pos.x - 0.9, z: me.pos.z + 0.5 };
@@ -1869,6 +2044,9 @@ function openPanel(tab = panelTab) {
   panelTab = tab;
   $("cp-panel").classList.remove("hidden");
   renderPanel();
+  if (tab === "map") hrEmit("map-open");
+  else if (tab === "quest") hrEmit("quest");
+  else if (tab === "stall") hrEmit("stall-open");
 }
 function closePanel() { $("cp-panel").classList.add("hidden"); }
 const offNote = () => offlineReason()
@@ -2207,6 +2385,8 @@ async function gotoDistrict(id, spawnX = 0) {
   if (!d || d.id === cur.id) return false;
   build.selected = null; build.undo = []; build.redo = [];
   buildDistrict(d, spawnX);
+  hrEmit("map-open");
+  hrRefreshDestinations(true);
   if (serverOk) syncBuildFromServer();
   else { build.items = loadBuildLocal()[d.id] ?? []; renderBuildItems(); }
   toast(`${d.emoji} Đã tới ${d.name} — ${d.desc}`, 4200);
@@ -2259,7 +2439,7 @@ async function panelAction(act, data) {
   } else if (act === "stall-open") {
     const res = await ct("ctStallOpen", { ...stallPayload, open: !mine?.open });
     await afterMutation(res, mine?.open ? "🔒 Đã đóng sạp." : "🟢 Sạp đã mở — khách đang tới!");
-    if (res?.ok && !mine?.open) void npcTick(true);
+    if (res?.ok && !mine?.open) { hrEmit("stall-open"); void npcTick(true); }
   } else if (act === "stall-upgrade") {
     await afterMutation(await ct("ctStallUpgrade", stallPayload), "⬆️ Sạp đã nâng cấp, trông hoành tráng hơn!");
   } else if (act === "stall-move") {
@@ -2316,9 +2496,9 @@ async function panelAction(act, data) {
   } else if (act === "wholesale") {
     const g = catalogGoods()[Number(data.i)];
     const qty = clamp(Number($(`cp-ws-qty-${data.i}`)?.value ?? 10) || 10, 1, 999);
-    await afterMutation(await ct("ctWholesale",
-      { itemId: g.id, qty }),
-      `📦 Đã mua sỉ ${qty} × ${g.emoji} ${g.name}.`);
+    const res = await ct("ctWholesale", { itemId: g.id, qty });
+    await afterMutation(res, `📦 Đã mua sỉ ${qty} × ${g.emoji} ${g.name}.`);
+    if (res?.ok) hrEmit("wholesale");
   } else if (act === "produce" || act === "produce-good") {
     const recipe = act === "produce" ? S.recipes[Number(data.i)] : null;
     if (!recipe) { toast("🍳 Chưa có công thức từ server — mở lại tab Kinh doanh sau khi nối server."); return; }
@@ -2350,8 +2530,9 @@ async function panelAction(act, data) {
       act === "event-join" ? "🎪 Đã tham gia sự kiện!" : "🎁 Đã nhận thưởng sự kiện!");
   } else if (act === "quest-claim") {
     const q = S.quests[Number(data.i)];
-    await afterMutation(await ct("ctQuestClaim", { questId: q?.id ?? "" }),
-      "📋 Đã nhận thưởng nhiệm vụ!");
+    const res = await ct("ctQuestClaim", { questId: q?.id ?? "" });
+    await afterMutation(res, "📋 Đã nhận thưởng nhiệm vụ!");
+    if (res?.ok) hrEmit("quest");
   } else if (act === "community-contrib") {
     const amount = Number($("cp-contrib-amt")?.value ?? 0);
     if (!(amount > 0)) { toast("❤️ Số tiền đóng góp không hợp lệ."); return; }
@@ -2422,6 +2603,7 @@ async function pressSell() {
     refreshStalls(); renderTop();
     toast(mine.open ? "🔒 Đã đóng sạp." : "🟢 Sạp đang BÁN — khách AI sẽ ghé mua!");
     if (!mine.open) {
+      hrEmit("stall-open");
       setAnim(me.parts, "Happy", time, 0.9);
       bubble(me, "📣 Mại dô! Hàng ngon giá tốt đây!", 3000);
       void npcTick(true);
@@ -2438,6 +2620,7 @@ function talk() {
     toast(near ? `Chạy tới nói chuyện với ${near.name}…` : "Không có ai gần đây.");
     return false;
   }
+  hrEmit("interact");
   setAnim(near.parts, "Talk", time, 1.6);
   bubble(near, `💬 ${near.def.line}`, 4200);
   toast(`${cur.emoji} ${near.name}: "${near.def.line}"`, 6500);
@@ -2510,6 +2693,7 @@ function wireInput() {
     const hit = pickRemote(e.clientX, e.clientY);
     if (hit) {
       moveTarget = null;
+      hrEmit("interact");
       openInteractPlayer(hit.name, { x: e.clientX, y: e.clientY }, hit.presence);
       return;
     }
@@ -2536,6 +2720,7 @@ function wireInput() {
     const stallView = stallViews.find((v) => !v.gate &&
       Math.abs((v.stall?.x ?? v.x) - g.x) < 2.4 && g.z > -4.2 && g.z < 0.6);
     if (stallView) {
+      hrEmit("interact");
       if (stallView.stall && !stallView.stall.mine) {
         const s = stallView.stall;
         const p = s.products[0];
@@ -2602,6 +2787,21 @@ function wireInput() {
     };
   });
   $("cp-btn-ban").onclick = () => void pressSell();
+  $("cp-btn-nav").onclick = () => {
+    if (!hrNav) { toast(hrNavFailed
+      ? "🧭 Module chỉ đường chưa tải được — thử tải lại trang nhé."
+      : "🧭 Đang tải chỉ đường…"); return; }
+    hrRefreshDestinations(true);
+    hrFeedPlayers();
+    try { hrNav.openPicker(); } catch { toast("🧭 Chưa mở được bảng đích nhanh."); }
+  };
+  $("cp-btn-tutorial").onclick = () => {
+    if (!hrTutorial) { toast(hrTutFailed
+      ? "🎓 Module hướng dẫn chưa tải được — thử tải lại trang nhé."
+      : "🎓 Đang tải hướng dẫn…"); return; }
+    try { (hrTutorial.openMenu ?? (() => hrTutorial.start(true)))(); }
+    catch { try { hrTutorial.start(true); } catch { /* bỏ qua */ } }
+  };
   $("cp-btn-chat").onclick = () => toggleChat();
   $("cp-btn-chat-send").onclick = () => sendChat();
   $("cp-gate-prompt").onclick = (e) => {
@@ -2733,6 +2933,18 @@ function update(rawDt) {
   cameraEntity.transform.setPosition(camX, camDist * 0.52, camDist);
   cameraEntity.transform.lookAt(new Vector3(camX, 1.15, -0.6));
   if (online.connected) online.sendMove(me.pos.x, me.pos.z, me.yaw, false);
+  // 🧭/🎓: mũi tên theo frame game, đích/người chơi làm mới thưa.
+  try { hrNav?.update(); } catch { /* module lỗi */ }
+  if (hrLastPos) {
+    const d = Math.hypot(me.pos.x - hrLastPos.x, me.pos.z - hrLastPos.z);
+    if (d < 6) {
+      hrMoveAcc += d;
+      if (hrMoveAcc >= 3) { hrMoveAcc = 0; hrEmit("move"); }
+    }
+  }
+  hrLastPos = { x: me.pos.x, z: me.pos.z };
+  if (frame % 30 === 0) hrFeedPlayers();
+  if (frame % 120 === 0) hrRefreshDestinations();
 }
 
 // ---------------- Boot ----------------
@@ -2770,6 +2982,7 @@ async function boot() {
   me.parts.root.transform.setPosition(me.pos.x, 0, me.pos.z);
   buildDistrict(startDistrict, 0);
   wireInput();
+  void initNavTutorial();
   renderTop();
   updateBanner();
   connectOnline(`city-${cur.id}`, {
@@ -2797,6 +3010,7 @@ async function boot() {
         updateBanner();
       }
       if (msg?.event === "ctSale") {
+        hrEmit("sell");
         floater(me, `💰 +${fmt(msg.amount ?? 0)} ${productOf(msg.itemId).emoji}`);
         toast(`🛍️ Khách mua ${msg.qty ?? 1} × ${productOf(msg.itemId).name}: +${fmt(msg.amount ?? 0)}!`);
         void fetchState(true);

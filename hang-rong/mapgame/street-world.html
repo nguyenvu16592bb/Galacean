@@ -45,8 +45,8 @@
 
   <!-- Minimap góc + quest tracker -->
   <div id="sw-minimap-wrap">
-    <canvas id="sw-minimap" width="132" height="99"></canvas>
-    <div id="sw-quest">🧭 Khám phá <b id="sw-quest-n">0/8</b> khu</div>
+    <canvas id="sw-minimap" width="132" height="99" title="Chạm để đặt đích chỉ đường + chạy tới đó"></canvas>
+    <div id="sw-quest" title="Mở bản đồ thế giới">🧭 Khám phá <b id="sw-quest-n">0/8</b> khu</div>
   </div>
   <div id="sw-debug">chunk 0/48 · mesh 0</div>
 
@@ -85,7 +85,7 @@
     <button data-emote="Talk">💬 Nói</button>
     <button id="sw-act-map">🗺️ Bản đồ</button>
   </div>
-  <div id="sw-keys-hint">WASD/di chuyển · Shift chạy · E tương tác · Space vẫy · M bản đồ · click đất để đi · kéo chuột xoay nhẹ · lăn chuột zoom</div>
+  <div id="sw-keys-hint">WASD/di chuyển · Shift chạy · E tương tác · Space vẫy · M bản đồ · 🧭 chỉ đường/đích nhanh · click đất để đi · kéo chuột xoay nhẹ · lăn chuột zoom</div>
 
   <!-- Chat ẩn mặc định -->
   <div id="sw-chat" class="hidden">

@@ -36,7 +36,8 @@ ENV HOST=0.0.0.0 \
     INVENTORY_DATA_FILE=/data/hangrong-inventory.json \
     GUILD_DATA_FILE=/data/hangrong-guild.json \
     CITY_DATA_FILE=/data/hangrong-city.json \
-    STREET_WORLD_DATA_FILE=/data/hangrong-street-world.json
+    STREET_WORLD_DATA_FILE=/data/hangrong-street-world.json \
+    TUTORIAL_DATA_FILE=/data/hangrong-tutorial.json
 EXPOSE 8080
 # Volume Railway mount /data thuộc root: chown rồi hạ quyền chạy bằng user game.
 CMD ["sh", "-c", "mkdir -p /data && chown game:game /data 2>/dev/null; exec su-exec game /app/hangrong-server"]

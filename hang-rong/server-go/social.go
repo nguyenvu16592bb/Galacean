@@ -363,6 +363,9 @@ var readOnlyActions = map[string]bool{
 	// Street World (sw*): state/quest chỉ đọc; move/interact/
 	// fastTravel module tự lưu store riêng + markDirty qua nhánh dưới.
 	"swState": true, "swQuest": true,
+	// Hướng dẫn tân thủ (tut*): state chỉ đọc; step/skip/claim module
+	// tự lưu store riêng + markDirty qua nhánh dưới.
+	"tutState": true,
 }
 
 // socialLocked xử lý 1 action dưới hub.mu, trả reply + các push.
@@ -415,6 +418,9 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 	case strings.HasPrefix(msg.Action, "sw"):
 		// Street World: thế giới phố 8 khu (street_world.go).
 		reply, pushes = h.streetWorldLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "tut"):
+		// Hướng dẫn tân thủ 8 bước + thưởng 1 lần (tutorial_pro.go).
+		reply, pushes = h.tutorialLocked(p, msg, now)
 	default:
 		reply, pushes = h.socialLegacyLocked(p, msg, now)
 	}
@@ -440,7 +446,7 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 
 // savePushActions: action ghi làm đổi dữ liệu nhân vật bền vững.
 func savePushActions(action string) bool {
-	for _, prefix := range []string{"save", "veh", "hou", "shp", "nb", "inv", "gd", "pet"} {
+	for _, prefix := range []string{"save", "veh", "hou", "shp", "nb", "inv", "gd", "pet", "tut"} {
 		if strings.HasPrefix(action, prefix) {
 			return true
 		}

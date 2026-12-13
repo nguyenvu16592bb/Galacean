@@ -54,6 +54,7 @@ stage.innerHTML = `
     <span id="tb-title">${P.emoji} ${esc(P.name)}</span>
     <span id="tb-cash">💰 ${fmt(store.s.cash)}</span>
     <span id="tb-status">🟡 Đang nối…</span>
+    <button id="tb-nav" title="Chỉ đường — đích nhanh" aria-label="Chỉ đường">🧭</button>
     <button id="tb-menu">☰</button>
   </div>
   <div id="panel" class="hidden">
@@ -71,6 +72,10 @@ stage.innerHTML = `
       <a class="mg-btn small" href="${pageHref("battle.html")}">🥊 Đấu trường</a>
     </div>
     <p class="mg-muted">Click/chạm người chơi khác: kết bạn, hàng xóm, thách đấu, giao dịch, tặng quà, chuyển tiền…</p>
+    <div class="mg-row" style="margin-top:8px">
+      <button class="mg-btn small" id="btn-nav-guide">🧭 Đích nhanh</button>
+      <button class="mg-btn small" id="btn-tutorial">🎓 Hướng dẫn tân thủ</button>
+    </div>
   </div>
   <div id="chat-box" class="hidden">
     <div id="chat-log"></div>
@@ -98,7 +103,7 @@ style.textContent = `
   #topbar { position: absolute; top: 6px; left: 6px; right: 6px; z-index: 30; height: 40px;
     display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 14px;
     background: rgba(28,20,12,.72); color: #fff; font-size: 12.5px; font-weight: 800; }
-  #topbar a, #tb-menu { color: #fff; text-decoration: none; background: rgba(255,255,255,.16);
+  #topbar a, #tb-menu, #tb-nav { color: #fff; text-decoration: none; background: rgba(255,255,255,.16);
     border: 0; border-radius: 10px; padding: 6px 9px; font-size: 15px; }
   #tb-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #tb-cash, #tb-status { white-space: nowrap; font-size: 11.5px; }
@@ -169,6 +174,146 @@ let moveTarget = null;
 let unreadChat = 0;
 const myOutfit = () => store.s.outfit ? sanitizeOutfit(store.s.outfit)
   : outfitFromLegacyChar(store.s.appearance.gender === "nam" ? 1 : 0);
+
+// ---------------- Điều hướng 🧭 + tân thủ 🎓 ----------------
+// nav-guide.js/tutorial.js nạp động + try/catch. Tutorial KHÔNG auto-start
+// ở place (chỉ nút xem lại trong panel ☰). Đích = điểm tương tác chính
+// thật của địa điểm (khớp buildPlaceProps) + NPC + cổng đi nơi khác:
+// tới cổng đông/tây thì chuyển trang đích.
+let hrNav = null, hrTutorial = null, hrNavFailed = false, hrTutFailed = false;
+let hrDests = [], hrMoveAcc = 0, hrLastPos = null;
+function hrEmit(action, extra = {}) {
+  try { window.dispatchEvent(new CustomEvent("hr-action",
+    { detail: { action, ...extra } })); } catch { /* bỏ qua */ }
+}
+const HR_POINTS = {
+  "benh-vien": [
+    { id: "svc-main", name: "Cổng cấp cứu", emoji: "🏥", kind: "place", x: 8, z: -1.2 },
+    { id: "svc-med", name: "Tủ thuốc", emoji: "💊", kind: "shop", x: -17, z: -2.2 },
+    { id: "svc-bed", name: "Giường bệnh", emoji: "🛏️", kind: "point", x: -9.5, z: 0.8 },
+  ],
+  "don-cong-an": [
+    { id: "svc-main", name: "Bàn trực đồn", emoji: "🚔", kind: "place", x: -4, z: -2.0 },
+    { id: "svc-wanted", name: "Bảng truy nã", emoji: "🎯", kind: "questboard", x: 10, z: -2.6 },
+    { id: "svc-flag", name: "Cột cờ", emoji: "🇻🇳", kind: "square", x: -10, z: -1.8 },
+  ],
+  cho: [
+    { id: "svc-main", name: "Sạp chợ đầu mối", emoji: "📦", kind: "market", x: -4, z: -0.2 },
+    { id: "svc-stall2", name: "Sạp hàng lẻ", emoji: "🧺", kind: "stall", x: 4, z: 1.6 },
+    { id: "svc-gate", name: "Cổng chợ", emoji: "🏮", kind: "gate", x: 0, z: -2.8 },
+  ],
+  "ngan-hang": [
+    { id: "svc-main", name: "Quầy giao dịch", emoji: "🏦", kind: "place", x: -3, z: -1.0 },
+    { id: "svc-atm", name: "ATM", emoji: "🏧", kind: "shop", x: -16, z: -1.6 },
+    { id: "svc-vault", name: "Két sắt", emoji: "🔐", kind: "point", x: 19.5, z: -2.0 },
+  ],
+  "cong-vien": [
+    { id: "svc-main", name: "Đài phun nước", emoji: "⛲", kind: "square", x: 0, z: -0.2 },
+    { id: "svc-stage", name: "Sân khấu", emoji: "🎪", kind: "event", x: 14, z: -0.6 },
+    { id: "svc-lake", name: "Hồ câu cá", emoji: "🎣", kind: "point", x: -8, z: 4.6 },
+    { id: "svc-pet", name: "Sân thú cưng", emoji: "🐾", kind: "point", x: -16, z: 2.6 },
+  ],
+};
+function hrBuildDestinations() {
+  const list = [...(HR_POINTS[P.id] ?? [])];
+  npcs.forEach((n, i) => list.push({ id: `npc-${i}`, name: n.name,
+    emoji: P.emoji, kind: "npc", x: n.home.x, z: n.home.z + 0.9 }));
+  for (const p of PLACES) {
+    if (p.id === P.id) continue;
+    list.push({ id: `place-${p.id}`, name: p.name, emoji: p.emoji,
+      kind: "place", x: -26, z: 1.6 });
+  }
+  list.push({ id: "home-street", name: "Về phố chính", emoji: "🏠",
+    kind: "gate", x: 26, z: 1.6 });
+  return list;
+}
+function hrOnArrive(target) {
+  const id = String(target?.id ?? "");
+  if (id === "home-street") {
+    toast("🏠 Tới cổng — đang về phố chính…", 2600);
+    setTimeout(() => { location.href = pageHref("../index.html"); }, 650);
+  } else if (id.startsWith("place-")) {
+    const p = PLACES.find((x) => `place-${x.id}` === id);
+    if (p) {
+      toast(`${p.emoji} Tới cổng — đang sang ${p.name}…`, 2600);
+      setTimeout(() => { location.href = pageHref(p.file); }, 650);
+    }
+  }
+}
+async function initNavTutorial() {
+  const send = (a, p) => {
+    if (a && typeof a === "object")
+      return online.social(a.action ?? a.type, a.payload ?? a);
+    return online.social(a, p ?? {});
+  };
+  try {
+    const m = await import("./nav-guide.js");
+    hrNav = m.createNavGuide({
+      getPlayerPos: () => ({ x: me?.pos.x ?? 0, z: me?.pos.z ?? 0 }),
+      getScreenDir: (dx, dz) => {
+        const len = Math.hypot(dx, dz) || 1;
+        const a = screenOf(me.pos.x, 1.0, me.pos.z);
+        const b = screenOf(me.pos.x + dx / len, 1.0, me.pos.z + dz / len);
+        return Math.atan2(b.y - a.y, b.x - a.x);
+      },
+      getPlayerScreenPos: () => screenOf(me.pos.x, 1.0, me.pos.z),
+      onArrive: hrOnArrive,
+      showButton: false, // nút 🧭 ở topbar + panel
+      toast,
+    });
+    hrDests = hrBuildDestinations();
+    hrNav.registerDestinations(hrDests);
+  } catch (e) { hrNavFailed = true; console.warn("[nav-guide]", e); }
+  try {
+    const m = await import("./tutorial.js");
+    hrTutorial = m.createTutorial({
+      send, page: "place",
+      getCharacterId: () => store.s.created && store.s.name
+        ? `name:${store.s.name}` : (online.myId || "guest"),
+      onReward: (r) => {
+        const msg = typeof r === "string" ? r : r?.message ?? r?.text ??
+          (r?.amount ? `🎓 Thưởng tân thủ +${fmt(r.amount)}!` : "");
+        if (msg) toast(msg, 4200);
+      },
+    });
+    // Không maybeAutoStart ở place theo thiết kế.
+  } catch (e) { hrTutFailed = true; console.warn("[tutorial]", e); }
+  window.__placeNav = { nav: () => hrNav, tutorial: () => hrTutorial,
+    destinations: () => hrDests.map((d) => ({ ...d })) };
+}
+function hrOpenPicker() {
+  if (!hrNav) { toast(hrNavFailed
+    ? "🧭 Module chỉ đường chưa tải được — thử tải lại trang nhé."
+    : "🧭 Đang tải chỉ đường…"); return; }
+  hrDests = hrBuildDestinations();
+  try { hrNav.registerDestinations(hrDests); hrNav.openPicker(); }
+  catch { toast("🧭 Chưa mở được bảng đích nhanh."); }
+}
+window.addEventListener("hr-nav-target", (e) => {
+  const d = e.detail ?? {};
+  hrDests = hrBuildDestinations();
+  let dyn = null;
+  if (d.kind === "npc" && me && npcs.length) {
+    const near = [...npcs].sort((a, b) =>
+      dist2d(me.pos, a.pos) - dist2d(me.pos, b.pos))[0];
+    dyn = { id: "npc-nearest", name: d.name ?? near.name, kind: "npc",
+      emoji: "🧑", x: near.pos.x, z: near.pos.z + 0.9 };
+  } else if (d.kind === "pet" && myPetPos) {
+    dyn = { id: "my-pet", name: d.name ?? "Thú cưng của bạn", kind: "point",
+      emoji: "🐾", x: myPetPos.x, z: myPetPos.z };
+  }
+  let dest = dyn ?? hrDests.find((x) => x.id === d.id) ??
+    hrDests.find((x) => d.name && x.name.toLowerCase()
+      .includes(String(d.name).toLowerCase())) ??
+    hrDests.find((x) => d.kind && x.kind === d.kind) ??
+    (d.kind === "market" || d.kind === "stall" || d.kind === "square" ||
+     d.kind === "questboard"
+      ? hrDests.find((x) => x.id === "svc-main") : null);
+  if (!dest && Number.isFinite(d.x) && Number.isFinite(d.z))
+    dest = { id: d.id ?? "tutorial", name: d.name ?? "Điểm đến",
+      kind: d.kind ?? "point", x: d.x, z: d.z };
+  if (dest) try { hrNav?.setTarget(dest); } catch { /* bỏ qua */ }
+});
 
 function mkActor(parts, pos, name) {
   return { parts, pos: { ...pos }, yaw: 0, speed: 0, name, label: null, target: null };
@@ -450,6 +595,7 @@ async function boot() {
   }
 
   wireInput();
+  void initNavTutorial();
   renderPanel();
   connectOnline(P.id, {
     onStatus: (on, note) => {
@@ -587,6 +733,11 @@ async function doAction(id) {
     }
     if (!repeatable) placeState.cooldown[cdKey] = Date.now() + 120000;
     saveState(placeState);
+    hrEmit("interact");
+    if (id === "wholesale") hrEmit("wholesale");
+    else if (id === "retail") hrEmit("sell");
+    else if (id === "quest") hrEmit("quest");
+    else if (id === "petplay") hrEmit("pet");
     if (a.xp) await gainXp(a.xp, `place:${P.id}:${id}`);
     setAnim(me.parts, "Happy", time, 0.9);
     floater(me, `${a.emoji} ${reward > 0 ? "+" + fmt(reward) : cost > 0 ? "−" + fmt(cost) : "Xong!"}`);
@@ -850,6 +1001,15 @@ function update(rawDt) {
   cameraEntity.transform.setPosition(camX, camDist * 0.52, camDist);
   cameraEntity.transform.lookAt(new Vector3(camX, 1.15, -0.6));
   if (online.connected) online.sendMove(me.pos.x, me.pos.z, me.yaw, false);
+  try { hrNav?.update(); } catch { /* module lỗi */ }
+  if (hrLastPos) {
+    const d = Math.hypot(me.pos.x - hrLastPos.x, me.pos.z - hrLastPos.z);
+    if (d < 6) {
+      hrMoveAcc += d;
+      if (hrMoveAcc >= 3) { hrMoveAcc = 0; hrEmit("move"); }
+    }
+  }
+  hrLastPos = { x: me.pos.x, z: me.pos.z };
 }
 
 // ---------------- Input ----------------
@@ -878,6 +1038,7 @@ function talk() {
     toast(near ? `Chạy tới nói chuyện với ${near.name}…` : "Không có ai gần đây.");
     return false;
   }
+  hrEmit("interact");
   setAnim(near.parts, "Talk", time, 1.6);
   floater(near, `💬 ${near.def.line}`);
   toast(`${P.emoji} ${near.name}: "${near.def.line}"`, 6500);
@@ -933,6 +1094,7 @@ function wireInput() {
     const hit = pickRemote(e.clientX, e.clientY);
     if (hit) {
       moveTarget = null;
+      hrEmit("interact");
       openInteractPlayer(hit.name, { x: e.clientX, y: e.clientY }, hit.presence);
       return;
     }
@@ -944,7 +1106,8 @@ function wireInput() {
   canvas.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     const hit = pickRemote(e.clientX, e.clientY);
-    if (hit) openInteractPlayer(hit.name, { x: e.clientX, y: e.clientY }, hit.presence);
+    if (hit) { hrEmit("interact");
+      openInteractPlayer(hit.name, { x: e.clientX, y: e.clientY }, hit.presence); }
   });
   // Joystick cảm ứng.
   const joyEl = $("joystick"), knob = $("joy-knob");
@@ -973,6 +1136,15 @@ function wireInput() {
   joyEl.addEventListener("pointercancel", joyEnd);
 
   $("tb-menu").onclick = () => { $("panel").classList.toggle("hidden"); renderPanel(); };
+  $("tb-nav").onclick = () => hrOpenPicker();
+  $("btn-nav-guide").onclick = () => hrOpenPicker();
+  $("btn-tutorial").onclick = () => {
+    if (!hrTutorial) { toast(hrTutFailed
+      ? "🎓 Module hướng dẫn chưa tải được — thử tải lại trang nhé."
+      : "🎓 Đang tải hướng dẫn…"); return; }
+    try { (hrTutorial.openMenu ?? (() => hrTutorial.start(true)))(); }
+    catch { try { hrTutorial.start(true); } catch { /* bỏ qua */ } }
+  };
   $("btn-act").onclick = () => { $("panel").classList.toggle("hidden"); renderPanel(); };
   $("btn-talk").onclick = () => talk();
   $("btn-emote").onclick = () => {

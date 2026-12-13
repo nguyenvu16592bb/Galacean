@@ -152,3 +152,13 @@ body { display: flex; flex-direction: column; }
 
 /* Panel âm thanh mở xuống dưới nút 🔊 (holder ở top:218px, mở lên trên bị cắt) */
 #sw-audio-holder .hangrong-audio-panel > div { top: 52px !important; bottom: auto !important; max-height: 60vh; overflow-y: auto; }
+
+/* ---- Điều hướng nav-guide.js (mũi tên quanh nhân vật + nút 🧭) ----
+   Module tự inject CSS gốc (overlay z-index 21: trên nhãn tên 15 + joystick
+   20, dưới action bar 23 / cột phải+BÁN 24 / topbar 30 / panel 34).
+   Ở đây chỉ chỉnh vị trí nút 🧭 cho khớp minimap của street-world:
+   ngay dưới minimap+quest tracker góc trái, không che joystick/BÁN. */
+#sw-stage .hr-nav-btn { left: 8px; top: calc(192px + env(safe-area-inset-top)); }
+@media (max-width: 430px) {
+  #sw-stage .hr-nav-btn { top: calc(162px + env(safe-area-inset-top)); width: 42px; height: 42px; font-size: 19px; }
+}

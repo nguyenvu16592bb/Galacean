@@ -734,5 +734,361 @@
   });
 </script>
 <script type="module" src="./dist/main.js"></script>
+<script type="module">
+  // ===== Điều hướng 🧭 + hướng dẫn tân thủ 🎓 (mapgame/nav-guide.js +
+  // mapgame/tutorial.js, nạp động + try/catch: module thiếu/lỗi thì trang
+  // vẫn chơi bình thường, nút trong menu ☰ báo rõ). Logic game chính ở
+  // dist/main.js (src TS) — tích hợp qua window.__hangrong {game, store,
+  // online, ui, screenOf} + DOM, không sửa src.
+  // Đích chéo khu/trang: mũi tên dẫn tới cổng đông/tây phố (biên đi bộ
+  // x∈[-28.5,28.5] collision.ts), tới nơi tự chuyển khu/trang rồi trỏ
+  // tiếp điểm thật bên trong. nav-guide tự phát hr-action nav-set/nav-arrive.
+  const hrEmit = (action, extra = {}) => {
+    try { window.dispatchEvent(new CustomEvent("hr-action",
+      { detail: { action, ...extra } })); } catch { /* bỏ qua */ }
+  };
+  const SLOT_XS = [-20, -12, -4, 4, 12, 20]; // khớp src/main.ts
+  const GATE_E = { x: 26, z: 1.2 }, GATE_W = { x: -26, z: 1.2 };
+  const AREA_INFO = {
+    street: { name: "Khu phố", emoji: "🏘️", point: { x: 0, z: 1.2 }, kind: "district" },
+    market: { name: "Chợ đầu mối", emoji: "🧺", point: { x: 0, z: -0.6 }, kind: "market" },
+    fashion: { name: "Khu thời trang", emoji: "👗", point: { x: 0, z: -0.6 }, kind: "district" },
+    cafe: { name: "Quán cà phê", emoji: "☕", point: { x: 24, z: -0.35 }, kind: "shop" },
+    buidoi: { name: "Bụi Đời Chợ Cá", emoji: "🐟", point: { x: 0, z: 0.4 }, kind: "event" },
+  };
+  const PLACE_INFO = [
+    { id: "benh-vien", name: "Bệnh viện", emoji: "🏥", gate: GATE_W },
+    { id: "don-cong-an", name: "Đồn công an", emoji: "🚔", gate: GATE_E },
+    { id: "ngan-hang", name: "Ngân hàng", emoji: "🏦", gate: GATE_E },
+    { id: "cong-vien", name: "Công viên", emoji: "🌳", gate: GATE_W },
+  ];
+  const AREA_LABEL = { street: "Khu phố", market: "Chợ đầu mối", fashion: "Thời trang",
+    cafe: "Cà phê", buidoi: "Bụi Đời", "benh-vien": "Bệnh viện",
+    "don-cong-an": "Đồn công an", "ngan-hang": "Ngân hàng", "cong-vien": "Công viên",
+    cho: "Chợ Đầu Mối" };
+  const areaLabel = (a) => AREA_LABEL[a] ??
+    (String(a ?? "").startsWith("city-") ? `City Pro · ${String(a).slice(5)}` : String(a ?? ""));
+
+  let hrNav = null, hrTutorial = null, hrNavFailed = false, hrTutFailed = false;
+  let hrDests = [], hrDestSig = "";
+
+  const hrWaitHooks = () => new Promise((resolve) => {
+    let tries = 0;
+    const tick = () => {
+      if (window.__hangrong?.game) resolve(window.__hangrong);
+      else if (++tries > 160) resolve(null);
+      else setTimeout(tick, 250);
+    };
+    tick();
+  });
+
+  (async () => {
+    const H = await hrWaitHooks();
+    if (!H) return;
+    const { game, store, online } = H;
+    const toast = (t, ms) => { try { H.ui()?.toast(t, ms); } catch { /* chưa có ui */ } };
+    const send = (a, p) => {
+      if (a && typeof a === "object")
+        return online.social(a.action ?? a.type, a.payload ?? a);
+      return online.social(a, p ?? {});
+    };
+    const getCharacterId = () => store.s.created && store.s.name
+      ? `name:${store.s.name}` : (online.myId || "guest");
+    const onReward = (r) => {
+      const msg = typeof r === "string" ? r : r?.message ?? r?.text ??
+        (r?.amount ? `🎓 Thưởng tân thủ +${Number(r.amount).toLocaleString("vi-VN")}đ!` : "");
+      if (msg) toast(msg, 4200);
+    };
+
+    // ---- Danh sách đích nhanh theo khu hiện tại + ô sạp ----
+    function buildDestinations() {
+      const area = game.area, slot = store.s.stallSlot;
+      const list = [];
+      const stallPoint = { x: SLOT_XS[slot >= 0 ? slot : 2], z: -0.35 };
+      list.push({ id: "stall-mine", kind: "stall", emoji: "🏪",
+        name: slot >= 0 ? "Sạp của mình" : "Ô gian hàng (chưa mua)",
+        ...(area === "street" ? stallPoint : GATE_W) });
+      for (const [id, info] of Object.entries(AREA_INFO)) {
+        if (id === "street" && area === "street") continue;
+        const here = id === area;
+        list.push({ id: `area-${id}`, kind: here ? info.kind : "gate",
+          emoji: info.emoji, name: info.name,
+          ...(here ? info.point : (id === "market" || id === "fashion" ? GATE_E : GATE_W)) });
+      }
+      for (const p of PLACE_INFO)
+        list.push({ id: `place-${p.id}`, kind: "place", emoji: p.emoji,
+          name: p.name, ...p.gate });
+      list.push({ id: "square", kind: "square", emoji: "⛲",
+        name: "Quảng trường phố", x: 0, z: 1.2 });
+      list.push({ id: "gate-east", kind: "gate", emoji: "🚪",
+        name: "Cổng đông phố", ...GATE_E });
+      list.push({ id: "gate-west", kind: "gate", emoji: "🚪",
+        name: "Cổng tây phố", ...GATE_W });
+      return list;
+    }
+    function refreshDestinations(force = false) {
+      const sig = `${game.area}|${store.s.stallSlot}`;
+      if (!force && sig === hrDestSig) return;
+      hrDestSig = sig;
+      hrDests = buildDestinations();
+      try { hrNav?.registerDestinations(hrDests); } catch { /* module lỗi */ }
+    }
+    function goDestination(dest) {
+      if (!dest) return false;
+      refreshDestinations();
+      const found = hrDests.find((d) => d.id === dest.id) ?? dest;
+      try { hrNav?.setTarget(found); return true; } catch { return false; }
+    }
+    function onNavArrive(target) {
+      const id = String(target?.id ?? "");
+      if (id.startsWith("area-")) {
+        const area = id.slice(5);
+        if (game.area !== area && AREA_INFO[area]) {
+          game.switchArea(area);
+          toast(`🚪 Qua cổng tới ${AREA_INFO[area].name} — đi tiếp theo mũi tên nhé!`, 3600);
+          refreshDestinations(true);
+          const info = AREA_INFO[area];
+          try { hrNav?.setTarget({ id, name: info.name, emoji: info.emoji,
+            kind: info.kind, ...info.point }, { source: "gate", silent: true }); }
+          catch { /* bỏ qua */ }
+        }
+      } else if (id === "stall-mine" && game.area !== "street") {
+        game.switchArea("street");
+        refreshDestinations(true);
+        const d = hrDests.find((x) => x.id === "stall-mine");
+        if (d) try { hrNav?.setTarget(d, { source: "gate", silent: true }); }
+        catch { /* bỏ qua */ }
+      } else if (id.startsWith("place-")) {
+        const p = PLACE_INFO.find((x) => `place-${x.id}` === id);
+        if (p) {
+          toast(`${p.emoji} Tới cổng ${p.name} — đang chuyển trang…`, 2600);
+          const ws = new URLSearchParams(location.search).get("ws");
+          setTimeout(() => {
+            location.href = `mapgame/${p.id}.html` +
+              (ws ? `?ws=${encodeURIComponent(ws)}` : "");
+          }, 650);
+        }
+      }
+    }
+
+    // ---- Nút trong menu ☰ (không che joystick/BÁN/top bar/icon phải) ----
+    function ensureMenuButtons() {
+      const box = document.getElementById("hud-btns");
+      if (!box || document.getElementById("btn-nav-guide")) return;
+      const navBtn = document.createElement("button");
+      navBtn.className = "hud-btn"; navBtn.id = "btn-nav-guide";
+      navBtn.textContent = "🧭 Đích nhanh";
+      navBtn.addEventListener("click", () => {
+        if (!hrNav) { toast(hrNavFailed
+          ? "🧭 Module chỉ đường chưa tải được — thử tải lại trang nhé."
+          : "🧭 Đang tải chỉ đường…"); return; }
+        refreshDestinations(true);
+        try { hrNav.openPicker(); } catch { toast("🧭 Chưa mở được bảng đích nhanh."); }
+      });
+      const tutBtn = document.createElement("button");
+      tutBtn.className = "hud-btn"; tutBtn.id = "btn-tutorial";
+      tutBtn.textContent = "🎓 Hướng dẫn tân thủ";
+      tutBtn.addEventListener("click", () => {
+        if (!hrTutorial) { toast(hrTutFailed
+          ? "🎓 Module hướng dẫn chưa tải được — thử tải lại trang nhé."
+          : "🎓 Đang tải hướng dẫn…"); return; }
+        try { (hrTutorial.openMenu ?? (() => hrTutorial.start(true)))(); }
+        catch { try { hrTutorial.start(true); } catch { /* bỏ qua */ } }
+      });
+      box.append(navBtn, tutBtn);
+    }
+
+    // ---- Nạp động 2 module (độc lập, lỗi 1 cái không kéo cái kia) ----
+    try {
+      const m = await import("./mapgame/nav-guide.js");
+      hrNav = m.createNavGuide({
+        getPlayerPos: () => ({ x: game.playerPos.x, z: game.playerPos.z }),
+        getScreenDir: (dx, dz) => {
+          const len = Math.hypot(dx, dz) || 1;
+          const a = H.screenOf(game.playerPos.x, 1.0, game.playerPos.z);
+          const b = H.screenOf(game.playerPos.x + dx / len, 1.0,
+            game.playerPos.z + dz / len);
+          return Math.atan2(b.y - a.y, b.x - a.x);
+        },
+        getPlayerScreenPos: () =>
+          H.screenOf(game.playerPos.x, 1.0, game.playerPos.z),
+        onArrive: onNavArrive,
+        showButton: false, // nút 🧭 nằm trong menu ☰
+        toast,
+      });
+      refreshDestinations(true);
+    } catch (e) { hrNavFailed = true; console.warn("[nav-guide]", e); }
+    try {
+      const m = await import("./mapgame/tutorial.js");
+      hrTutorial = m.createTutorial({
+        send, getCharacterId, page: "index", onReward,
+      });
+    } catch (e) { hrTutFailed = true; console.warn("[tutorial]", e); }
+    ensureMenuButtons();
+    window.__hangrongNav = { nav: () => hrNav, tutorial: () => hrTutorial,
+      destinations: () => hrDests.map((d) => ({ ...d })) };
+
+    // Tutorial "Đi tới" -> setTarget đích tương ứng.
+    window.addEventListener("hr-nav-target", (e) => {
+      const d = e.detail ?? {};
+      refreshDestinations();
+      // Đích động theo kind của tutorial: NPC gần nhất / thú cưng / xe đậu.
+      let dyn = null;
+      try {
+        if (d.kind === "npc") {
+          const actors = [...(game.npcs ?? []), ...(game.customers ?? [])]
+            .map((a) => a.parts.root.transform.position)
+            .sort((a, b) => Math.hypot(a.x - game.playerPos.x, a.z - game.playerPos.z) -
+              Math.hypot(b.x - game.playerPos.x, b.z - game.playerPos.z));
+          if (actors[0]) dyn = { id: "npc-nearest", name: d.name ?? "NPC gần nhất",
+            kind: "npc", emoji: "🧑", x: actors[0].x, z: actors[0].z + 0.9 };
+        } else if (d.kind === "pet" && game.myPetCode) {
+          dyn = { id: "my-pet", name: d.name ?? "Thú cưng của bạn", kind: "point",
+            emoji: "🐾", x: game.myPetPos.x, z: game.myPetPos.z };
+        } else if (d.kind === "vehicle") {
+          const parked = [...(game.streetProps?.parked ?? [])]
+            .sort((a, b) => Math.hypot(a.x - game.playerPos.x, a.z - game.playerPos.z) -
+              Math.hypot(b.x - game.playerPos.x, b.z - game.playerPos.z))[0];
+          if (parked) dyn = { id: "vehicle-nearest", name: d.name ?? "Xe gần nhất",
+            kind: "point", emoji: "🏍️", x: parked.x, z: parked.z + (parked.z < 7 ? -1.5 : 1.5) };
+        } else if (d.kind === "questboard") {
+          dyn = { id: "questboard", name: d.name ?? "Bảng nhiệm vụ",
+            kind: "questboard", emoji: "📜", x: 0, z: 1.2 };
+        }
+      } catch { /* bỏ qua, dùng đích tĩnh */ }
+      let dest = dyn ?? hrDests.find((x) => x.id === d.id) ??
+        hrDests.find((x) => d.name && x.name.toLowerCase()
+          .includes(String(d.name).toLowerCase())) ??
+        hrDests.find((x) => d.kind && (x.kind === d.kind ||
+          x.id === `area-${d.kind}` || x.id === `place-${d.kind}`));
+      if (!dest && Number.isFinite(d.x) && Number.isFinite(d.z))
+        dest = { id: d.id ?? "tutorial", name: d.name ?? "Điểm đến",
+          kind: d.kind ?? "point", x: d.x, z: d.z };
+      if (dest) goDestination(dest);
+    });
+    // Bấm người chơi trong bảng 🧭, tới gần -> mở bảng tương tác sẵn có.
+    window.addEventListener("hr-player-interact", (e) => {
+      const d = e.detail ?? {};
+      const rp = [...online.players.values()].find((p) =>
+        p.id === d.id || p.name === d.name);
+      // nav-guide đã phát hr-action interact, không phát trùng.
+      void game.interact().then((api) => api?.openPlayer(
+        rp?.name ?? d.name,
+        { x: window.innerWidth / 2, y: window.innerHeight / 2 },
+        rp ? { ...rp } : null)).catch(() => {});
+    });
+
+    // ---- Phát hr-action từ trạng thái thật (poll nhẹ + click) ----
+    const invSum = () => Object.values(store.s.inventory ?? {})
+      .reduce((s, v) => s + (Number(v) || 0), 0);
+    let prev = null, moveAcc = 0, lastPos = null, autoStarted = false;
+    let startedAt = 0;
+    document.addEventListener("click", (e) => {
+      const el = e.target.closest?.("button, a");
+      if (!el) return;
+      if (el.id === "btn-pet-pro") hrEmit("pet");
+      if (el.dataset?.area) hrEmit("map-open");
+      if (el.dataset?.act === "buy") {
+        const before = invSum();
+        setTimeout(() => { if (invSum() > before) hrEmit("wholesale"); }, 1400);
+      }
+    }, true);
+    // Click/chạm trúng NPC/khách/người chơi (cùng ngưỡng clickToMove).
+    const canvas = document.getElementById("game-canvas");
+    let downAt = null;
+    canvas?.addEventListener("pointerdown", (e) => {
+      downAt = { x: e.clientX, y: e.clientY, t: performance.now() };
+    });
+    canvas?.addEventListener("pointerup", (e) => {
+      if (!downAt || performance.now() - downAt.t > 600 ||
+          Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 10) return;
+      downAt = null;
+      if (!game.started || game.creating) return;
+      try {
+        const g = game.groundPointAt(e.clientX, e.clientY);
+        if (!g) return;
+        const near = (x, z, r) => Math.hypot(x - g.x, z - g.z) < r;
+        const hitNpc = (game.npcs ?? []).some((n) => {
+          const p = n.parts.root.transform.position; return near(p.x, p.z, 1.1);
+        });
+        const hitCust = (game.customers ?? []).some((c) => {
+          const p = c.parts.root.transform.position;
+          return c.state === "waiting" && near(p.x, p.z, 1.1);
+        });
+        const hitRemote = [...(game.remotes?.values() ?? [])].some((r) => {
+          const p = r.parts.root.transform.position; return near(p.x, p.z, 1.3);
+        });
+        if (hitNpc || hitCust || hitRemote) hrEmit("interact");
+      } catch { /* bỏ qua */ }
+    });
+
+    setInterval(() => {
+      ensureMenuButtons();
+      refreshDestinations();
+      const s = store.s;
+      const panel = (() => { try { return H.ui()?.panelName ?? ""; }
+        catch { return ""; } })();
+      const cur = {
+        served: s.totals?.served ?? 0, rao: s.today?.rao ?? 0,
+        stallOpen: Boolean(s.stallOpen), panel,
+        mounted: Boolean(game.drive?.state?.mounted), area: game.area,
+        hudOpen: document.getElementById("hud")
+          ?.classList.contains("hud-expanded") ?? false,
+      };
+      if (prev && game.started) {
+        if (cur.served > prev.served || cur.rao > prev.rao) hrEmit("sell");
+        if (cur.stallOpen && !prev.stallOpen) hrEmit("stall-open");
+        if (cur.mounted && !prev.mounted) hrEmit("vehicle");
+        if (cur.area !== prev.area) hrEmit("map-open");
+        if (cur.hudOpen && !prev.hudOpen) hrEmit("map-open");
+        if (cur.panel !== prev.panel) {
+          if (cur.panel === "stall") hrEmit("stall-open");
+          else if (cur.panel === "quests") hrEmit("quest");
+          else if (cur.panel === "neighbors" || cur.panel === "buidoi")
+            hrEmit("interact");
+        }
+      }
+      prev = cur;
+      // Di chuyển >3m (bỏ qua nhảy vị trí khi chuyển khu/spawn).
+      if (game.started && !game.creating) {
+        const p = game.playerPos;
+        if (lastPos) {
+          const d = Math.hypot(p.x - lastPos.x, p.z - lastPos.z);
+          if (d < 6) {
+            moveAcc += d;
+            if (moveAcc >= 3) { moveAcc = 0; hrEmit("move"); }
+          }
+        }
+        lastPos = { x: p.x, z: p.z };
+        // Tân thủ: chỉ sau khi đã vào game hẳn (không chặn menu chào/
+        // Google/chơi khách), chờ 1,5s cho toast chào qua đi.
+        if (!startedAt) startedAt = Date.now();
+        if (!autoStarted && hrTutorial && Date.now() - startedAt > 1500) {
+          autoStarted = true;
+          try { hrTutorial.maybeAutoStart(); } catch { /* bỏ qua */ }
+        }
+      } else { lastPos = null; startedAt = 0; }
+      // Người chơi khác cho bảng 🧭: presence thật, CHỈ cùng khu (khác
+      // khu tọa độ là local của scene kia, khoảng cách mét sẽ giả); loại
+      // người đã chặn mình / ẩn thân nếu dữ liệu có cờ.
+      try {
+        const players = [...online.players.values()]
+          .filter((p) => p.id !== online.myId && p.name !== s.name)
+          .filter((p) => !p.area || p.area === game.area)
+          .filter((p) => !(p.blockedMe || p.hidden ||
+            p.presence === "invisible" || p.privacy === "private"))
+          .map((p) => ({
+            id: p.id, name: p.name, level: p.level ?? null,
+            area: areaLabel(p.area ?? game.area), areaId: p.area ?? game.area,
+            sameArea: !p.area || p.area === game.area,
+            x: p.x, z: p.z,
+            blocked: Boolean(p.blockedByMe || p.blocked),
+            hidden: Boolean(p.hidden),
+          }));
+        hrNav?.setPlayers?.(players);
+      } catch { /* module chưa có setPlayers */ }
+    }, 400);
+  })();
+</script>
 </body>
 </html>

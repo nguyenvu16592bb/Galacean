@@ -42,6 +42,7 @@ import { buildCharacterModel } from "../dist/world/model-builder.js";
 import { setupSkyAndLight } from "../dist/world/scene.js";
 import { collides, ACTOR_RADIUS } from "../dist/world/collision.js";
 import { GlbCharacter } from "../dist/world/glb-models.js";
+import { createNavGuide } from "./nav-guide.js";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const dist2d = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -480,6 +481,153 @@ const npcPool = [];
 let ferrisWheel = null, fountainJet = null;
 const boats = [];
 const DARK_EDGE = [0.23, 0.18, 0.16]; // viền tối giả outline
+
+// ---------------- Điều hướng (nav-guide.js) + sự kiện tutorial ----------------
+// Mũi tên quanh nhân vật + nhãn "còn X m" realtime; đích nhanh = 8 khu +
+// 20 điểm tương tác. nav-guide tự phát hr-action nav-set/nav-arrive;
+// ở đây phát thêm move (>3m thật, 1 lần/phiên) / interact / map-open
+// cho tutorial (đội B) nghe qua window.addEventListener("hr-action", …).
+let navGuide = null, navTargetSource = null, questNavDismissed = false;
+let navAutoFollow = false, navFeedTimer = 0, navFollowTimer = 0;
+let movedDistance = 0, moveEventSent = false;
+function emitHrAction(detail) {
+  try { window.dispatchEvent(new CustomEvent("hr-action", { detail })); } catch { /* bỏ qua */ }
+}
+function navDestinations() {
+  return [
+    ...DISTRICTS.map((d) => ({ id: `district:${d.id}`, name: d.name, x: d.x, z: d.z,
+      kind: "district", emoji: d.emoji })),
+    ...interactables.map((it) => ({ id: `point:${it.id}`, name: it.name, x: it.x, z: it.z,
+      kind: it.kind, emoji: it.emoji })),
+  ];
+}
+/** Quest khám phá: gợi ý (không ép, không auto-path) khu chưa khám phá gần
+ *  nhất. Không ghi đè đích user tự chọn; user hủy gợi ý thì thôi tới khi
+ *  khám phá thêm khu / tới đích khác. silent: không phát nav-set. */
+function suggestQuestTarget() {
+  if (!navGuide || !me || questNavDismissed) return;
+  if (navGuide.getTarget() && navTargetSource !== "quest") return;
+  const next = DISTRICTS.filter((d) => !explored.has(d.id))
+    .map((d) => ({ d, dist: Math.hypot(d.x - me.pos.x, d.z - me.pos.z) }))
+    .filter(({ dist }) => dist > 6)
+    .sort((a, b) => a.dist - b.dist)[0];
+  if (!next) {
+    if (navTargetSource === "quest") navGuide.clearTarget({ source: "quest-done" });
+    return;
+  }
+  navGuide.setTarget(
+    { id: `district:${next.d.id}`, name: next.d.name, x: next.d.x, z: next.d.z,
+      kind: "district", emoji: next.d.emoji },
+    { source: "quest", silent: true });
+}
+/** Click bản đồ/minimap: bắt dính đích có tên gần điểm chạm (<=14m) nếu có,
+ *  đặt đích điều hướng + auto-path A* sẵn có tới đó. */
+function setNavTargetFromMap(x, z, source) {
+  const near = navDestinations()
+    .map((d) => ({ d, dist: Math.hypot(d.x - x, d.z - z) }))
+    .sort((a, b) => a.dist - b.dist)[0];
+  const dest = near && near.dist <= 14 ? near.d
+    : { id: `point:${Math.round(x)},${Math.round(z)}`, name: "Điểm đã chọn", x, z, kind: "point", emoji: "📍" };
+  if (navGuide) navGuide.setTarget(dest, { source }); // onSetTarget lo auto-path
+  else moveToPoint(dest.x, dest.z, true);
+  return dest;
+}
+/** Nuôi danh sách người chơi cho nav-guide từ presence thật: online.players
+ *  (area street-world), tọa độ presence mã hóa tỉ lệ -> decodePresence ra
+ *  mét thật. Khu hiển thị suy từ tọa độ. blocked/hidden: presence hiện
+ *  chưa gửi 2 cờ này, truyền qua nếu server bổ sung (nav-guide tự ẩn). */
+function feedNavPlayers() {
+  if (!navGuide) return;
+  const list = [];
+  for (const [id, pl] of online.players) {
+    if (pl.area && pl.area !== "street-world") continue;
+    const dp = decodePresence(pl);
+    const d = districtAt(dp.x, dp.z);
+    list.push({ id, name: pl.name, level: pl.level ?? 1,
+      area: `${d.emoji} ${d.name}`, x: dp.x, z: dp.z,
+      blocked: !!pl.blocked, hidden: !!pl.hidden });
+  }
+  navGuide.setPlayers(list);
+}
+function initNavGuide() {
+  navGuide = createNavGuide({
+    container: $("sw-stage"),
+    getPlayerPos: () => ({ x: me.pos.x, z: me.pos.z }),
+    // Chiếu hướng thế giới -> màn hình bằng chính camera isometric:
+    // góc 0 = phải, dương xuôi chiều kim đồng hồ (quy ước nav-guide).
+    getScreenDir: (dx, dz) => {
+      const a = screenOf(me.pos.x, 0, me.pos.z);
+      const b = screenOf(me.pos.x + dx, 0, me.pos.z + dz);
+      return Math.atan2(b.y - a.y, b.x - a.x);
+    },
+    getPlayerScreenPos: () => screenOf(me.pos.x, 1.1, me.pos.z),
+    // Sạp/cổng có collider: điểm đứng được gần nhất cách tâm đích ~2-3m.
+    arriveRadius: 3.5,
+    autoUpdate: false, // update() của game gọi navGuide.update() mỗi frame
+    toast,
+    onSetTarget: (target, meta) => {
+      navTargetSource = meta.source;
+      if (meta.source !== "quest") questNavDismissed = false;
+      // User tự chọn đích (picker/bản đồ/minimap/nút quest) -> chạy tới luôn;
+      // gợi ý quest tự động thì KHÔNG ép di chuyển.
+      navAutoFollow = meta.source === "player-picker";
+      if (["picker", "map", "minimap", "quest-button", "player-picker"].includes(meta.source))
+        moveToPoint(target.x, target.z, true);
+    },
+    onClearTarget: (_target, meta) => {
+      navTargetSource = null;
+      navAutoFollow = false;
+      if (meta.source === "picker-cancel") {
+        questNavDismissed = true;
+        pathQueue = []; autoRun = false;
+      }
+    },
+    onArrive: () => { navTargetSource = null; suggestQuestTarget(); },
+  });
+  navGuide.registerDestinations(navDestinations()); // 8 khu + 20 điểm
+  feedNavPlayers();
+  // Nút ✋ Tương tác của nav-guide (đủ gần người đang bám) -> bảng tương
+  // tác người chơi sẵn có (bạn/hàng xóm/thách đấu/giao dịch/quà/chat).
+  window.addEventListener("hr-player-interact", (e) => {
+    const { id, name } = e.detail ?? {};
+    const pl = online.players.get(id) ??
+      [...online.players.values()].find((x) => x.name === name);
+    const presence = pl ? { ...pl, ...decodePresence(pl) } : null;
+    openInteractPlayer(name, { x: innerWidth / 2, y: innerHeight / 2 }, presence);
+  });
+  suggestQuestTarget();
+}
+
+// ---------------- Hướng dẫn tân thủ (tutorial.js) ----------------
+// Gắn sau nav-guide: thẻ bước không khóa màn hình, nghe hr-action từ
+// trang này (move/interact/map-open/nav-set/nav-arrive); nút "Đi tới"
+// của tutorial phát hr-nav-target -> đặt đích điều hướng tương ứng.
+let tutorial = null;
+async function initTutorialModule() {
+  try {
+    const mod = await import("./tutorial.js");
+    tutorial = mod.createTutorial({
+      send: (action, payload) => online.social(action, payload),
+      getCharacterId: () => `name:${store.s.name || "khach"}`,
+      page: "street-world",
+      onReward: (r) => toast(`🎓 Thưởng tân thủ: +${fmt(r?.claimedCash ?? 200000)} (server)`, 6000),
+    });
+    window.addEventListener("hr-nav-target", (e) => {
+      const { name, kind } = e.detail ?? {};
+      const dests = navDestinations();
+      const byKind = { market: "district:cho-ben-thanh", square: "district:lang-que",
+        questboard: "district:lang-que" };
+      let dest = dests.find((d) => d.id === byKind[kind])
+        ?? dests.filter((d) => d.kind === kind || d.name === name)
+          .sort((a, b) => Math.hypot(a.x - me.pos.x, a.z - me.pos.z)
+            - Math.hypot(b.x - me.pos.x, b.z - me.pos.z))[0]
+        ?? dests[0];
+      if (dest && navGuide) navGuide.setTarget(dest, { source: "tutorial" });
+      if (dest) moveToPoint(dest.x, dest.z, true);
+    });
+    setTimeout(() => tutorial?.maybeAutoStart(), 1500);
+  } catch { /* tutorial lỗi/thiếu không vỡ trang */ }
+}
 
 // ---------------- Âm thanh (audio-pro.js, đội âm thanh) ----------------
 let audio = null;
@@ -1176,7 +1324,7 @@ function updatePlayer(dt) {
   const running = keys.has("shift") || autoRun || Math.hypot(ix, iz) > 0.92;
   let vx = 0, vz = 0;
   if (manual) {
-    pathQueue = []; autoRun = false;
+    pathQueue = []; autoRun = false; navAutoFollow = false;
     const len = Math.hypot(ix, iz);
     const nx = ix / Math.max(1, len), nz = iz / Math.max(1, len); // diagonal chuẩn hóa
     vx = fwd.x * nz + right.x * nx;
@@ -1201,6 +1349,14 @@ function updatePlayer(dt) {
   if (me.speed > 0.05 && (vx || vz)) {
     const before = { ...me.pos };
     me.pos = moveActorPos(me.pos, me.vel.x * dt, me.vel.z * dt);
+    // Tutorial: di chuyển THẬT (cộng quãng đường đi bộ/chạy, không tính
+    // dịch chuyển) quá 3m lần đầu mỗi phiên -> hr-action "move".
+    movedDistance += Math.hypot(me.pos.x - before.x, me.pos.z - before.z);
+    if (!moveEventSent && movedDistance > 3) {
+      moveEventSent = true;
+      emitHrAction({ action: "move", distance: +movedDistance.toFixed(2),
+        x: +me.pos.x.toFixed(2), z: +me.pos.z.toFixed(2) });
+    }
     if (Math.hypot(me.pos.x - before.x, me.pos.z - before.z) < me.speed * dt * 0.15 && pathQueue.length) {
       // Kẹt vào vật khi auto-path: tính lại đường 1 lần rồi bỏ nếu vẫn kẹt.
       const dest = pathQueue[pathQueue.length - 1];
@@ -1255,6 +1411,7 @@ function onEnterDistrict(d, silent = false) {
     } else if (!silent) toast(`${d.emoji} ${d.name}`, 2200);
   }
   renderHud();
+  if (isNew) suggestQuestTarget();
 }
 function checkExploreCurrent() {
   const d = DISTRICT_BY_ID[currentDistrict];
@@ -1320,6 +1477,7 @@ async function fetchSwState() {
     }
     renderHud();
     checkExploreCurrent();
+    suggestQuestTarget();
   }
   const q = await swCall("swQuest", {});
   if (q && q.ok !== false && (q.quest || q.quests)) questState = q.quest ?? q.quests;
@@ -1421,6 +1579,8 @@ function interactNearest() {
   sfx("interact");
   const { it, npc, npcDist } = nearestInteractable(8);
   if (npc && npcDist < 3.2 && (!it || npcDist < 2.2)) {
+    emitHrAction({ action: "interact", id: npc.name, kind: "npc", name: npc.name,
+      x: +npc.pos.x.toFixed(2), z: +npc.pos.z.toFixed(2) });
     setAnim(npc.parts, "Talk", time, 2.4);
     bubble(npc, npc.line, 4200);
     playEmote("Talk", 1.8);
@@ -1429,15 +1589,21 @@ function interactNearest() {
     return true;
   }
   if (!it) { toast("Không có điểm tương tác gần đây — lại gần sạp/cổng/bảng nhiệm vụ rồi bấm E.", 3600); return false; }
+  emitHrAction({ action: "interact", id: it.id, kind: it.kind, name: it.name,
+    x: it.x, z: it.z });
   if (Math.hypot(it.x - me.pos.x, it.z - me.pos.z) > 4.2) {
     moveToPoint(it.x, it.z + 2.2, true);
     toast(`🏃 Chạy tới ${it.emoji} ${it.name}…`, 3000);
     return true;
   }
-  openInteractPanel(it);
+  openInteractPanel(it, true);
   return true;
 }
-function openInteractPanel(it) {
+function openInteractPanel(it, viaNearest = false) {
+  // Chạm trực tiếp điểm trên thế giới cũng là tương tác (E/nút đã phát ở
+  // interactNearest nên viaNearest=true để không phát trùng).
+  if (!viaNearest) emitHrAction({ action: "interact", id: it.id, kind: it.kind,
+    name: it.name, x: it.x, z: it.z });
   playEmote(it.kind === "stall" || it.kind === "shop" || it.kind === "market" ? "Buy" : "Interact", 1.6);
   const d = DISTRICT_BY_ID[it.district];
   const rows = [];
@@ -1499,6 +1665,7 @@ function drawMapCanvas(cv, big) {
   return { sx, sz };
 }
 function openWorldMap() {
+  emitHrAction({ action: "map-open" });
   const cards = DISTRICTS.map((d) => {
     const locked = store.s.level < d.unlockLevel;
     const here = d.id === currentDistrict;
@@ -1511,7 +1678,7 @@ function openWorldMap() {
   }).join("");
   openPanel("🗺️ Bản Đồ Thế Giới Hàng Rong",
     `<canvas id="sw-worldmap" width="640" height="480"></canvas>
-     <p class="sw-muted">Chạm điểm bất kỳ trên bản đồ để auto-path tới đó. 🔒 = khu chưa đủ cấp mở khóa. Thưởng khám phá mỗi khu đúng 1 lần (server), đủ 8 khu thêm 500.000đ + 120 XP.</p>
+     <p class="sw-muted">Chạm điểm bất kỳ trên bản đồ để đặt đích 🧭 + auto-path tới đó (mũi tên quanh nhân vật chỉ hướng + còn bao nhiêu mét). 🔒 = khu chưa đủ cấp mở khóa. Thưởng khám phá mỗi khu đúng 1 lần (server), đủ 8 khu thêm 500.000đ + 120 XP.</p>
      <div class="sw-district-grid">${cards}</div>`);
   const cv = $("sw-worldmap");
   drawMapCanvas(cv, true);
@@ -1520,8 +1687,8 @@ function openWorldMap() {
     const x = WORLD.minX + ((e.clientX - rect.left) / rect.width) * (WORLD.maxX - WORLD.minX);
     const z = WORLD.minZ + ((e.clientY - rect.top) / rect.height) * (WORLD.maxZ - WORLD.minZ);
     closePanel();
-    moveToPoint(x, z, true);
-    toast("🏃 Auto-path tới điểm đã chọn trên bản đồ…", 3200);
+    const dest = setNavTargetFromMap(x, z, "map");
+    toast(`🧭 Chỉ đường tới ${dest.emoji ?? "📍"} ${dest.name} — đang auto-path…`, 3200);
   };
   document.querySelectorAll("#sw-panel-body [data-district]").forEach((b) => {
     b.onclick = () => void fastTravel(b.dataset.district);
@@ -1538,8 +1705,20 @@ function openQuestPanel() {
     `<p>Đã khám phá <b>${explored.size}/8</b> khu. Thưởng khám phá mỗi khu <b>đúng 1 lần</b> qua server (swInteract), đủ 8 khu thêm <b>500.000đ + 120 XP</b>.</p>
      ${rows}${serverNote}
      <div class="sw-row"><button class="sw-btn primary" id="sw-q-map">🗺️ Mở bản đồ</button>
+     ${explored.size < 8 ? `<button class="sw-btn" id="sw-q-nav">🧭 Chỉ đường khu chưa khám phá gần nhất</button>` : ""}
      <button class="sw-btn ghost" id="sw-q-close">Đóng</button></div>`);
   $("sw-q-map").onclick = openWorldMap;
+  const qNav = $("sw-q-nav");
+  if (qNav) qNav.onclick = () => {
+    const next = DISTRICTS.filter((d) => !explored.has(d.id))
+      .sort((a, b) => Math.hypot(a.x - me.pos.x, a.z - me.pos.z) -
+        Math.hypot(b.x - me.pos.x, b.z - me.pos.z))[0];
+    if (!next || !navGuide) return;
+    closePanel();
+    navGuide.setTarget({ id: `district:${next.id}`, name: next.name, x: next.x,
+      z: next.z, kind: "district", emoji: next.emoji }, { source: "quest-button" });
+    toast(`🧭 Chỉ đường tới ${next.emoji} ${next.name} — đi theo mũi tên quanh nhân vật!`, 4200);
+  };
   $("sw-q-close").onclick = closePanel;
 }
 
@@ -1761,7 +1940,19 @@ function wireInput() {
   $("sw-zoom-in").onclick = () => zoomBy(0.82);
   $("sw-zoom-out").onclick = () => zoomBy(1.22);
   $("sw-cam-reset").onclick = () => { cam.yaw = 45; cam.pitch = 50; cam.userZoom = false; fitCamera(); };
-  $("sw-minimap").onclick = openWorldMap;
+  // Click minimap = đặt đích điều hướng + auto-path tới điểm chạm;
+  // mở bản đồ lớn bằng dòng quest dưới minimap hoặc nút 🗺️ Bản đồ.
+  $("sw-minimap").title = "Chạm để đặt đích chỉ đường + chạy tới đó";
+  $("sw-minimap").onclick = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = WORLD.minX + ((e.clientX - rect.left) / rect.width) * (WORLD.maxX - WORLD.minX);
+    const z = WORLD.minZ + ((e.clientY - rect.top) / rect.height) * (WORLD.maxZ - WORLD.minZ);
+    const dest = setNavTargetFromMap(x, z, "minimap");
+    toast(`🧭 Chỉ đường tới ${dest.emoji ?? "📍"} ${dest.name} — đang auto-path…`, 3200);
+  };
+  $("sw-quest").title = "Mở bản đồ thế giới";
+  $("sw-quest").style.cursor = "pointer";
+  $("sw-quest").onclick = openWorldMap;
   $("sw-home").href = pageHref("../index.html");
   document.addEventListener("click", (e) => {
     if (e.target.closest?.("button")) sfx("click");
@@ -1795,6 +1986,18 @@ function update(dtRaw) {
   updateNpcs(dt);
   updateRemotes(dt);
   updateCamera(dt);
+  navGuide?.update();
+  navFeedTimer -= dt;
+  if (navFeedTimer <= 0) { navFeedTimer = 0.5; feedNavPlayers(); }
+  // Bám người chơi: họ di chuyển thì tính lại auto-path định kỳ (chỉ khi
+  // user chưa tự lái tay — manual đã tắt navAutoFollow ở updatePlayer).
+  navFollowTimer -= dt;
+  if (navAutoFollow && navFollowTimer <= 0) {
+    navFollowTimer = 1.5;
+    const t = navGuide?.getTarget();
+    if (t?.kind === "player" && Math.hypot(t.x - me.pos.x, t.z - me.pos.z) > 4)
+      moveToPoint(t.x, t.z, true);
+  }
   updateOcclusion(dt);
   updateMinimap(dt);
   // Vật trang trí động
@@ -1850,6 +2053,8 @@ async function boot() {
   updateChunks(true);
   spawnNpcs();
   wireInput();
+  initNavGuide();
+  void initTutorialModule();
   void initAudioModule();
   renderHud();
   updateCamera(1);
@@ -1902,9 +2107,14 @@ async function boot() {
         size: camera.orthographicSize, yaw: cam.yaw, pitch: cam.pitch },
       world: { ...WORLD }, districts: DISTRICTS.map((d) => d.id),
       interactables: interactables.length, colliders: colliders.length,
+      navTarget: navGuide?.getTarget() ?? null, navSource: navTargetSource,
+      navDestinations: navGuide?.getDestinations().length ?? 0,
+      navPlayers: navGuide?.getPlayers().length ?? 0,
       cash: store.s.cash, level: store.s.level, fps: fpsValue, quality, audio: audioStateSafe(),
     }),
     teleport: (districtId) => teleportTo(districtId),
+    nav: () => navGuide,
+    openNavPicker: () => navGuide?.openPicker(),
     moveTo: (x, z) => moveToPoint(x, z, true),
     setAnim: (name) => { playEmote(name); return me.anim; },
     chunks: () => chunkStats(),
