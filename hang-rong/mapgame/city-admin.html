@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>🏙️ City Pro Admin — Ông Chủ Chợ Lớn</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { background:#241408; color:#fff8ee; }
+  #wrap { max-width:920px; margin:0 auto; padding:12px 10px calc(28px + env(safe-area-inset-bottom)); box-sizing:border-box; }
+  h1 { font-size:21px; margin:6px 0 4px; }
+  .muted { opacity:.82; font-size:12.5px; line-height:1.5; }
+  .card { background:rgba(255,248,238,.09); border:1px solid rgba(255,248,238,.32);
+    border-radius:14px; padding:11px; margin:10px 0; }
+  .card h2 { font-size:15px; margin-bottom:8px; color:#ffd43b; }
+  .row { display:flex; gap:7px; flex-wrap:wrap; align-items:center; margin:7px 0; }
+  .row label { font-size:12px; font-weight:700; opacity:.9; }
+  button, input, select, textarea { font:inherit; font-size:13px; border-radius:10px;
+    border:2px solid #f0dcc0; padding:7px 10px; background:#fff8ee; color:#3a2a1c; font-weight:700;
+    max-width:100%; box-sizing:border-box; }
+  input[type=number] { width:92px; } input[type=text], input[type=password] { min-width:0; flex:1 1 140px; }
+  textarea { width:100%; min-height:56px; font-weight:400; }
+  button { cursor:pointer; } button:active { transform:translateY(1px); }
+  button:disabled { opacity:.45; cursor:wait; }
+  button.danger { background:#e8572a; color:#fff; border-color:#ffb59d; }
+  button.ghost { background:rgba(255,248,238,.16); color:#fff8ee; }
+  #status { border-radius:12px; padding:9px 11px; font-weight:800; font-size:13px; margin:10px 0;
+    background:rgba(120,40,10,.85); border:1px solid #ffb59d; }
+  #status.on { background:rgba(18,110,60,.9); border-color:#8ce8b0; }
+  .tabs { display:flex; gap:6px; overflow-x:auto; scrollbar-width:none; padding:2px 0; }
+  .tabs::-webkit-scrollbar { display:none; }
+  .tabs button { flex:0 0 auto; border-radius:16px; padding:7px 12px; }
+  .tabs button.sel { background:#e8572a; color:#fff; border-color:#ffd43b; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); gap:7px; }
+  .stat { background:rgba(0,0,0,.28); border:1px solid rgba(255,248,238,.25); border-radius:11px;
+    padding:8px 6px; text-align:center; }
+  .stat b { display:block; font-size:16px; color:#ffe066; word-break:break-word; }
+  .stat span { font-size:11px; font-weight:700; opacity:.85; }
+  .tblwrap { overflow-x:auto; } table { border-collapse:collapse; width:100%; font-size:12px; }
+  th, td { border-bottom:1px solid rgba(255,248,238,.22); padding:5px 6px; text-align:left;
+    vertical-align:top; word-break:break-word; }
+  th { color:#ffd43b; }
+  pre { white-space:pre-wrap; word-break:break-word; font-size:12px; max-height:46vh; overflow:auto;
+    background:rgba(0,0,0,.32); border-radius:10px; padding:9px; }
+  .err { color:#ffb59d; font-weight:800; } .ok { color:#8ce8b0; font-weight:800; }
+  details summary { cursor:pointer; font-weight:800; font-size:13px; padding:4px 0; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1>🏙️ City Pro Admin</h1>
+  <p class="muted">Quản trị thành phố trên <b>cùng server Go</b> qua WebSocket actions
+    <code>ctAdmin*</code> + <code>ctState</code>/<code>ctRankings</code> (không Node/Postgres/Redis).
+    Admin key (env server <code>CITY_ADMIN_KEY</code>) chỉ giữ trong <b>session của tab</b> (<code>sessionStorage</code>), không ghi vào repo,
+    không <code>localStorage</code>; đóng tab là mất. Server chưa nối <code>ct*</code> hoặc offline
+    thì trang báo rõ, <b>không dữ liệu giả</b>. Action admin server đã có: ctAdminStats/Audit/Grant/DistrictUnlock/EventForce/WeatherSet/StallClose; nút còn lại là đề xuất mở rộng — server chưa có sẽ báo unknown_action thật. Mọi thao tác ghi phải được server ghi audit log.</p>
+
+  <div id="status">⏳ Đang nối server…</div>
+
+  <div class="card">
+    <h2>🔑 Admin key</h2>
+    <div class="row">
+      <input id="admin-key" type="password" autocomplete="off" placeholder="Admin key (server đặt qua biến môi trường)">
+      <button id="btn-key-save">Dùng key này</button>
+      <button id="btn-key-clear" class="ghost">Xóa khỏi session</button>
+    </div>
+    <div class="row">
+      <button id="btn-overview">📊 Tổng quan</button>
+      <button id="btn-state" class="ghost">ctState</button>
+      <button id="btn-rankings" class="ghost">🏆 ctRankings</button>
+      <button id="btn-reconnect" class="ghost">🔌 Nối lại</button>
+    </div>
+    <div id="overview-stats" class="stats"></div>
+  </div>
+
+  <nav class="tabs" id="tabs" aria-label="Mục quản trị"></nav>
+
+  <!-- KHU -->
+  <section class="card tabpane" data-pane="district">
+    <h2>🗺️ Khu phố</h2>
+    <div class="row"><button id="d-list">Danh sách khu (ctState)</button><button id="d-catalog" class="ghost">Catalog khu/giá (ctCatalog)</button></div>
+    <div class="row">
+      <label>Khu <input type="text" id="d-id" placeholder="vd hang-rong" list="district-list"></label>
+      <datalist id="district-list"><option value="hang-rong"></option><option value="am-thuc"></option><option value="thoi-trang"></option><option value="gia-dung"></option><option value="hoa"></option><option value="ca"></option><option value="cho-dau-moi"></option><option value="thuong-mai"></option><option value="dan-cu"></option><option value="quang-truong"></option><option value="vui-choi"></option><option value="su-kien"></option><option value="ben-xe"></option><option value="cong-vien"></option><option value="vip"></option></datalist>
+      <label>Tên <input type="text" id="d-name" placeholder="Tên hiển thị"></label>
+    </div>
+    <div class="row">
+      <label>Hệ số giá <input type="number" id="d-price" step="0.05" min="0.1" max="5" placeholder="1.15"></label>
+      <label>Mật độ khách <input type="number" id="d-density" step="0.1" min="0" max="5" placeholder="1.0"></label>
+      <label>Giới hạn người <input type="number" id="d-max" step="1" min="1" max="500" placeholder="32"></label>
+      <label>Cấp mở khóa <input type="number" id="d-unlock" step="1" min="1" max="200" placeholder="1"></label>
+    </div>
+    <div class="row">
+      <button id="d-update">💾 Cập nhật khu</button>
+      <button id="d-lock" class="danger">🔒 Khóa khu</button>
+      <button id="d-unlock-btn" class="ghost">🔓 Mở khóa khu</button>
+    </div>
+    <p class="muted">Để trống trường nào = không đổi trường đó (server validate khoảng giá trị, sai thì từ chối).</p>
+  </section>
+
+  <!-- SẠP -->
+  <section class="card tabpane" data-pane="stall" hidden>
+    <h2>🧺 Sạp người chơi</h2>
+    <div class="row">
+      <label>Khu <input type="text" id="s-district" placeholder="mọi khu" list="district-list"></label>
+      <button id="s-list">Danh sách sạp</button>
+    </div>
+    <div class="row">
+      <label>Mã sạp / chủ sạp <input type="text" id="s-id" placeholder="stallId hoặc tên người chơi"></label>
+      <label>Lý do <input type="text" id="s-reason" placeholder="lý do (ghi audit)"></label>
+    </div>
+    <div class="row">
+      <button id="s-inspect" class="ghost">🔎 Kiểm tra</button>
+      <button id="s-open">▶️ Mở sạp</button>
+      <button id="s-close" class="danger">⏸️ Đóng sạp</button>
+      <button id="s-remove" class="danger">🗑️ Gỡ sạp</button>
+    </div>
+  </section>
+
+  <!-- NPC -->
+  <section class="card tabpane" data-pane="npc" hidden>
+    <h2>🧑 NPC / khách</h2>
+    <div class="row">
+      <label>Khu <input type="text" id="n-district" placeholder="mọi khu" list="district-list"></label>
+      <button id="n-list">Danh sách NPC</button>
+    </div>
+    <div class="row">
+      <label>Mã NPC <input type="text" id="n-id" placeholder="npcId"></label>
+      <label>Tên <input type="text" id="n-name" placeholder="Tên NPC"></label>
+      <label>Loại <input type="text" id="n-kind" placeholder="vendor/customer/police/…"></label>
+    </div>
+    <div class="row">
+      <label>X <input type="number" id="n-x" step="0.1"></label>
+      <label>Z <input type="number" id="n-z" step="0.1"></label>
+      <label>Câu thoại <input type="text" id="n-line" placeholder="line"></label>
+    </div>
+    <div class="row">
+      <button id="n-spawn">➕ Thêm NPC</button>
+      <button id="n-update" class="ghost">💾 Cập nhật</button>
+      <button id="n-remove" class="danger">🗑️ Gỡ NPC</button>
+    </div>
+  </section>
+
+  <!-- SỰ KIỆN + NHIỆM VỤ -->
+  <section class="card tabpane" data-pane="event" hidden>
+    <h2>🎉 Sự kiện</h2>
+    <div class="row"><button id="e-list">Sự kiện đang chạy (ctEventState)</button></div>
+    <div class="row">
+      <label>Mã <input type="text" id="e-id" placeholder="tet/hoi-cho/cho-dem…" list="event-list"></label><datalist id="event-list"><option value="tet"></option><option value="trung-thu"></option><option value="giang-sinh"></option><option value="he"></option><option value="ky-niem"></option><option value="hoi-cho"></option><option value="am-thuc"></option><option value="thoi-trang"></option><option value="cho-dem"></option></datalist>
+      <label>Tên <input type="text" id="e-name" placeholder="Tên sự kiện"></label>
+      <label>Khu <input type="text" id="e-district" placeholder="mọi khu" list="district-list"></label>
+    </div>
+    <div class="row">
+      <label>Hệ số khách <input type="number" id="e-customer" step="0.1" min="0" max="5"></label>
+      <label>Hệ số giá <input type="number" id="e-price" step="0.05" min="0.1" max="5"></label>
+      <label>Thời lượng (phút) <input type="number" id="e-minutes" step="1" min="1" max="10080"></label>
+    </div>
+    <div class="row">
+      <button id="e-create">➕ Tạo</button>
+      <button id="e-start">▶️ Bắt đầu</button>
+      <button id="e-stop" class="danger">⏹️ Kết thúc</button>
+      <button id="e-delete" class="danger">🗑️ Xóa</button>
+    </div>
+    <h2 style="margin-top:14px">📜 Nhiệm vụ cộng đồng</h2>
+    <div class="row"><button data-call="ctAdminQuest" data-op="list">Danh sách nhiệm vụ</button></div>
+    <div class="row">
+      <label>Mã <input type="text" id="q-id" placeholder="questId"></label>
+      <label>Tên <input type="text" id="q-name" placeholder="Tên nhiệm vụ"></label>
+      <label>Khu <input type="text" id="q-district" placeholder="mọi khu" list="district-list"></label>
+    </div>
+    <div class="row">
+      <label>Mục tiêu <input type="number" id="q-target" step="1" min="1"></label>
+      <label>Thưởng (đ) <input type="number" id="q-reward" step="1000" min="0"></label>
+      <label>Mô tả <input type="text" id="q-desc" placeholder="desc"></label>
+    </div>
+    <div class="row">
+      <button id="q-create">➕ Tạo</button>
+      <button id="q-update" class="ghost">💾 Cập nhật</button>
+      <button id="q-delete" class="danger">🗑️ Xóa</button>
+    </div>
+  </section>
+
+  <!-- CẤU HÌNH GIÁ / MẬT ĐỘ / GIỚI HẠN -->
+  <section class="card tabpane" data-pane="config" hidden>
+    <h2>⚙️ Cấu hình giá · mật độ · giới hạn người</h2>
+    <div class="row"><button id="c-get">Đọc cấu hình hiện tại</button></div>
+    <div class="row">
+      <label>Hệ số giá toàn phố <input type="number" id="c-price" step="0.05" min="0.1" max="5"></label>
+      <label>Mật độ khách <input type="number" id="c-density" step="0.1" min="0" max="5"></label>
+      <label>Mật độ NPC <input type="number" id="c-npc" step="0.1" min="0" max="5"></label>
+    </div>
+    <div class="row">
+      <label>Giới hạn người/khu <input type="number" id="c-max-district" step="1" min="1" max="500"></label>
+      <label>Giới hạn người toàn phố <input type="number" id="c-max-city" step="1" min="1" max="5000"></label>
+      <label>Thuế/phí chợ % <input type="number" id="c-fee" step="0.5" min="0" max="50"></label>
+    </div>
+    <div class="row">
+      <label>Thời tiết <select id="c-weather">
+        <option value="">(không đổi)</option><option value="nang">☀️ Nắng</option>
+        <option value="mua">🌧️ Mưa</option><option value="may">☁️ Nhiều mây</option>
+        <option value="bao">⛈️ Bão</option><option value="nong">🥵 Nắng nóng</option><option value="lanh">🧣 Se lạnh</option><option value="suong">🌫️ Sương mù</option></select></label>
+      <label>Giờ game (0–24) <input type="number" id="c-hour" step="0.5" min="0" max="24"></label>
+    </div>
+    <div class="row"><button id="c-set">💾 Lưu cấu hình</button></div>
+    <p class="muted">Chỉ gửi trường có nhập; server kẹp khoảng + ghi audit. Giá thật từng món vẫn do server quyết.</p>
+  </section>
+
+  <!-- DOANH THU / GIAO DỊCH / GIAN LẬN / AUDIT -->
+  <section class="card tabpane" data-pane="money" hidden>
+    <h2>💰 Doanh thu toàn phố</h2>
+    <div class="row">
+      <label>Khu <input type="text" id="r-district" placeholder="toàn phố" list="district-list"></label>
+      <label>Số ngày <input type="number" id="r-days" step="1" min="1" max="90" value="7"></label>
+      <button id="r-load">Xem doanh thu</button>
+    </div>
+    <div id="revenue-stats" class="stats"></div>
+    <h2 style="margin-top:14px">🧾 Giao dịch</h2>
+    <div class="row">
+      <label>Người chơi <input type="text" id="t-player" placeholder="mọi người"></label>
+      <label>Số dòng <input type="number" id="t-limit" step="10" min="1" max="200" value="50"></label>
+      <button id="t-load">Xem giao dịch</button>
+    </div>
+    <h2 style="margin-top:14px">🚨 Gian lận / cờ cảnh báo</h2>
+    <div class="row"><button data-call="ctAdminFraud" data-op="list">Danh sách cờ gian lận</button></div>
+    <div class="row">
+      <label>Người chơi <input type="text" id="f-player" placeholder="tên người chơi"></label>
+      <label>Lý do <input type="text" id="f-reason" placeholder="lý do"></label>
+    </div>
+    <div class="row">
+      <button id="f-flag" class="danger">🚩 Gắn cờ</button>
+      <button id="f-clear" class="ghost">✅ Gỡ cờ</button>
+      <button id="f-penalty" class="danger">⚖️ Ghi hình phạt</button>
+    </div>
+    <h2 style="margin-top:14px">🎁 Cấp tiền/hàng (ctAdminGrant)</h2>
+    <div class="row">
+      <label>Người nhận <input type="text" id="g-target" placeholder="tên người chơi"></label>
+      <label>Tiền ± <input type="number" id="g-amount" step="1000"></label>
+      <label>Món <input type="text" id="g-item" placeholder="itemId"></label>
+      <label>SL <input type="number" id="g-qty" step="1" min="0"></label>
+      <button id="g-send">Cấp</button>
+    </div>
+    <h2 style="margin-top:14px">📚 Audit log</h2>
+    <div class="row">
+      <label>Số dòng <input type="number" id="a-limit" step="10" min="1" max="200" value="50"></label>
+      <button id="a-load">Xem audit log</button>
+    </div>
+  </section>
+
+  <div class="card">
+    <h2>📋 Kết quả</h2>
+    <div id="result-note" class="muted">Chưa tải. Bấm “Tổng quan” sau khi nhập admin key.</div>
+    <div id="result-table" class="tblwrap"></div>
+    <details><summary>JSON thô</summary><pre id="out">{}</pre></details>
+  </div>
+
+  <p class="muted"><a href="home.html" style="color:#ffd43b">← Sảnh Mapgame</a> ·
+    <a href="../index.html" style="color:#ffd43b">Trang chủ / Khu phố</a> ·
+    Tài liệu: <code>docs/CITY-PRO.md</code></p>
+</div>
+
+<script type="module">
+import { online, esc, fmt, connectOnline, renderNav } from "./common.js";
+renderNav("home");
+const $ = (id) => document.getElementById(id);
+const KEY_STORE = "hangrong.cityAdmin.key"; // sessionStorage ONLY — đóng tab là mất
+
+// Key chỉ ở session của tab; tuyệt đối không localStorage/repo/URL.
+try { $("admin-key").value = sessionStorage.getItem(KEY_STORE) ?? ""; } catch { /* session bị chặn */ }
+const adminKey = () => $("admin-key").value.trim();
+$("btn-key-save").onclick = () => {
+  try {
+    if (adminKey()) sessionStorage.setItem(KEY_STORE, adminKey());
+    else sessionStorage.removeItem(KEY_STORE);
+  } catch { /* vẫn dùng key trong ô nhập của phiên này */ }
+  note(adminKey() ? "🔑 Đã giữ key trong session của tab (không lưu lâu dài)." : "Chưa nhập admin key.", !!adminKey());
+};
+$("btn-key-clear").onclick = () => {
+  $("admin-key").value = "";
+  try { sessionStorage.removeItem(KEY_STORE); } catch { /* noop */ }
+  note("🧹 Đã xóa admin key khỏi session.", true);
+};
+
+let onlineNow = false;
+function setStatus(on, text) {
+  onlineNow = !!on;
+  const el = $("status");
+  el.className = on ? "on" : "";
+  el.textContent = text;
+}
+function note(text, ok = true) {
+  $("result-note").innerHTML = `<span class="${ok ? "ok" : "err"}">${esc(text)}</span>`;
+}
+
+/** Gọi 1 action ct*: admin kèm adminKey; ctState/ctRankings không cần key.
+ *  Offline/timeout/unknown_action đều báo thật, không giả lập dữ liệu. */
+async function call(action, payload = {}, btn = null) {
+  if (!online.connected) {
+    setStatus(false, "📴 Offline — chưa nối được server Go. Kiểm tra mạng/link Railway rồi bấm Nối lại. Không hiển thị dữ liệu giả.");
+    note(`Offline: không gửi được ${action}.`, false);
+    return null;
+  }
+  const isAdmin = action.startsWith("ctAdmin");
+  if (isAdmin && !adminKey()) {
+    note("🔑 Chưa nhập admin key — server sẽ từ chối ctAdmin*. Nhập key rồi thử lại.", false);
+    $("admin-key").focus();
+    return null;
+  }
+  const t0 = performance.now();
+  let tick = 0;
+  const label = btn?.textContent;
+  if (btn) {
+    btn.disabled = true;
+    tick = setInterval(() => {
+      btn.textContent = `⏳ Đang gửi… ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+    }, 100);
+  }
+  try {
+    // Server city_pro.go đọc payload lồng {payload:{...}}; gửi kèm field
+    // phẳng để khớp cả client/handler đọc phẳng. adminKey ở cả hai chỗ.
+    const body = isAdmin ? { ...payload, adminKey: adminKey() } : payload;
+    const res = await online.social(action, { ...body, payload: body }, 15000);
+    const ms = Math.round(performance.now() - t0);
+    if (!res) {
+      note(`⏱️ ${action}: không có phản hồi (timeout/mất kết nối) sau ${ms}ms.`, false);
+      return null;
+    }
+    show(action, res, ms);
+    return res;
+  } finally {
+    if (btn) { clearInterval(tick); btn.disabled = false; btn.textContent = label; }
+  }
+}
+
+function pickRows(res) {
+  for (const k of ["rows", "items", "list", "districts", "stalls", "npcs", "events",
+    "quests", "transactions", "recentSales", "sales", "audit", "auditLog", "fraud", "flags", "rankings", "districtRankings", "players"]) {
+    if (Array.isArray(res?.[k])) return res[k];
+  }
+  return null;
+}
+function show(action, res, ms) {
+  $("out").textContent = JSON.stringify(res, null, 2);
+  const ok = res?.ok !== false && !res?.reason;
+  if (res?.reason === "unknown_action" || res?.ok === false && /unknown/.test(String(res?.reason))) {
+    note(`🚧 ${action}: server chưa nối City Pro (unknown_action). Cần server ct* land + nối dispatch — trang không giả lập. (${ms}ms)`, false);
+  } else if (!ok) {
+    note(`🚫 ${action} bị server từ chối: ${res?.reason ?? "không rõ"} (${ms}ms)`, false);
+  } else {
+    note(`✅ ${action} OK (${ms}ms)`, true);
+  }
+  const rows = pickRows(res);
+  const box = $("result-table");
+  if (!rows?.length) { box.innerHTML = rows ? `<p class="muted">(danh sách trống)</p>` : ""; }
+  else {
+    const cols = [...new Set(rows.flatMap((r) => r && typeof r === "object" ? Object.keys(r) : ["value"]))]
+      .filter((c) => !/key|token|secret/i.test(c)).slice(0, 8);
+    box.innerHTML = `<table><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>
+      <tbody>${rows.slice(0, 100).map((r) => `<tr>${cols.map((c) => {
+        const v = r && typeof r === "object" ? r[c] : r;
+        return `<td>${esc(typeof v === "object" && v !== null ? JSON.stringify(v) : v ?? "")}</td>`;
+      }).join("")}</tr>`).join("")}</tbody></table>
+      ${rows.length > 100 ? `<p class="muted">Hiện 100/${rows.length} dòng — xem JSON thô.</p>` : ""}`;
+  }
+  renderStats($("overview-stats"), res?.global ?? res?.overview ?? res?.summary ?? (action === "ctAdminStats" ? res : null));
+  if (action === "ctAdminStats") renderStats($("revenue-stats"), res?.global ?? res?.revenue ?? res);
+}
+function renderStats(box, obj) {
+  if (!box || !obj || typeof obj !== "object") return;
+  const entries = Object.entries(obj).filter(([, v]) =>
+    ["number", "string", "boolean"].includes(typeof v) && !/key|token|secret/i.test(String(v)));
+  if (!entries.length) return;
+  box.innerHTML = entries.slice(0, 12).map(([k, v]) =>
+    `<div class="stat"><b>${esc(typeof v === "number" ? fmt(v) : v)}</b><span>${esc(k)}</span></div>`).join("");
+}
+
+// Tabs gọn cho điện thoại.
+const TABS = [["district", "🗺️ Khu"], ["stall", "🧺 Sạp"], ["npc", "🧑 NPC"],
+  ["event", "🎉 Sự kiện/Nhiệm vụ"], ["config", "⚙️ Cấu hình"], ["money", "💰 Tiền/Audit"]];
+$("tabs").innerHTML = TABS.map(([id, label], i) =>
+  `<button data-tab="${id}" class="${i === 0 ? "sel" : ""}">${label}</button>`).join("");
+$("tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-tab]"); if (!b) return;
+  document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("sel", x === b));
+  document.querySelectorAll(".tabpane").forEach((p) => { p.hidden = p.dataset.pane !== b.dataset.tab; });
+});
+
+// Helpers đọc form: trống = không gửi (không ghi đè cấu hình cũ bằng 0/rỗng).
+const txt = (id) => $(id).value.trim();
+const num = (id) => { const v = $(id).value.trim(); return v === "" ? undefined : Number(v); };
+const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) =>
+  v !== undefined && v !== "" && !(typeof v === "number" && Number.isNaN(v))));
+const on = (id, fn) => { const el = $(id); if (el) el.onclick = (e) => fn(e.currentTarget); };
+document.querySelectorAll("[data-call]").forEach((b) => {
+  b.onclick = () => call(b.dataset.call, { op: b.dataset.op }, b);
+});
+
+on("btn-overview", (b) => call("ctAdminStats", {}, b));
+on("btn-state", (b) => call("ctState", {}, b));
+on("btn-rankings", (b) => call("ctRankings", {}, b));
+on("btn-reconnect", () => { online.reconnectNow(); setStatus(false, "🔌 Đang nối lại server…"); });
+
+on("d-update", (b) => call("ctAdminDistrict", clean({ op: "update", districtId: txt("d-id"),
+  name: txt("d-name"), priceMul: num("d-price"), customerDensity: num("d-density"),
+  maxPlayers: num("d-max"), unlockLevel: num("d-unlock") }), b));
+on("d-lock", (b) => call("ctAdminDistrict", { op: "lock", districtId: txt("d-id") }, b));
+on("d-list", (b) => call("ctState", {}, b));
+on("d-catalog", (b) => call("ctCatalog", {}, b));
+on("d-unlock-btn", (b) => call("ctAdminDistrictUnlock", { district: txt("d-id") }, b));
+
+on("s-list", (b) => call("ctState", clean({ district: txt("s-district") }), b));
+for (const [id, op] of [["s-inspect", "inspect"], ["s-open", "open"], ["s-close", "close"], ["s-remove", "remove"]]) {
+  on(id, (b) => {
+    if ((op === "close" || op === "remove") &&
+        !confirm(`${op === "close" ? "Đóng" : "Gỡ"} sạp "${txt("s-id")}"? Thao tác ghi audit log.`)) return;
+    if (op === "close") return call("ctAdminStallClose", { stallId: txt("s-id") }, b);
+    call("ctAdminStall", clean({ op, stallId: txt("s-id"), reason: txt("s-reason") }), b);
+  });
+}
+
+on("n-list", (b) => call("ctCatalog", {}, b));
+const npcPayload = (op) => clean({ op, npcId: txt("n-id"), districtId: txt("n-district"),
+  name: txt("n-name"), kind: txt("n-kind"), x: num("n-x"), z: num("n-z"), line: txt("n-line") });
+on("n-spawn", (b) => call("ctAdminNpc", npcPayload("spawn"), b));
+on("n-update", (b) => call("ctAdminNpc", npcPayload("update"), b));
+on("n-remove", (b) => call("ctAdminNpc", npcPayload("remove"), b));
+
+const eventPayload = (op) => clean({ op, eventId: txt("e-id"), name: txt("e-name"),
+  districtId: txt("e-district"), customerMul: num("e-customer"), priceMul: num("e-price"),
+  durationMinutes: num("e-minutes") });
+on("e-list", (b) => call("ctEventState", {}, b));
+on("e-start", (b) => call("ctAdminEventForce",
+  clean({ eventId: txt("e-id"), days: Math.max(1, Math.ceil((num("e-minutes") ?? 1440) / 1440)) }), b));
+on("e-stop", (b) => call("ctAdminEventForce", { eventId: "" }, b));
+for (const [id, op] of [["e-create", "create"], ["e-delete", "delete"]]) {
+  on(id, (b) => call("ctAdminEvent", eventPayload(op), b));
+}
+const questPayload = (op) => clean({ op, questId: txt("q-id"), name: txt("q-name"),
+  districtId: txt("q-district"), target: num("q-target"), reward: num("q-reward"), desc: txt("q-desc") });
+for (const [id, op] of [["q-create", "create"], ["q-update", "update"], ["q-delete", "delete"]]) {
+  on(id, (b) => call("ctAdminQuest", questPayload(op), b));
+}
+
+on("c-get", (b) => call("ctCatalog", {}, b));
+on("c-set", async (b) => {
+  if (txt("c-weather")) await call("ctAdminWeatherSet", { weather: txt("c-weather"), days: 1 }, b);
+  const rest = clean({ priceMul: num("c-price"), customerDensity: num("c-density"),
+    npcDensity: num("c-npc"), maxPlayersPerDistrict: num("c-max-district"),
+    maxPlayersCity: num("c-max-city"), marketFeePct: num("c-fee"), gameHour: num("c-hour") });
+  if (Object.keys(rest).length) call("ctAdminConfig", { op: "set", ...rest }, b);
+  else if (!txt("c-weather")) note("Chưa nhập cấu hình nào để lưu.", false);
+});
+on("c-set-unused", (b) => call("ctAdminConfig", clean({ op: "set",
+  priceMul: num("c-price"), customerDensity: num("c-density"), npcDensity: num("c-npc"),
+  maxPlayersPerDistrict: num("c-max-district"), maxPlayersCity: num("c-max-city"),
+  marketFeePct: num("c-fee"), weather: txt("c-weather"), gameHour: num("c-hour") }), b));
+
+on("r-load", (b) => call("ctAdminStats", clean({ district: txt("r-district"), days: num("r-days") }), b));
+on("t-load", (b) => call("ctAdminStats", clean({ player: txt("t-player"), limit: num("t-limit") }), b));
+for (const [id, op] of [["f-flag", "flag"], ["f-clear", "clear"]]) {
+  on(id, (b) => call("ctAdminFraud",
+    clean({ op, player: txt("f-player"), reason: txt("f-reason") }), b));
+}
+on("f-penalty", (b) => {
+  const amount = Number(prompt("Số tiền phạt (đồng, trừ vào ví người chơi):", "100000"));
+  if (!Number.isFinite(amount) || amount <= 0) return;
+  call("ctAdminGrant", { target: txt("f-player"), amount: -Math.round(amount) }, b);
+});
+on("g-send", (b) => call("ctAdminGrant", clean({ target: txt("g-target"),
+  amount: num("g-amount"), itemId: txt("g-item"), qty: num("g-qty") }), b));
+on("a-load", (b) => call("ctAdminAudit", clean({ limit: num("a-limit") }), b));
+
+window.addEventListener("offline", () =>
+  setStatus(false, "📴 Thiết bị mất mạng (offline). Admin cần server — không có dữ liệu giả."));
+window.addEventListener("online", () => online.reconnectNow());
+
+connectOnline("city-admin", {
+  onStatus: (on2, text) => setStatus(on2 && online.connected,
+    on2 && online.connected
+      ? "🟢 Online — đã nối server Go. Nhập admin key rồi bấm Tổng quan."
+      : `📴 Offline — ${text || "chưa nối được server"}. Trang admin không giả lập dữ liệu.`),
+  onWelcome: () => setStatus(true, "🟢 Online — đã nối server Go. Nhập admin key rồi bấm Tổng quan."),
+});
+if (!online.connected) {
+  setStatus(false, "📴 Offline — chưa nối được server Go (link tĩnh GitHub Pages không có WS). Mở qua link Railway/server Go, hoặc thêm ?ws=… . Không hiển thị dữ liệu giả.");
+}
+
+// Hook cho probe (tests/probe-city-pro.mjs) + kiểm tay trong console.
+window.__cityAdmin = {
+  call, state: () => ({ online: online.connected, onlineNow, players: online.players.size,
+    hasKey: !!adminKey(), keyInSession: (() => { try { return !!sessionStorage.getItem(KEY_STORE); } catch { return false; } })(),
+    keyInLocal: (() => { try { return !!localStorage.getItem(KEY_STORE); } catch { return false; } })() }),
+  setKey: (k) => { $("admin-key").value = k; $("btn-key-save").click(); },
+  reconnect: () => online.reconnectNow(),
+  disconnect: () => online.disconnect(),
+};
+</script>
+</body>
+</html>

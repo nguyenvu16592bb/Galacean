@@ -356,6 +356,10 @@ var readOnlyActions = map[string]bool{
 	"gdTerritories": true, "gdWars": true, "gdContribHistory": true,
 	// Thú cưng (pet*): catalog/state chỉ đọc (decay tính lại được).
 	"petCatalog": true, "petState": true,
+	// City Pro (ct*): action đọc; action ghi module tự lưu store riêng
+	// CITY_DATA_FILE + markDirty qua nhánh dưới.
+	"ctState": true, "ctCatalog": true, "ctRankings": true,
+	"ctWeather": true, "ctStats": true,
 }
 
 // socialLocked xử lý 1 action dưới hub.mu, trả reply + các push.
@@ -402,6 +406,8 @@ func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]
 		reply, pushes = h.guildLocked(p, msg, now)
 	case strings.HasPrefix(msg.Action, "pet"):
 		reply, pushes = h.petLocked(p, msg, now)
+	case strings.HasPrefix(msg.Action, "ct"):
+		reply, pushes = h.cityLocked(p, msg, now)
 	default:
 		reply, pushes = h.socialLegacyLocked(p, msg, now)
 	}
