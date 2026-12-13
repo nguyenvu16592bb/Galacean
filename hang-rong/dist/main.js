@@ -128,6 +128,7 @@ class Game {
         this.drive = null;
         this.driveVehicle = null;
         this.driveReportedDist = 0;
+        this.driveBusy = false; // chống chạm đúp LÊN XE khi đang hỏi gara/mua xe
         this.driveCrashCd = 0;
         this.glbBike = null;
         // --- Kinh công + VFX + đường phố + hòm đồ + bang hội (tích hợp Pro) ---
@@ -2985,6 +2986,64 @@ class Game {
         buttons.push({ label: "Đóng" });
         ui.modal(`${def.emoji} ${def.name}`, `${esc(def.desc)}<br>Biển số ${esc(v.plate)} · chở ${def.cargo} món · tốc độ ×${def.speedMul}<br>${esc(priceLine)}`, buttons);
     }
+    /** Chưa có xe mà bấm LÊN XE: bảng mua/thuê xe rẻ nhất đủ cấp ngay tại
+     *  phố, mua xong tự lên xe. Offline thì hướng sang gara Xe cộ. */
+    openVehicleBuyModal(catalog) {
+        const goGarage = () => {
+            const ws = new URLSearchParams(location.search).get("ws");
+            location.href = "mapgame/vehicles.html" + (ws ? `?ws=${encodeURIComponent(ws)}` : "");
+        };
+        if (!online.connected || !catalog.length) {
+            ui.modal("🏍️ Chưa có xe để lái", "Bạn chưa sở hữu xe nào. Vào gara <b>Xe cộ</b> mua xe đạp/Cub rồi quay lại bấm LÊN XE nhé." +
+                (online.connected ? "" : "<br>Đang offline — mua xe cần online để server giữ gara."), [{ label: "🏍️ Vào gara Xe cộ", primary: true, fn: goGarage }, { label: "Đóng" }]);
+            return;
+        }
+        const buyable = catalog
+            .filter((c) => Number(c.price) > 0 && Number(c.levelReq) <= store.s.level)
+            .sort((a, b) => Number(a.price) - Number(b.price))
+            .slice(0, 3);
+        const buy = (modelId, rent) => {
+            if (this.driveBusy)
+                return;
+            this.driveBusy = true;
+            void online.social(rent ? "vehRent" : "vehBuy", { payload: { modelId } })
+                .then((res) => {
+                this.driveBusy = false;
+                if (res?.ok) {
+                    store.s.vehicleMirror = res.vehicles;
+                    if (typeof res.cash === "number")
+                        store.s.cash = res.cash;
+                    store.save();
+                    this.refreshHud();
+                    ui.toast(`🎉 Đã ${rent ? "thuê" : "mua"} xe — lên xe luôn!`, 4200);
+                    void this.toggleDrive();
+                }
+                else {
+                    const reasons = {
+                        not_enough_cash: "💸 Không đủ tiền mua xe này",
+                        level_required: "🔒 Cấp chưa đủ cho xe này",
+                        model_not_found: "🚫 Mẫu xe không còn bán",
+                    };
+                    ui.toast(reasons[String(res?.reason ?? "")] ?? "Chưa mua được xe, thử lại nhé", 4200);
+                }
+            })
+                .catch(() => { this.driveBusy = false; ui.toast("⚠️ Server không trả lời, thử lại nhé", 3600); });
+        };
+        const lines = buyable.map((c) => `${String(c.emoji ?? "🏍️")} <b>${esc(String(c.name))}</b> — mua ${fmt(Number(c.price))}` +
+            ` · thuê ${fmt(Number(c.rentPerDay))}/ngày · chở ${Number(c.cargo)} món`).join("<br>");
+        const buttons = buyable.map((c, i) => ({
+            label: `🛒 Mua ${String(c.name)} ${fmt(Number(c.price))}`,
+            primary: i === 0,
+            fn: () => buy(String(c.id), false),
+        }));
+        if (buyable.length) {
+            const c = buyable[0];
+            buttons.push({ label: `🔑 Thuê ${String(c.name)} ${fmt(Number(c.rentPerDay))}/ngày`,
+                fn: () => buy(String(c.id), true) });
+        }
+        buttons.push({ label: "🏍️ Xem gara đầy đủ", fn: goGarage }, { label: "Đóng" });
+        ui.modal("🏍️ Chưa có xe — mua/thuê để lái ngay", `Bạn đang có <b>${fmt(store.s.cash)}</b> · Lv${store.s.level}.<br>${lines || "Chưa có xe nào đủ cấp — vào gara xem thêm."}`, buttons);
+    }
     async toggleDrive() {
         if (this.drive?.state.mounted) {
             const pos = this.drive.dismount();
@@ -3009,25 +3068,39 @@ class Game {
             ui.toast("🏍️ Chỉ lái xe ở khu phố chính nhé!");
             return;
         }
+        if (this.driveBusy)
+            return;
         let mirror = (store.s.vehicleMirror ?? []);
         let owned = mirror.filter((v) => v.modelId && v.modelId !== "ganh-hang");
+        let catalog = [];
         if (!owned.length && online.connected) {
             // Mirror local có thể bị save server ghi đè: hỏi thẳng gara server,
             // ưu tiên xe đang dùng (activeVehicle) của gara.
-            const res = await online.social("vehState", { payload: {} });
-            if (res?.ok && Array.isArray(res.vehicles)) {
-                mirror = res.vehicles;
-                store.s.vehicleMirror = mirror;
-                store.save();
-                owned = mirror.filter((v) => v.modelId && v.modelId !== "ganh-hang");
-                const active = owned.find((v) => v.uid === res.activeVehicle);
-                if (active)
-                    owned = [...owned.filter((v) => v !== active), active];
+            this.driveBusy = true;
+            try {
+                const res = await online.social("vehState", { payload: {} });
+                if (res?.ok) {
+                    catalog = res.catalog ?? [];
+                    if (Array.isArray(res.vehicles)) {
+                        mirror = res.vehicles;
+                        store.s.vehicleMirror = mirror;
+                        store.save();
+                        owned = mirror.filter((v) => v.modelId && v.modelId !== "ganh-hang");
+                        const active = owned.find((v) => v.uid === res.activeVehicle);
+                        if (active)
+                            owned = [...owned.filter((v) => v !== active), active];
+                    }
+                }
+            }
+            finally {
+                this.driveBusy = false;
             }
         }
         const veh = owned[owned.length - 1];
         if (!veh) {
-            ui.toast("🏍️ Chưa có xe để lái — vào mục Xe cộ (gara) mua xe đạp/Cub trước nhé!", 5200);
+            // Chưa có xe: mở bảng mua/thuê ngay tại chỗ (toast cũ dễ bị bỏ qua
+            // khiến người chơi tưởng nút hỏng), mua xong tự lên xe luôn.
+            this.openVehicleBuyModal(catalog);
             return;
         }
         const modelId = String(veh.modelId);

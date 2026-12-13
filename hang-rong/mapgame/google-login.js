@@ -15,13 +15,24 @@
   var SAVE_KEY = "hangrong.save.v1";
   var GOOGLE_KEY = "hangrong.google.v1"; // {email, name, at} để hiện trạng thái menu
   var QUEUE_KEY = "hangrong.save.queue.v1"; // hàng đợi auto-save (save-core.js)
+  var TOGGLE_KEY = "hangrong.google.toggle.v1"; // "1" = người chơi bật khối Google
 
   var box = document.getElementById("google-login-box");
   if (!box) return;
 
   // ---------- Giao diện nhỏ trong menu (inline style, không sửa CSS game) ----------
-  box.style.cssText = "width:min(420px,92vw);margin:8px 0 2px;display:flex;flex-direction:column;" +
+  // Bật/tắt khối Google: mặc định TẮT (thu gọn, không chặn vào game),
+  // người chơi bấm nút toggle mới hiện + mới tải script Google.
+  box.style.cssText = "width:min(420px,92vw);margin:4px 0 2px;display:none;flex-direction:column;" +
     "align-items:center;gap:7px;text-align:center";
+  var toggleBtn = document.createElement("button");
+  toggleBtn.type = "button";
+  toggleBtn.id = "google-toggle";
+  toggleBtn.setAttribute("aria-expanded", "false");
+  toggleBtn.style.cssText = "margin:6px 0 0;padding:9px 20px;border-radius:22px;font-weight:900;" +
+    "font-size:14px;background:rgba(255,248,238,.95);color:#6b3a14;border:2px solid #f0dcc0;" +
+    "box-shadow:0 3px 9px rgba(0,0,0,.28);min-height:42px";
+  box.parentNode.insertBefore(toggleBtn, box);
   var title = document.createElement("div");
   title.textContent = "Đăng nhập Google";
   title.style.cssText = "color:#fff;font-weight:900;font-size:15px;text-shadow:0 2px 6px rgba(0,0,0,.7)";
@@ -124,6 +135,8 @@
       btnRow.style.display = "none";
       title.textContent = "Đăng nhập Google";
     }
+    toggleBtn.textContent = "🔐 " + (loggedIn ? "Tài khoản Google" : "Đăng nhập Google") +
+      (googleOn ? " ▾" : " ▸");
     return loggedIn;
   }
 
@@ -181,7 +194,7 @@
         return data;
       });
     }).then(applyLogin).catch(function (err) {
-      setStatus("Đăng nhập Google thất bại: " + err.message + " Chơi khách vẫn bình thường.");
+      setStatus("Đăng nhập Google thất bại — chơi khách vẫn bình thường.");
     });
   }
 
@@ -217,30 +230,47 @@
     } catch (e) { /* người chơi bấm nút GIS là được */ }
   });
 
-  // ---------- Khởi tạo: hỏi server có bật Google chưa ----------
-  renderAccountState();
-  if (!base) {
-    setStatus("Bản GitHub Pages này chơi offline nên chưa đăng nhập Google được. " +
-      "Mở bản online https://galacean-production.up.railway.app để đăng nhập (chơi khách ở đây vẫn bình thường).");
-    return;
+  // ---------- Bật/tắt: mặc định tắt, nhớ lựa chọn, tải Google lười ----------
+  var googleOn = false;
+  try { googleOn = localStorage.getItem(TOGGLE_KEY) === "1"; } catch (e) { /* mặc định tắt */ }
+  var googleStarted = false;
+  function applyToggle() {
+    box.style.display = googleOn ? "flex" : "none";
+    toggleBtn.setAttribute("aria-expanded", String(googleOn));
+    renderAccountState();
+    if (googleOn && !googleStarted) { googleStarted = true; initGoogle(); }
   }
-  var ctrl = ("AbortController" in window) ? new AbortController() : null;
-  var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 6000) : 0;
-  fetch(base + "/auth/config", ctrl ? { signal: ctrl.signal } : undefined)
-    .then(function (r) { return r.json(); })
-    .then(function (cfg) {
-      clearTimeout(timer);
-      if (!cfg || !cfg.googleClientId) {
-        setStatus("Đăng nhập Google chưa được bật trên server (thiếu GOOGLE_CLIENT_ID). " +
-          "Chơi khách vẫn bình thường. Chủ server xem docs/GOOGLE-LOGIN.md để kích hoạt.");
-        return;
-      }
-      loadGIS(cfg.googleClientId);
-    })
-    .catch(function () {
-      clearTimeout(timer);
-      setStatus("Không nối được server đăng nhập — chơi khách vẫn bình thường, thử lại sau.");
-    });
+  toggleBtn.addEventListener("click", function () {
+    googleOn = !googleOn;
+    try { localStorage.setItem(TOGGLE_KEY, googleOn ? "1" : "0"); } catch (e) { /* bỏ qua */ }
+    applyToggle();
+  });
+  applyToggle();
+
+  function initGoogle() {
+    renderAccountState();
+    if (!base) {
+      setStatus("Đăng nhập Google cần bản online — chơi khách vẫn bình thường.");
+      return;
+    }
+    setStatus("Đang kiểm tra đăng nhập Google…");
+    var ctrl = ("AbortController" in window) ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 6000) : 0;
+    fetch(base + "/auth/config", ctrl ? { signal: ctrl.signal } : undefined)
+      .then(function (r) { return r.json(); })
+      .then(function (cfg) {
+        clearTimeout(timer);
+        if (!cfg || !cfg.googleClientId) {
+          setStatus("Đăng nhập Google chưa mở — chơi khách vẫn bình thường.");
+          return;
+        }
+        loadGIS(cfg.googleClientId);
+      })
+      .catch(function () {
+        clearTimeout(timer);
+        setStatus("Không nối được đăng nhập Google — chơi khách vẫn bình thường.");
+      });
+  }
 
   function loadGIS(clientId) {
     var script = document.createElement("script");
@@ -264,11 +294,11 @@
           setStatus("Đăng nhập để giữ nhân vật khi đổi máy. Đang chơi khách thì nhân vật hiện tại sẽ được liên kết, không mất tiền/kho.");
         }
       } catch (e) {
-        setStatus("Không khởi tạo được nút Google (kiểm tra Authorized JavaScript origins trong Google Cloud Console). Chơi khách vẫn bình thường.");
+        setStatus("Nút Google chưa dùng được — chơi khách vẫn bình thường.");
       }
     };
     script.onerror = function () {
-      setStatus("Không tải được thư viện Google (mạng chặn accounts.google.com?). Chơi khách vẫn bình thường.");
+      setStatus("Không tải được nút Google — chơi khách vẫn bình thường.");
     };
     document.head.appendChild(script);
   }

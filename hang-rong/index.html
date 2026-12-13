@@ -33,8 +33,10 @@
   #menu { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center;
     justify-content: flex-end; padding: 18px 14px calc(18px + env(safe-area-inset-bottom));
     background: linear-gradient(rgba(0,0,0,0) 40%, rgba(50,25,5,.72)), url(assets/img/key-art.webp) center/cover, linear-gradient(160deg,#87bfe8,#ffb347 55%,#e8572a); }
-  #menu .title { position: absolute; top: calc(16px + env(safe-area-inset-top)); left: 0; right: 0; text-align: center; color: #fff; }
-  #menu .title h1 { font-size: clamp(30px, 8vw, 54px); letter-spacing: 1px; text-shadow: 0 3px 0 #b23c14, 0 6px 18px rgba(0,0,0,.55); }
+  #menu .title { position: absolute; top: calc(16px + env(safe-area-inset-top)); left: 0; right: 0; text-align: center; color: #fff;
+    padding: 0 64px; pointer-events: none; }
+  #menu .title h1 { font-size: clamp(23px, 6.1vw, 54px); letter-spacing: .5px; white-space: nowrap;
+    text-shadow: 0 3px 0 #b23c14, 0 6px 18px rgba(0,0,0,.55); }
   #menu .title p { font-weight: 700; text-shadow: 0 2px 6px rgba(0,0,0,.7); }
   #menu .chars { width: min(560px, 94vw); border-radius: 16px; border: 3px solid rgba(255,255,255,.85); box-shadow: 0 8px 24px rgba(0,0,0,.45); margin-bottom: 12px; }
   .big-btn { width: min(420px, 92vw); padding: 15px; margin: 5px 0; border-radius: 26px; font-size: 18px; font-weight: 900;
@@ -407,7 +409,7 @@
   <button class="big-btn hidden" id="btn-continue">CHƠI TIẾP</button>
   <button class="big-btn secondary" id="btn-new">TẠO NHÂN VẬT MỚI</button>
   <!-- Đăng nhập Google (mapgame/google-login.js tự dựng nút/trạng thái vào đây) -->
-  <div id="google-login-box"></div>
+  <div id="google-login-box" style="display:none"></div>
   <p class="note">Game mô phỏng buôn bán hàng rong: nhập hàng ở chợ đầu mối, bày gian hàng, phục vụ khách,
   né công an, đối phó bảo kê, kết bạn — hội buôn — cặp đôi với người chơi khác khi online.
   Hình ảnh &amp; nội dung nguyên bản tự tạo, gợi nhớ không khí game xã hội 2011–2016.</p>
