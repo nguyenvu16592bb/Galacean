@@ -84,6 +84,7 @@ const REASON_TEXT = {
   insufficient_inventory: "Không đủ vật phẩm trong kho",
   gift_daily_limit: "Đã đạt giới hạn tặng quà hôm nay",
   daily_limit: "Đã đạt giới hạn hôm nay", gift_too_large: "Quà vượt trần cho phép",
+  chat_disabled: "Chat đang tạm tắt", trade_disabled: "Giao dịch đang tạm tắt",
 };
 
 export const escIx = (s) => String(s ?? "").replace(/[&<>"']/g,

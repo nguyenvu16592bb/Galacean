@@ -515,10 +515,13 @@ type hub struct {
 	audit    []auditEntry
 	started  time.Time
 
-	dataFile  string
-	saveTimer *time.Timer
-	saveMu    sync.Mutex // tuần tự hóa saveNow (timer + shutdown không ghi chồng file tmp)
-	tickSeq   int64      // chỉ tickLoop chạm
+	dataFile string
+	// Công tắc tạm tắt chat/giao dịch (feature_flags.go), bền qua restart.
+	featChat, featTrade bool
+	featFile            string
+	saveTimer           *time.Timer
+	saveMu              sync.Mutex // tuần tự hóa saveNow (timer + shutdown không ghi chồng file tmp)
+	tickSeq             int64      // chỉ tickLoop chạm
 
 	// Thống kê disconnect (health): session bị thay khi reconnect chồng,
 	// thời gian tick lâu nhất (ms) — tick phình = hub bị chặn ở đâu đó.
@@ -571,6 +574,7 @@ func newHub(dataFile string) *hub {
 		rng:           mrand.New(mrand.NewSource(time.Now().UnixNano())),
 	}
 	h.load()
+	h.loadFeatureFlags()
 	return h
 }
 
@@ -1297,9 +1301,12 @@ func (h *hub) handleHealth(w http.ResponseWriter, r *http.Request) {
 			queueFull += q
 		}
 	}
+	chatOn, tradeOn := h.featChat, h.featTrade
 	h.mu.Unlock()
 	json.NewEncoder(w).Encode(map[string]any{
 		"ok":                true,
+		"chat_enabled":      chatOn,
+		"trade_enabled":     tradeOn,
 		"players":           h.onlineCount(),
 		"uptime_seconds":    int64(time.Since(h.started).Seconds()),
 		"tick_max_ms":       h.tickMaxMs.Load(),
@@ -1485,6 +1492,9 @@ func (h *hub) handleHello(p *player, msg clientMsg) {
 
 	history := make([]chatEntry, len(h.chat))
 	copy(history, h.chat)
+	if !h.featChat {
+		history = []chatEntry{} // chat tạm tắt: không gửi lịch sử chat cũ
+	}
 	dayT, gameHour := gameClock(time.Now())
 	welcome := welcomeMsg{
 		Type:        "welcome",
@@ -1603,6 +1613,19 @@ func (h *hub) handleVfx(p *player, msg clientMsg) {
 }
 
 func (h *hub) handleChat(p *player, msg clientMsg) {
+	h.mu.Lock()
+	chatOn := h.featChat
+	h.mu.Unlock()
+	if !chatOn {
+		// Chat đang tạm tắt: báo riêng người gửi, không lưu/không phát.
+		if p.conn != nil {
+			payload, _ := json.Marshal(map[string]any{
+				"type": "chatBlocked", "reason": "chat_disabled",
+				"message": "Chat đang tạm tắt"})
+			_ = p.conn.WriteText(payload)
+		}
+		return
+	}
 	text := filterSensitive(sanitizeChat(msg.Text))
 	if text == "" {
 		return
@@ -1652,6 +1675,7 @@ func main() {
 		mux.HandleFunc("/", h.handleRoot)
 	}
 	mux.HandleFunc("/health", h.handleHealth)
+	mux.HandleFunc("/api/features", h.handleFeaturesHTTP)
 	mux.HandleFunc("/ws", h.handleWS)
 	mux.HandleFunc("/auth/config", h.handleAuthConfig)
 	mux.HandleFunc("/auth/google", h.handleAuthGoogle)

@@ -366,10 +366,20 @@ var readOnlyActions = map[string]bool{
 	// Hướng dẫn tân thủ (tut*): state chỉ đọc; step/skip/claim module
 	// tự lưu store riêng + markDirty qua nhánh dưới.
 	"tutState": true,
+	// Công tắc chat/giao dịch (feature_flags.go): đọc trạng thái.
+	"featState": true,
 }
 
 // socialLocked xử lý 1 action dưới hub.mu, trả reply + các push.
 func (h *hub) socialLocked(p *player, msg clientMsg, now time.Time) (map[string]any, []outMsg) {
+	// Công tắc tạm tắt chat/giao dịch (feature_flags.go): chặn ở server
+	// trước mọi module, client cũ/lách cũng không gửi được.
+	if reply, blocked := h.featureGateLocked(msg.Action); blocked {
+		return reply, nil
+	}
+	if strings.HasPrefix(msg.Action, "feat") {
+		return h.featLocked(p, msg, now)
+	}
 	// streetHit/streetGuard có cooldown riêng từng chiêu phía server nên
 	// không tính vào trần social chung (đánh nhanh hợp lệ >30 action/10s).
 	if msg.Action != "streetHit" && msg.Action != "streetGuard" &&
